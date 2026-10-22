@@ -151,6 +151,41 @@ Etapy `FXTRACE` (zapisane pliki, każdy ~1 s na sklonowanym obrazie):
 Gdyby start znowu się psuł, najwyższy plik `FXTn` wskazuje krok, na którym
 proces stanął.
 
+## Pokaz w Hatari (2026-10-23, 1024×768)
+
+`display-demo/demo-manual.img` ma już naprawione `\DEMOS\*.APP` (sześć
+plików, rozmiary z tabeli wyżej).  Widoczne okno emulatora:
+
+```sh
+display-demo/hatari-scalony-20261017 \
+  -c ATOS_AKTUALNY/hatari.cfg --machine megast --cpulevel 3 --cpuclock 32 \
+  --memsize 4 --ttram 64 --tf536 on --graphics-card vofa --gfx-chip et4000 \
+  --fast-forward off --ide-master display-demo/demo-manual.img \
+  --tos ATOS_AKTUALNY/BIOS.bin --patch-tos false --mmu off --window \
+  --statusbar false --borders false --sound 44100 --natfeats on \
+  --cmd-fifo /tmp/show.fifo
+```
+
+(`--cmd-fifo` służy tylko do wstrzykiwania kliknięć i zrzutów; bez niego
+wystarczy klikać myszą.)
+
+Przebieg pokazu: ikona **DEMOS** → file window `\DEMOS` → **PLASMA.APP**.
+Na żywo (1024×768): `kdbg_blit8_calls=1`, `kdbg_palette_calls` rośnie
+(~1300 po kilkunastu sekundach), `kdbg_uf_count=0`, proces żyje —
+zrzuty [show-folder.png](display-demo/show-folder.png) i
+[show-plasma.png](display-demo/show-plasma.png).
+
+### Sterowanie testowe (pułapka harnessu)
+
+- `stress_atos.Session.click()`/`mouse()` ustawiają `mouse_scripted=1`,
+  a `handle_mouse()` **ignoruje** wtedy zdarzenia — te kliknięcia nie
+  docierają do pulpitu.  Do wstrzykiwania służy `inject()` (mailbox
+  `kdbg_test_mouse`, jeden zapis = jedno zdarzenie).
+- Dwuklik myszy zależy od `DBL_TICKS` (~0,98 s **czasu emulowanego**);
+  przy 1024×768 bywa niestabilny.  Dlatego test i pokaz używają ścieżek
+  deterministycznych: **klik + Enter** (ikona → `icon_activate`) oraz
+  **prawy klik + Enter** (wiersz file window → menu OPEN → `fb_activate`).
+
 ### Pliki zmienione / dodane
 
 - `ATOS 2.1/Makefile` — link `app_math.o` + wpis w bramce PIC,
@@ -159,4 +194,5 @@ proces stanął.
 - `ATOS 2.1/system/fxtrace.c` — nowa sonda etapów (`make fxprobe`),
 - `display-demo/test-demos-start.py` — regresja startu z file window,
 - zrzuty: `demos-boot.png`, `demos-filewin.png`, `demos-plasma.png`,
-  `demos-probe.png`, `demos-sysinfo.png`.
+  `demos-probe.png`, `demos-sysinfo.png`, `show-folder.png`,
+  `show-plasma.png` (1024×768).

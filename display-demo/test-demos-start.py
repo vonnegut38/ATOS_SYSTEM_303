@@ -117,6 +117,25 @@ def read_fxt(n):
     return open(out, "rb").read().decode("latin1").strip()
 
 
+def open_icon(s, x, y):
+    """Klik + Enter = icon_activate(zaznaczona). Bez dwukliku: DBL_TICKS liczy
+    sie w czasie EMULOWANYM, wiec przy wiekszym ekranie dwa klikniecia potrafia
+    wypasc poza okno dwukliku.  Enter jest deterministyczny."""
+    s.inject(x, y, 1)
+    s.inject(x, y, 0)
+    time.sleep(0.35)
+    s.key(0x1c)
+
+
+def open_row(s, x, y):
+    """Prawy klik na wiersz file window = menu kontekstowe, pozycja 0 = OPEN,
+    Enter = fb_activate(row).  Jedno zbocze przycisku, bez okna dwukliku."""
+    s.inject(x, y, 2)
+    s.inject(x, y, 0)
+    time.sleep(0.45)
+    s.key(0x1c)
+
+
 def main():
     keep = "--keep" in sys.argv
     prepare()
@@ -135,14 +154,14 @@ def main():
         blit_boot = s.rd32("kdbg_blit8_calls")
         pal_boot = s.rd32("kdbg_palette_calls")
 
-        s.dbl_fast(278, 62)                 # ikona DEMOS
+        open_icon(s, 278, 62)               # ikona DEMOS -> file window
         time.sleep(1.5)
         win = s.shot("demos-filewin")
         check("file window DEMOS", win[1] != boot[1],
               "zrzut demos-filewin.png")
 
         # --- PLASMA z file window -----------------------------------------
-        s.dbl_fast(FB_X, ROWS["PLASMA"])
+        open_row(s, FB_X, ROWS["PLASMA"])
         time.sleep(2.5)
         plasma = s.shot("demos-plasma")
         blit = s.rd32("kdbg_blit8_calls")
@@ -154,11 +173,12 @@ def main():
               "kdbg_uf_count %s" % uf)
         check("PLASMA: okno inne niz pulpit", plasma[1] != win[1],
               "zrzut demos-plasma.png")
-        s.click(PLASMA_X, PLASMA_Y)          # X w pasku tytulu = close (WCLS)
+        s.inject(PLASMA_X, PLASMA_Y, 1)      # X w pasku tytulu = close (WCLS)
+        s.inject(PLASMA_X, PLASMA_Y, 0)
         time.sleep(1.5)
 
         # --- FXTRACE: etapy startu do \FXTn.TXT ----------------------------
-        s.dbl_fast(FB_X, ROWS["ZZPROBE"])
+        open_row(s, FB_X, ROWS["ZZPROBE"])
         # Kazdy SAVE to osobny zapis FAT (~1 s na sklonowanym obrazie), wiec
         # czekamy na ostatni etap zamiast na staly czas.
         deadline = time.time() + 40.0
@@ -180,11 +200,12 @@ def main():
               ", ".join(got))
         check("FXTRACE: doszedl do READY", stages.get(9) == "READY",
               "FXT9=%r" % stages.get(9))
-        s.click(PLASMA_X, PLASMA_Y)          # zamknij okno proby
+        s.inject(PLASMA_X, PLASMA_Y, 1)      # zamknij okno proby
+        s.inject(PLASMA_X, PLASMA_Y, 0)
         time.sleep(1.2)
 
         # --- SYSINFO z tego samego file window (odniesienie) --------------
-        s.dbl_fast(FB_X, ROWS["SYSINFO"])
+        open_row(s, FB_X, ROWS["SYSINFO"])
         time.sleep(2.5)
         sysinfo = s.shot("demos-sysinfo")
         uf2 = s.rd32("kdbg_uf_count")
