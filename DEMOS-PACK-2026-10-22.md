@@ -8,10 +8,10 @@
 |---|---|---|---|
 | PLASMA.APP | spirala/zoom/rotator | 320×200 | wzór + paleta 236..251, ~40 fps |
 | TUNNEL.APP | tunel | 320×200 | wzór + paleta, ~40 fps |
-| FLAMES.APP | ogień | 160×100 | symulacja ognia + BLIT8, ~20 fps |
-| ROTOZOOM.APP | obrót+zoom tekstury | 160×100 | próbkowanie + BLIT8, ~20 fps |
-| SCALER.APP | skalowanie | 160×100 | próbkowanie + BLIT8, ~20 fps |
-| WOBBLE.APP | deformacja falkowa | 160×100 | próbkowanie + BLIT8, ~20 fps |
+| FLAMES.APP | ogień | 160×100 | symulacja ognia + BLIT8, ~11 fps |
+| ROTOZOOM.APP | obrót+zoom tekstury | 160×100 | próbkowanie + BLIT8, ~10 fps |
+| SCALER.APP | skalowanie | 160×100 | próbkowanie + BLIT8, ~14 fps |
+| WOBBLE.APP | deformacja falkowa | 160×100 | próbkowanie + BLIT8, ~12 fps |
 
 Wszystkie korzystają z `ATOS_CALL_BLIT8` i palety 236..251 (TOS), więc
 UI/ikony nie zmieniają kolorów.  Rozmiary obrazów po naprawie (2026-10-23):
@@ -20,10 +20,10 @@ UI/ikony nie zmieniają kolorów.  Rozmiary obrazów po naprawie (2026-10-23):
 |---|---|
 | PLASMA.APP | 2105 |
 | TUNNEL.APP | 2125 |
-| FLAMES.APP | 1705 |
-| ROTOZOOM.APP | 2133 |
-| SCALER.APP | 1991 |
-| WOBBLE.APP | 1967 |
+| FLAMES.APP | 1685 |
+| ROTOZOOM.APP | 2129 |
+| SCALER.APP | 1983 |
+| WOBBLE.APP | 1963 |
 
 ## Folder na pulpicie
 
@@ -76,6 +76,32 @@ starsze obrazy (np. `ATOS_AKTUALNY/ATOS.img`, KERNEL 463 834 B) ich nie mają.
   więc PLASMA/TUNNEL oddają najpierw **czarną klatkę**, a wzór wchodzi
   chwilę później.  Zmierzone: okno ~1–1,5 s od startu procesu, animacja
   ~2,5 s później (800×600 w Hatari).
+
+## FPS — pomiar (2026-10-23)
+
+Pomiar na 800×600 (`test-demos-fps.py`): czas z `kernel_timer_ticks`
+(Timer C = 50 Hz), klatki z `kdbg_palette_calls` (PLASMA/TUNNEL) albo
+`kdbg_blit8_calls` (reszta).
+
+| efekt | fps | co klatkę |
+|---|---:|---|
+| PLASMA | 41,9 | tylko paleta (wzór policzony raz) |
+| TUNNEL | 42,9 | tylko paleta |
+| FLAMES | 10,6 | pełny BLIT8 160×100 |
+| ROTOZOOM | 9,9 | pełny BLIT8 160×100 |
+| SCALER | 14,4 | pełny BLIT8 160×100 |
+| WOBBLE | 12,5 | pełny BLIT8 160×100 |
+
+Optymalizacja samych pętli (wskaźniki wierszy w FLAMES, krok fixed-point
+zamiast mnożeń w ROTOZOOM/SCALER, jedno `sin` na wiersz w WOBBLE) **nie
+zmieniła fps** — liczby są identyczne przed i po.  Limit nie leży więc
+w liczeniu pikseli, tylko w ścieżce BLIT8 → kompozytor → flush na każdą
+klatkę (audyt `AUDYT-WYDAJNOSCI-2026-10-22.md`: flush to ~73% kosztu).
+Efekty per-pixel mają więc ~10–15 fps, a nie „~20 fps” jak wcześniej
+zakładano; PLASMA/TUNNEL, które nie blitują co klatkę, dochodzą do ~42 fps.
+Podniesienie tych czterech wymaga kroku P0 z audytu (damage/flush na
+prostokątach, nie cała powierzchnia) — to ten sam krok 5 z
+`PERF-IMPLEMENTACJA-2026-10-22.md`.
 
 ## Paleta 236..251 a program TOS (2026-10-23)
 
@@ -225,6 +251,7 @@ proces żyje — zrzuty [show-folder.png](display-demo/show-folder.png) i
 - `ATOS 2.1/system/kernel_exception.c` — bariera palety 236..251 przy TOS,
 - `display-demo/test-demos-start.py` — regresja startu z file window,
 - `display-demo/test-demos-tos-palette.py` — paleta TOS vs animacja demo,
+- `display-demo/test-demos-fps.py` — pomiar fps z zegara jądra,
 - zrzuty: `demos-boot.png`, `demos-filewin.png`, `demos-plasma.png`,
   `demos-probe.png`, `demos-sysinfo.png`, `show-folder.png`,
   `show-plasma.png` (1024×768).

@@ -20,10 +20,14 @@
 #endif
 #if defined(FX_PLASMA) || defined(FX_TUNNEL)
 #define PAL_ANIM 1
+#ifndef FRAME_COUNTS
 #define FRAME_COUNTS 246u
+#endif
 #else
 #define PAL_ANIM 0
+#ifndef FRAME_COUNTS
 #define FRAME_COUNTS 615u
+#endif
 #endif
 #define WW W
 #define WH (H+16u)
@@ -210,41 +214,64 @@ static void apply_frame(unsigned phase)
 {
     unsigned x,y;(void)phase;
 #if defined(FX_FLAMES)
-    for(x=0;x<W;++x)buf[(H-1)*W+x]=(uint8_t)(12u+(rnd()&3u));
+    {uint8_t *last=buf+(H-1)*W;
+     for(x=0;x<W;++x)last[x]=(uint8_t)(12u+(rnd()&3u));}
     for(y=H-1;y>0;--y){
+        /* Wiersze jako wskazniki: bez pieciu mnozen y*W+x na piksel. */
+        const uint8_t *row=buf+y*W;
+        const uint8_t *below=buf+((y+1<H)?y+1:y)*W;
+        uint8_t *out=buf+(y-1)*W;
         for(x=0;x<W;++x){
-            unsigned a=buf[y*W+x];
-            unsigned l=(x?buf[y*W+x-1]:a),r=(x+1<W?buf[y*W+x+1]:a);
-            unsigned d=buf[(y+1<H?y+1:y)*W+x];
-            unsigned v=(a+l+r+d)>>2;
-            buf[(y-1)*W+x]=(uint8_t)(v>1u?v-1u:0u);
+            unsigned a=row[x];
+            unsigned l=(x?row[x-1]:a),r=(x+1<W?row[x+1]:a);
+            unsigned v=(a+l+r+below[x])>>2;
+            out[x]=(uint8_t)(v>1u?v-1u:0u);
         }
     }
     set_pal(firepal);
 #elif defined(FX_ROTOZOOM)
-    int co=sin_tab[(phase*3+64)&255],si=sin_tab[(phase*3)&255];
-    int zoom=150+((sin_tab[(phase*2)&255]+127)>>2);
-    for(y=0;y<H;++y)for(x=0;x<W;++x){
-        int dx=(int)x-(int)W/2,dy=(int)y-(int)H/2;
-        int tx=(((dx*co-dy*si)*zoom)>>12)+32;
-        int ty=(((dx*si+dy*co)*zoom)>>12)+32;
-        buf[y*W+x]=tex[((unsigned)ty&63u)*64u+((unsigned)tx&63u)];
-    }
-    set_pal(bluepal);
+    {int co=sin_tab[(phase*3+64)&255],si=sin_tab[(phase*3)&255];
+     int zoom=150+((sin_tab[(phase*2)&255]+127)>>2);
+     int32_t sxc=(int32_t)co*zoom,syc=(int32_t)si*zoom;   /* krok tx,ty na x */
+     int dx0=-(int)W/2;
+     for(y=0;y<H;++y){
+         int dy=(int)y-(int)H/2;
+         int32_t bx=((int32_t)dx0*co-(int32_t)dy*si)*zoom;
+         int32_t by=((int32_t)dx0*si+(int32_t)dy*co)*zoom;
+         uint8_t *dst=buf+y*W;
+         for(x=0;x<W;++x){
+             unsigned tx=(unsigned)((bx>>12)+32)&63u;
+             unsigned ty=(unsigned)((by>>12)+32)&63u;
+             dst[x]=tex[ty*64u+tx];
+             bx+=sxc;by+=syc;
+         }
+     }
+     set_pal(bluepal);}
 #elif defined(FX_SCALER)
-    int zoom=90+((sin_tab[(phase*2)&255]+127)>>1);
-    for(y=0;y<H;++y)for(x=0;x<W;++x){
-        int dx=(int)x-(int)W/2,dy=(int)y-(int)H/2;
-        int tx=((dx*zoom)>>8)+32,ty=((dy*zoom)>>8)+32;
-        buf[y*W+x]=tex[((unsigned)ty&63u)*64u+((unsigned)tx&63u)];
-    }
-    set_pal(bluepal);
+    {int zoom=90+((sin_tab[(phase*2)&255]+127)>>1);
+     int dx0=-(int)W/2;
+     for(y=0;y<H;++y){
+         int32_t bx=(int32_t)dx0*zoom;
+         unsigned ty=(unsigned)((((int)y-(int)H/2)*zoom>>8)+32)&63u;
+         uint8_t *dst=buf+y*W;
+         for(x=0;x<W;++x){
+             unsigned tx=(unsigned)((bx>>8)+32)&63u;
+             dst[x]=tex[ty*64u+tx];
+             bx+=zoom;
+         }
+     }
+     set_pal(bluepal);}
 #else /* WOBBLE */
-    for(y=0;y<H;++y)for(x=0;x<W;++x){
+    for(y=0;y<H;++y){
         int ox=sin_tab[(y*2+phase)&255]>>4;
-        int oy=sin_tab[(x*2-phase)&255]>>4;
-        int tx=((int)x+ox)&63,ty=((int)y+oy)&63;
-        buf[y*W+x]=tex[(unsigned)ty*64u+(unsigned)tx];
+        int tyb=(int)y&63;
+        uint8_t *dst=buf+y*W;
+        for(x=0;x<W;++x){
+            int oy=sin_tab[(x*2-phase)&255]>>4;
+            unsigned tx=(unsigned)((int)x+ox)&63u;
+            unsigned ty=(unsigned)(tyb+oy)&63u;
+            dst[x]=tex[ty*64u+tx];
+        }
     }
     set_pal(bluepal);
 #endif

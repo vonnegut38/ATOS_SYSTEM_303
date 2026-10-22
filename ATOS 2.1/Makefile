@@ -370,8 +370,10 @@ DEMO_FX := PLASMA TUNNEL FLAMES ROTOZOOM SCALER WOBBLE
 DEMO_APPS := $(addprefix build/system/DEMO_,$(addsuffix .APP,$(DEMO_FX)))
 demos: $(DEMO_APPS)
 
+# DEMO_CFLAGS pozwala zbudowac wariant pomiarowy (np. -DFRAME_COUNTS=246u)
+# bez zmiany zrodla: `make DEMO_CFLAGS=-DFRAME_COUNTS=246u demos`.
 build/system/demo_%.o: system/demofx.c include/gui_app.h include/app_abi.h system/icons_ids.h
-	$(CC) $(GUI_APP_CFLAGS) -DFX_$* -MMD -MP -c $< -o $@
+	$(CC) $(GUI_APP_CFLAGS) $(DEMO_CFLAGS) -DFX_$* -MMD -MP -c $< -o $@
 # app_math.o is NOT optional here.  Without it the linker pulls the stock
 # libgcc __divsi3/__umodsi3, whose internal calls are absolute (jsr 0x660)
 # while the image is loaded at an arbitrary heap address: the first division
