@@ -1,4 +1,4 @@
-# ATOS DEMOS — paczka efektów (2026-10-22)
+# ATOS DEMOS — paczka efektów (2026-10-22, diagnoza 2026-10-23)
 
 ## Zawartość
 
@@ -14,44 +14,149 @@
 | WOBBLE.APP | deformacja falkowa | 160×100 | próbkowanie + BLIT8, ~20 fps |
 
 Wszystkie korzystają z `ATOS_CALL_BLIT8` i palety 236..251 (TOS), więc
-UI/ikony nie zmieniają kolorów.
+UI/ikony nie zmieniają kolorów.  Rozmiary obrazów po naprawie (2026-10-23):
+
+| plik | bajty |
+|---|---|
+| PLASMA.APP | 2093 |
+| TUNNEL.APP | 2077 |
+| FLAMES.APP | 1705 |
+| ROTOZOOM.APP | 2133 |
+| SCALER.APP | 1991 |
+| WOBBLE.APP | 1967 |
 
 ## Folder na pulpicie
 
-Desktop obsługuje teraz wpis typu folder w `LAUNCH.CFG`:
+Desktop obsługuje wpis typu folder w `LAUNCH.CFG`:
 `DEMOS=*D\DEMOS`; ikona `ICON_FOLDER`; klik otwiera file window tego
 katalogu. `\DEMOS` tworzy `tools/img_mkdir.py` (FAT16).
 
-## Build
+## Build i instalacja
 
 `make TOS=1 demos` buduje `build/system/DEMO_*.APP`.
-Gotowe aplikacje instalowane jako `\DEMOS\*.APP`.
+Gotowe aplikacje instaluje się jako `\DEMOS\*.APP`, np.:
 
-## Stan testów
+```sh
+for fx in PLASMA TUNNEL FLAMES ROTOZOOM SCALER WOBBLE; do
+  python3 ../display-demo/install_file.py obraz.img \
+      "\\DEMOS\\$fx.APP" build/system/DEMO_$fx.APP
+done
+```
+
+(`install_file.py` zakłada plik, jeśli go nie ma; katalog `\DEMOS` musi
+już istnieć.)
+
+## Stan testów (2026-10-23)
 
 - folder/ikona: działa (zrzut `folder-icon.png`),
-- file window listuje sześć aplikacji (`folder-open.png`),
-- start SYSINFO z tego samego file window działa,
-- start PLASMA/demo z file window w harness dawał `STARTED`, ale okno
-  nie pojawiało się — problem specyficzny dla aplikacji BLIT8/PLASMA przy
-  spawnie z pulpitu; do dalszej diagnozy (nie folderu).
-
+- file window listuje aplikacje (`folder-open.png`),
+- start SYSINFO z tego samego file window działa (`demos-sysinfo.png`),
+- start PLASMA i pozostałych efektów z file window: **działa** —
+  okno wstaje, BLIT8/PALETTE rosną, brak wyjątku CPU
+  (`test-demos-start.py` 9/9 PASS, zrzut `demos-plasma.png`),
+- ślad etapów startu: `\FXT0.TXT`..`\FXT9.TXT` dochodzi do `READY`
+  (`FXTRACE.APP`, zrzut `demos-probe.png`).
 
 ## Korekta 160x100 (2026-10-22)
 
-Wszystkie efekty są teraz 160×100 i korzystają z **statycznego bufora**
-(bez `ATOS_CALL_ALLOC`), żeby wykluczyć limit heapu przy spawnie z pulpitu.
-PLASMA/TUNNEL nadal animują tylko paletę (~40 fps), pozostałe liczą
-16 tys. pikseli/klatkę (~20 fps).
+Wszystkie efekty są 160×100 i korzystają z **statycznego bufora**
+(bez `ATOS_CALL_ALLOC`). PLASMA/TUNNEL animują tylko paletę (~40 fps),
+pozostałe liczą 16 tys. pikseli/klatkę (~20 fps).  To NIE było przyczyną
+braku okna — patrz niżej.
 
+## Diagnoza: „STARTED, ale okno nie wstaje” (2026-10-23)
 
-## Stan WIP (2026-10-22, do dokończenia)
+Objaw z 2026-10-22: proces `STARTED`, okno się nie pojawia, ślad `FXT0..`
+nie powstaje.  Folder, file window i 160×100 były niewinne.
 
-- folder `\DEMOS` + ikona + file window: **działa**,
-- SYSINFO uruchomiony z tego samego file window: **działa**,
-- PLASMA/demo apps: proces `STARTED`, ale **app_main nie dochodzi do okna**;
-  ślad `FXT0..` nie powstaje, więc problem jest przed/na starcie aplikacji,
-  nie w folderze ani w 160×100.
-- następny krok: minimalna aplikacja zapisująca etapy (lookup GFX/GUI,
-  GUI_BEGIN_KEYS, VIDEO_MODE, WINDOW, CONTENT, BLIT8) do **osobnych plików**
-  `\FXTn.TXT` i porównanie z SYSINFO; potem poprawka.
+### Przyczyna
+
+`build/system/DEMO_*.APP` były linkowane **bez `build/system/app_math.o`**:
+
+```make
+# przed naprawą
+$(CC) ... -o build/system/demo_$*.elf $(filter %.o,$^) -lgcc
+#                        ^ tylko gui_app_runtime.o + demo_$*.o
+```
+
+Linker brał więc z `-lgcc` stockowe `__divsi3`/`__umodsi3`/`__mulsi3`.
+Te pomocniki nie są PC-relative: wołają się **absolutnym** `jsr`:
+
+```
+__divsi3:  jsr 0x660   <__udivsi3>     ; adres z linku, nie base+0x660
+```
+
+Obraz `.APP` jest linkowany pod adres 0 i ładowany przez jądro pod
+dowolnym adresem heapu (bez relokacji).  Pierwsze dzielenie w efekcie
+skakało więc do niskiej pamięci.  Zapis jądra z rozbiegu
+(`kdbg_uf_*`, odczyt przez `hatari-debug`):
+
+| licznik | wartość | znaczenie |
+|---|---|---|
+| `kdbg_uf_count` | 1 | proces padł na wyjątku CPU |
+| `kdbg_uf_vector` | 11 | Line 1010 emulator (śmieci pod 0x724) |
+| `kdbg_uf_pc` | 0x724 | cel absolutnego `jsr`, nie `base+0x724` |
+| `kdbg_uf_image` | 0x11fe4a0 | baza obrazu w heapie |
+| `kdbg_uf_savedpc` | `base+0x20` | `app_entry` — żadnego syscallu po starcie |
+
+W `demofx.c` pierwsze dzielenie jest w `draw_static()` → `atan2_8()`
+(`32*ay/ax`), czyli **po** `GFX_WINDOW`, ale w tej samej klatce.  Jądro
+zamyka okna wychodzącego procesu (`kernel_wm_close_pid`), więc okno
+powstawało i natychmiast znikało — wizualnie „app_main nie doszedł do
+okna”.  Działająca PLASMA (`system/plasma.c` → `PLASMA.APP`) ma w Makefile
+`app_math.o`, dlatego startowała z docka poprawnie.
+
+### Dlaczego ślad `FXT` nie powstawał
+
+Doraźna sonda z 2026-10-22 liczyła `n % 10` **przed** pierwszym zapisem
+pliku — ginęła więc na tym samym `__umodsi3`, zanim zapisała `FXT0`.
+Dodatkowo wpisywała cyfrę etapu pod indeks 5 (`'.'`) zamiast 4, więc
+nazwa wychodziła `\FXT00TXT`.  To nie był brak startu aplikacji, tylko
+usterka samej sondy.
+
+### Naprawa
+
+1. `Makefile`: `DEMO_%.APP` linkuje `app_math.o`; `$(DEMO_APPS)` jest
+   w liście celów przebudowywanych po zmianie `app_math.o`.
+2. `tools/check_gui_apps.py`: bramka PIC obejmuje teraz `PLASMA`,
+   `DEMO_PLASMA/TUNNEL/FLAMES/ROTOZOOM/SCALER/WOBBLE` i `FXTRACE`;
+   z reguły `DEMO_%.APP` usunięto `|| true`, więc błąd jest widoczny
+   od razu, a `make check` (`check-gui-apps`) buduje i sprawdza efekty.
+3. `system/fxtrace.c` + `make fxprobe` → `FXTRACE.APP`: sonda startu
+   zapisująca `\FXTn.TXT` po każdym etapie.  Sama nie używa dzielenia
+   ani modulo (etap < 10), żeby nie mogła paść na tym, co diagnozuje.
+
+Bramka `check_gui_apps.py` wykrywa dokładnie tę klasę błędu: dla każdego
+`jsr`/`jmp` w obrazie wymaga celu rejestrowego (`%aN`), czyli braku
+adresu absolutnego.
+
+### Weryfikacja
+
+`display-demo/test-demos-start.py` (Hatari + cmd-fifo, kopia obrazu,
+bez udziału użytkownika) — 9/9 PASS:
+
+| krok | wynik |
+|---|---|
+| dwuklik ikony DEMOS → file window | OK |
+| dwuklik PLASMA.APP → BLIT8 0→1 | OK |
+| PLASMA: PALETTE 0→~210 (animacja) | OK |
+| PLASMA: `kdbg_uf_count` bez zmian | OK |
+| okno PLASMA widoczne (`demos-plasma.png`) | OK |
+| FXTRACE: `FXT0..FXT9` = ENTER…READY | OK |
+| FXTRACE: doszedł do `READY` | OK |
+| SYSINFO z tego samego file window | OK (`demos-sysinfo.png`) |
+
+Etapy `FXTRACE` (zapisane pliki, każdy ~1 s na sklonowanym obrazie):
+`ENTER, GFX, GUI, KEYS, MODE, WINDOW, TITLE, CONTENT, BLIT8, READY`.
+Gdyby start znowu się psuł, najwyższy plik `FXTn` wskazuje krok, na którym
+proces stanął.
+
+### Pliki zmienione / dodane
+
+- `ATOS 2.1/Makefile` — link `app_math.o` + wpis w bramce PIC,
+- `ATOS 2.1/tools/check_gui_apps.py` — efekty i sonda w bramce PIC,
+- `ATOS 2.1/system/demofx.c` — komentarz o wymaganym `app_math.o`,
+- `ATOS 2.1/system/fxtrace.c` — nowa sonda etapów (`make fxprobe`),
+- `display-demo/test-demos-start.py` — regresja startu z file window,
+- zrzuty: `demos-boot.png`, `demos-filewin.png`, `demos-plasma.png`,
+  `demos-probe.png`, `demos-sysinfo.png`.

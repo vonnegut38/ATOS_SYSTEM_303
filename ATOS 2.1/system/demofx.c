@@ -1,6 +1,10 @@
 /* ATOS DEMOS: szesc efektow demoscenowych w jednym zrodle.
-   PLASMA/TUNNEL: 320x200, wzor rysowany raz + animacja palety (40 fps).
-   FLAMES/ROTOZOOM/SCALER/WOBBLE: 160x100, per-pixel BLIT8 (~20 fps). */
+   Wszystkie 160x100, statyczny bufor (bez ALLOC przy starcie z pulpitu).
+   PLASMA/TUNNEL: wzor rysowany raz + animacja palety (40 fps).
+   FLAMES/ROTOZOOM/SCALER/WOBBLE: per-pixel BLIT8 (~20 fps).
+   UWAGA: linkowac z app_math.o (Makefile, cel DEMO_%.APP).  Bez tego do
+   obrazu wchodzi libgcc __divsi3 z absolutnym `jsr 0x660` i proces ginie
+   przy pierwszym dzieleniu, mimo ze obraz jest PC-relative. */
 #include "gui_app.h"
 #include "app_abi.h"
 #include "icons_ids.h"

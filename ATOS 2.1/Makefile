@@ -371,11 +371,28 @@ demos: $(DEMO_APPS)
 
 build/system/demo_%.o: system/demofx.c include/gui_app.h include/app_abi.h system/icons_ids.h
 	$(CC) $(GUI_APP_CFLAGS) -DFX_$* -MMD -MP -c $< -o $@
-build/system/DEMO_%.APP: build/system/gui_app_runtime.o build/system/demo_%.o linker/app-sys.ld include/gui_app.h include/app_abi.h
+# app_math.o is NOT optional here.  Without it the linker pulls the stock
+# libgcc __divsi3/__umodsi3, whose internal calls are absolute (jsr 0x660)
+# while the image is loaded at an arbitrary heap address: the first division
+# jumped to low RAM, the process died with "Line 1010" right after creating its
+# window, and the desktop closed that window in the same frame ("STARTED, no
+# window").  `make check` (check-gui-apps) now gates every DEMO_*.APP.
+build/system/DEMO_%.APP: build/system/gui_app_runtime.o build/system/demo_%.o build/system/app_math.o linker/app-sys.ld include/gui_app.h include/app_abi.h
 	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/demo_$*.elf $(filter %.o,$^) -lgcc
 	$(OBJCOPY) -O binary build/system/demo_$*.elf $@
 	python3 tools/patch_boot_checksum.py $@
-	@python3 tools/check_gui_apps.py $@ >/dev/null 2>&1 || true
+
+# ---- FXTRACE: diagnostic for "STARTED but no window" ----------------------
+# Writes one file per startup stage (\FXT0.TXT..\FXT9.TXT); the highest file on
+# disk says how far app_main got.  Diagnostic only - not shipped in \DEMOS.
+#   make fxprobe   ->  build/system/FXTRACE.APP
+fxprobe: build/system/FXTRACE.APP
+build/system/fxtrace.o: system/fxtrace.c include/gui_app.h include/app_abi.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/FXTRACE.APP: build/system/gui_app_runtime.o build/system/fxtrace.o build/system/app_math.o linker/app-sys.ld include/gui_app.h include/app_abi.h
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/fxtrace.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/fxtrace.elf $@
+	python3 tools/patch_boot_checksum.py $@
 all: build/system/HW.APP
 
 build/system/dirtest_app.o: system/dirtest_app.S
@@ -1250,7 +1267,8 @@ build/system/MONODESK.APP build/system/COUNT.APP build/system/NOTE.APP \
 build/system/COMMAND.APP build/system/FATWRITE.APP build/system/COMTEST.APP \
 build/system/CACHETST.APP build/system/TRASHTST.APP build/system/WINDEMO.APP \
 build/system/WMDEMO.APP build/system/GFXBENCH.APP build/system/TERMTST.APP \
-build/system/AC.APP build/system/SETUP.APP build/system/TASKMGR.APP build/system/PLASMA.APP: build/system/app_math.o
+build/system/AC.APP build/system/SETUP.APP build/system/TASKMGR.APP build/system/PLASMA.APP \
+$(DEMO_APPS): build/system/app_math.o
 
 build/system/gui_app_runtime.o: system/gui_app_runtime.S
 	$(CC) $(ASFLAGS) -c $< -o $@
@@ -1303,7 +1321,8 @@ check-wm-blit:
 check-gui-apps: build/system/SYSINFO.APP build/system/MONODESK.APP build/system/COUNT.APP \
 	build/system/NOTE.APP build/system/COMMAND.APP build/system/FATWRITE.APP \
 	build/system/COMTEST.APP build/system/CACHETST.APP build/system/TRASHTST.APP \
-	build/system/TERMTST.APP
+	build/system/TERMTST.APP build/system/PLASMA.APP $(DEMO_APPS) \
+	build/system/FXTRACE.APP
 	python3 tools/check_gui_apps.py
 
 all: check-gui-apps
