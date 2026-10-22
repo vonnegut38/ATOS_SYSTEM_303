@@ -6,8 +6,8 @@
 
 | plik | efekt | rozmiar | metoda |
 |---|---|---|---|
-| PLASMA.APP | spirala/zoom/rotator | 160×100 | wzór + paleta 236..251, ~40 fps |
-| TUNNEL.APP | tunel | 160×100 | wzór + paleta, ~40 fps |
+| PLASMA.APP | spirala/zoom/rotator | 320×200 | wzór + paleta 236..251, ~40 fps |
+| TUNNEL.APP | tunel | 320×200 | wzór + paleta, ~40 fps |
 | FLAMES.APP | ogień | 160×100 | symulacja ognia + BLIT8, ~20 fps |
 | ROTOZOOM.APP | obrót+zoom tekstury | 160×100 | próbkowanie + BLIT8, ~20 fps |
 | SCALER.APP | skalowanie | 160×100 | próbkowanie + BLIT8, ~20 fps |
@@ -18,8 +18,8 @@ UI/ikony nie zmieniają kolorów.  Rozmiary obrazów po naprawie (2026-10-23):
 
 | plik | bajty |
 |---|---|
-| PLASMA.APP | 2093 |
-| TUNNEL.APP | 2077 |
+| PLASMA.APP | 2105 |
+| TUNNEL.APP | 2125 |
 | FLAMES.APP | 1705 |
 | ROTOZOOM.APP | 2133 |
 | SCALER.APP | 1991 |
@@ -62,12 +62,34 @@ starsze obrazy (np. `ATOS_AKTUALNY/ATOS.img`, KERNEL 463 834 B) ich nie mają.
 - ślad etapów startu: `\FXT0.TXT`..`\FXT9.TXT` dochodzi do `READY`
   (`FXTRACE.APP`, zrzut `demos-probe.png`).
 
-## Korekta 160x100 (2026-10-22)
+## Rozdzielczości efektów (2026-10-23)
 
-Wszystkie efekty są 160×100 i korzystają z **statycznego bufora**
-(bez `ATOS_CALL_ALLOC`). PLASMA/TUNNEL animują tylko paletę (~40 fps),
-pozostałe liczą 16 tys. pikseli/klatkę (~20 fps).  To NIE było przyczyną
-braku okna — patrz niżej.
+- **PLASMA/TUNNEL: 320×200**.  Wzór liczy się raz; bufor 64 KB jest brany z
+  `ATOS_CALL_ALLOC` i zwalniany po blicie, bo statyczny leżałby poza zasięgiem
+  PC-relative obrazu (±32 KB).  Wcześniejsze 160×100 weszło tylko dlatego, że
+  podejrzewano limit heapu przy starcie z pulpitu — to była błędna diagnoza.
+  `atan2_8` używa 16-bitowego `divu.w` (argumenty ≤ 320), bo dzielenie
+  przez `app_math` (odejmowanie) wydłużało start 320×200 do ~2,5 s.
+- **FLAMES/ROTOZOOM/SCALER/WOBBLE: 160×100** z buforem statycznym
+  (16 tys. pikseli/klatkę, ~20 fps).
+- Okno powstaje przy pierwszym `BLIT8` (WM tworzy powierzchnię leniwie),
+  więc PLASMA/TUNNEL oddają najpierw **czarną klatkę**, a wzór wchodzi
+  chwilę później.  Zmierzone: okno ~1–1,5 s od startu procesu, animacja
+  ~2,5 s później (800×600 w Hatari).
+
+## Paleta 236..251 a program TOS (2026-10-23)
+
+Zakres 236..251 to jednocześnie paleta okna programu TOS
+(`tos_prg.c: TOS_CLIENT_PALETTE_BASE`).  PLASMA/TUNNEL animują te wpisy,
+a przy `WVIS 0` (okno zasłonięte) wołają `restore_palette()` z zerami —
+skutek: **okno TOS robiło się czarne** (kontrola negatywna: 1,2% nie-czarnych
+pikseli klienta 640×400).
+
+Naprawa w jądrze (`kernel_exception.c`, PALETTE=90): dopóki
+`kernel_tos_running()`, zapisy aplikacji w zakres 236..251 (także zerowanie
+i `count=0`) są ignorowane.  Po wyjściu programu TOS pulpit przywraca motyw,
+a demo wraca do animacji.  Z barierą okno TOS ma ~86% nie-czarnych pikseli
+i 0,28% zmian między dwiema klatkami (`test-demos-tos-palette.py`).
 
 ## Diagnoza: „STARTED, ale okno nie wstaje” (2026-10-23)
 
@@ -200,7 +222,9 @@ zrzuty [show-folder.png](display-demo/show-folder.png) i
 - `ATOS 2.1/system/demofx.c` — komentarz o wymaganym `app_math.o`,
 - `ATOS 2.1/system/fxtrace.c` — nowa sonda etapów (`make fxprobe`),
 - `ATOS 2.1/tools/install_demos.py` — instalator paczki (`make demos-image`),
+- `ATOS 2.1/system/kernel_exception.c` — bariera palety 236..251 przy TOS,
 - `display-demo/test-demos-start.py` — regresja startu z file window,
+- `display-demo/test-demos-tos-palette.py` — paleta TOS vs animacja demo,
 - zrzuty: `demos-boot.png`, `demos-filewin.png`, `demos-plasma.png`,
   `demos-probe.png`, `demos-sysinfo.png`, `show-folder.png`,
   `show-plasma.png` (1024×768).

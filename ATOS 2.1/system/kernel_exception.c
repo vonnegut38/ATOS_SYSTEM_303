@@ -2434,13 +2434,28 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         for(j=0;j<64u;++j){destination[j]=system_exec_path[j];if(!system_exec_path[j])break;}
         user_syscall_result=0;return 0;}
     if(call==90u){
-        /* PALETTE: prywatny zakres 4..15 dla animacji demoscenowych.
+        /* PALETTE: prywatny zakres 236..251 dla animacji demoscenowych.
            count=0 przywraca palete motywu (po wyjsciu/ukryciu PLASMA). */
         uint32_t first=argument0,count=argument1;
         const uint16_t *rgb=(const uint16_t *)pointer0;
+        /* 236..251 to JEDNOCZESNIE paleta okna programu TOS (tos_prg.c:
+           TOS_CLIENT_PALETTE_BASE).  Gdy taki program dziala, aplikacja nie
+           moze przestawiac jego kolorow: PLASMA/TUNNEL animuja te wpisy co
+           klatke, a na WVIS 0 zeruja je - okno TOS robilo sie czarne.
+           Blokujemy caly zapis (takze zerowanie), dopoki TOS dziala; po jego
+           wyjsciu pulpit przywraca motyw, a demo wraca do animacji. */
+#if CONFIG_TOS
+        {extern int kernel_tos_running(void);
+         if(kernel_tos_running()&&!count){user_syscall_result=0;return 0;}}
+#endif
         if(!count){user_syscall_result=kgfx_theme_apply(kgfx_theme_current());return 0;}
         if(first>=256u||count>256u-first||!rgb||!user_range(rgb,count*2u)){
             user_syscall_result=-0x3e0;return 0;}
+#if CONFIG_TOS
+        {extern int kernel_tos_running(void);
+         if(kernel_tos_running()&&first<252u&&first+count>236u){
+             user_syscall_result=0;return 0;}}
+#endif
         {uint32_t k;for(k=0;k<count;++k)(void)kgfx_set_palette((uint8_t)(first+k),rgb[k]);}
         ++kdbg_palette_calls;
         user_syscall_result=0;return 0;

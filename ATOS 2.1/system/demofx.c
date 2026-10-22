@@ -1,7 +1,9 @@
 /* ATOS DEMOS: szesc efektow demoscenowych w jednym zrodle.
-   Wszystkie 160x100, statyczny bufor (bez ALLOC przy starcie z pulpitu).
-   PLASMA/TUNNEL: wzor rysowany raz + animacja palety (40 fps).
-   FLAMES/ROTOZOOM/SCALER/WOBBLE: per-pixel BLIT8 (~20 fps).
+   PLASMA/TUNNEL: 320x200, wzor rysowany raz do bufora z ALLOC i animowana
+   tylko paleta (40-50 fps); bufor 64 KB nie moze byc statyczny, bo lezalby
+   poza zasiegiem PC-relative (+/-32 KB) obrazu .APP.
+   FLAMES/ROTOZOOM/SCALER/WOBBLE: 160x100, statyczny bufor, per-pixel
+   BLIT8 (~20 fps).
    UWAGA: linkowac z app_math.o (Makefile, cel DEMO_%.APP).  Bez tego do
    obrazu wchodzi libgcc __divsi3 z absolutnym `jsr 0x660` i proces ginie
    przy pierwszym dzieleniu, mimo ze obraz jest PC-relative. */
@@ -9,8 +11,13 @@
 #include "app_abi.h"
 #include "icons_ids.h"
 
+#if defined(FX_PLASMA) || defined(FX_TUNNEL)
+#define W 320u
+#define H 200u
+#else
 #define W 160u
 #define H 100u
+#endif
 #if defined(FX_PLASMA) || defined(FX_TUNNEL)
 #define PAL_ANIM 1
 #define FRAME_COUNTS 246u
@@ -57,7 +64,11 @@ static const signed char sin_tab[256] __attribute__((unused))= {
     -90, -88, -85, -83, -81, -78, -76, -73, -71, -68, -65, -63, -60, -57, -54, -51,
     -49, -46, -43, -40, -37, -34, -31, -28, -25, -22, -19, -16, -12, -9, -6, -3,
 };
+#if defined(FX_PLASMA) || defined(FX_TUNNEL)
+static uint8_t *buf;                 /* 64 KB z ATOS_CALL_ALLOC, rysowany raz */
+#else
 static uint8_t buf[W*H];
+#endif
 #if defined(FX_ROTOZOOM)||defined(FX_SCALER)||defined(FX_WOBBLE)
 static uint8_t tex[64u*64u];
 #endif
@@ -119,9 +130,17 @@ static unsigned __attribute__((unused)) isqrt_u(unsigned n)
 }
 static unsigned __attribute__((unused)) atan2_8(int y,int x)
 {
-    int ax=x<0?-x:x,ay=y<0?-y:y;unsigned a;
+    unsigned ax=x<0?(unsigned)(-x):(unsigned)x;
+    unsigned ay=y<0?(unsigned)(-y):(unsigned)y;
+    unsigned a;
     if(!ax&&!ay)return 0u;
-    if(ax>=ay)a=(unsigned)(32*ay/ax);else a=(unsigned)(64-32*ax/ay);
+    /* 16-bitowe dzielenie (divu.w) zamiast 32-bitowego __udivsi3 z app_math.
+       To najgoretsza petla startu wzoru (320x200 = 64000 px, dwa dzielenia
+       na piksel); argumenty <= 320, wiec 32*ay <= 10240 miesci sie w 16
+       bitach.  Na app_math (dzielenie przez odejmowanie) start 320x200
+       trwal ~2,5 s, tutaj schodzi do ulamka sekundy. */
+    if(ax>=ay)a=(unsigned)((uint16_t)(32u*ay)/(uint16_t)ax);
+    else a=64u-(unsigned)((uint16_t)(32u*ax)/(uint16_t)ay);
     if(x<0)a=128u-a;
     if(y<0)a=256u-a;
     return a&255u;
@@ -129,15 +148,26 @@ static unsigned __attribute__((unused)) atan2_8(int y,int x)
 static uint32_t rng __attribute__((unused))=1234567u;
 static unsigned __attribute__((unused)) rnd(void){rng=rng*1103515245u+12345u;return (rng>>16)&0x7fffu;}
 
+#if !defined(FX_PLASMA) && !defined(FX_TUNNEL)
 static void blit_frame(void)
 {
     (void)gui_call(ATOS_CALL_BLIT8,W,H,buf,0u);
 }
+#endif
 
 #if defined(FX_PLASMA) || defined(FX_TUNNEL)
-static void draw_static(void)
+static int draw_static(void)
 {
     unsigned x,y;
+    /* 64 KB nie zmiesci sie w zasiegu PC-relative obrazu (limit +/-32 KB),
+       wiec bufor bierzemy z heapu i zwalniamy po jedynym blicie. */
+    buf=(uint8_t *)(uintptr_t)gui_call(ATOS_CALL_ALLOC,(uint32_t)W*H,1u,0u,0u);
+    if(!buf)return -1;
+    /* Okno powstaje przy pierwszym BLIT8 (WM tworzy powierzchnie leniwie).
+       Wzór 320x200 liczy się chwilę, więc najpierw oddajemy CZARNY bufor:
+       okno pojawia się od razu, a wzór wchodzi kilkaset ms później. */
+    for(y=0;y<W*H;++y)buf[y]=0u;
+    (void)gui_call(ATOS_CALL_BLIT8,W,H,buf,0u);
     for(y=0;y<H;++y)for(x=0;x<W;++x){
         int dx=(int)x-(int)(W/2),dy=(int)y-(int)(H/2);
         unsigned r=isqrt_u((unsigned)(dx*dx+dy*dy));
@@ -150,7 +180,10 @@ static void draw_static(void)
         v&=255;
         buf[y*W+x]=(uint8_t)(236+(v>>4));
     }
-    blit_frame();
+    (void)gui_call(ATOS_CALL_BLIT8,W,H,buf,0u);
+    (void)gui_call(ATOS_CALL_FREE,(uint32_t)(uintptr_t)buf,0u,0u,0u);
+    buf=0;
+    return 0;
 }
 static void apply_frame(unsigned phase)
 {
@@ -252,7 +285,8 @@ int app_main(void)
     (void)gfx(GFX_TITLE,(uint32_t)(uintptr_t)effect_name(),0,0);
     (void)gfx(GFX_CONTENT,CLIENT_H,0,0);
 #if defined(FX_PLASMA) || defined(FX_TUNNEL)
-    draw_static();apply_frame(0);
+    if(draw_static()!=0)return 1;
+    apply_frame(0);
 #else
     init_effect();apply_frame(0);
 #endif

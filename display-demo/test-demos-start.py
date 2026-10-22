@@ -67,15 +67,17 @@ DEMOS=*D\\DEMOS
 # row 0 = "..", then alphabetical: FLAMES PLASMA ROTOZOOM SCALER SYSINFO TUNNEL
 # WOBBLE ZZPROBE
 FB_X = 180
-# Okno efektu przy 800x600: ramka (320,242) 160x116 (klient 320,258..358);
-# X to skrajne 16 px paska tytulu -> srodek (472,250).
+# Okno efektu: X to skrajne 16 px paska tytulu.  160x116 stoi na (320,242),
+# 320x216 (PLASMA/TUNNEL) na (240,192) - pozycje liczy app_main z GFX_VIDEO_MODE.
 CLOSE_X, CLOSE_Y = 472, 250
 EXPECTED = ["ENTER", "GFX", "GUI", "KEYS", "MODE", "WINDOW", "TITLE",
             "CONTENT", "BLIT8", "READY"]
 ROWS = {"FLAMES": 147, "PLASMA": 165, "ROTOZOOM": 183, "SCALER": 201,
         "SYSINFO": 219, "TUNNEL": 237, "WOBBLE": 255, "ZZPROBE": 273}
-EFFECTS = [("FLAMES", 147), ("PLASMA", 165), ("ROTOZOOM", 183),
-           ("SCALER", 201), ("TUNNEL", 237), ("WOBBLE", 255)]
+# (nazwa, wiersz w file window, x/y X-gadgetu okna)
+EFFECTS = [("FLAMES", 147, 472, 250), ("PLASMA", 165, 552, 200),
+           ("ROTOZOOM", 183, 472, 250), ("SCALER", 201, 472, 250),
+           ("TUNNEL", 237, 552, 200), ("WOBBLE", 255, 472, 250)]
 
 
 def sh(cmd):
@@ -122,22 +124,24 @@ def read_fxt(n):
     return open(out, "rb").read().decode("latin1").strip()
 
 
-def open_icon(s, x, y):
-    """Klik + Enter = icon_activate(zaznaczona). Bez dwukliku: DBL_TICKS liczy
-    sie w czasie EMULOWANYM, wiec przy wiekszym ekranie dwa klikniecia potrafia
-    wypasc poza okno dwukliku.  Enter jest deterministyczny."""
-    s.inject(x, y, 1)
-    s.inject(x, y, 0)
-    time.sleep(0.35)
-    s.key(0x1c)
+def open_last_icon(s):
+    """Wybierz OSTATNIA ikone pulpitu strzalka w lewo i uruchom Enterem.
+
+    Pewniejsze niz klik+Enter: jedno zbocze klawisza nie zalezy od tego, czy
+    pulpit zdazyl przetworzyc release myszy przed Enterem (raz na kilka bootow
+    Enter przychodzil ze starym sel_icon=-1 i zamiast folderu nic sie nie
+    dzialo).  Ostatnia ikona to DEMOS (w LAUNCH.CFG jest na koncu)."""
+    s.key(0x4b)                 # Left: sel_icon = icon_count-1 (DEMOS)
+    time.sleep(0.3)
+    s.key(0x1c)                 # Enter: icon_activate(sel_icon)
 
 
-def close_window(s, timeout=8.0):
+def close_window(s, x=CLOSE_X, y=CLOSE_Y, timeout=8.0):
     """X w pasku tytułu -> WCLS -> app_main kończy się, jądro woła
     kernel_user_end (kdbg_end_pid/status).  Zwraca status wyjścia albo None."""
     before = s.rd32("kdbg_end_pid")
-    s.inject(CLOSE_X, CLOSE_Y, 1)
-    s.inject(CLOSE_X, CLOSE_Y, 0)
+    s.inject(x, y, 1)
+    s.inject(x, y, 0)
     deadline = time.time() + timeout
     while time.time() < deadline:
         pid = s.rd32("kdbg_end_pid")
@@ -174,29 +178,42 @@ def main():
         blit_boot = s.rd32("kdbg_blit8_calls")
         pal_boot = s.rd32("kdbg_palette_calls")
 
-        open_icon(s, 278, 62)               # ikona DEMOS -> file window
+        open_last_icon(s)                   # DEMOS -> file window
         time.sleep(1.5)
         win = s.shot("demos-filewin")
         check("file window DEMOS", win[1] != boot[1],
               "zrzut demos-filewin.png")
 
         # --- wszystkie sześć efektów z file window ------------------------
-        for name, row in EFFECTS:
+        for name, row, cx, cy in EFFECTS:
             b0 = s.rd32("kdbg_blit8_calls")
             p0 = s.rd32("kdbg_palette_calls")
             u0 = s.rd32("kdbg_uf_count")
+            t0 = time.time()
             open_row(s, FB_X, row)
-            time.sleep(2.0)
+            # Każdy efekt robi BLIT8 przed animacją; PLASMA/TUNNEL najpierw
+            # oddają czarną klatkę (okno od razu), a wzór liczą chwilę dłużej.
+            deadline = t0 + 10.0
+            while time.time() < deadline and s.rd32("kdbg_blit8_calls") <= b0:
+                time.sleep(0.2)
+            first = time.time() - t0
+            deadline = time.time() + 10.0
+            while time.time() < deadline and s.rd32("kdbg_palette_calls") <= p0:
+                time.sleep(0.2)
+            anim = time.time() - t0
+            time.sleep(0.6)                   # niech paleta kilka razy drgnie
             shot = s.shot("demos-%s" % name.lower())
             b1 = s.rd32("kdbg_blit8_calls")
             p1 = s.rd32("kdbg_palette_calls")
             u1 = s.rd32("kdbg_uf_count")
-            check("%s: BLIT8" % name, b1 > b0, "%s -> %s" % (b0, b1))
-            check("%s: PALETTE" % name, p1 > p0, "%s -> %s" % (p0, p1))
+            check("%s: BLIT8" % name, b1 > b0,
+                  "%s -> %s (okno po %.1f s)" % (b0, b1, first))
+            check("%s: PALETTE" % name, p1 > p0,
+                  "%s -> %s (animacja po %.1f s)" % (p0, p1, anim))
             check("%s: bez wyjatku CPU" % name, u1 == u0, "kdbg_uf_count %s" % u1)
             check("%s: okno widoczne" % name, shot[1] != win[1],
                   "zrzut demos-%s.png" % name.lower())
-            status = close_window(s)
+            status = close_window(s, cx, cy)
             check("%s: zamkniete (WCLS)" % name, status == 0, "status %s" % status)
             time.sleep(0.8)
 
