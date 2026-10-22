@@ -198,10 +198,10 @@ display-demo/hatari-scalony-20261017 \
 (`--cmd-fifo` służy tylko do wstrzykiwania kliknięć i zrzutów; bez niego
 wystarczy klikać myszą.)
 
-Przebieg pokazu: ikona **DEMOS** → file window `\DEMOS` → **PLASMA.APP**.
-Na żywo (1024×768): `kdbg_blit8_calls=1`, `kdbg_palette_calls` rośnie
-(~1300 po kilkunastu sekundach), `kdbg_uf_count=0`, proces żyje —
-zrzuty [show-folder.png](display-demo/show-folder.png) i
+Przebieg pokazu: ikona **DEMOS** → file window `\DEMOS` → **PLASMA.APP**
+(320×200).  Na żywo (1024×768): `kdbg_blit8_calls=2` (czarna klatka +
+wzór), `kdbg_palette_calls` rośnie (~220 po 7 s), `kdbg_uf_count=0`,
+proces żyje — zrzuty [show-folder.png](display-demo/show-folder.png) i
 [show-plasma.png](display-demo/show-plasma.png).
 
 ### Sterowanie testowe (pułapka harnessu)
