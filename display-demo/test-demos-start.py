@@ -67,12 +67,15 @@ DEMOS=*D\\DEMOS
 # row 0 = "..", then alphabetical: FLAMES PLASMA ROTOZOOM SCALER SYSINFO TUNNEL
 # WOBBLE ZZPROBE
 FB_X = 180
-# okno efektu: (320,250) 160x116, X na koncu paska tytulu
-PLASMA_X, PLASMA_Y = 470, 256
+# Okno efektu przy 800x600: ramka (320,242) 160x116 (klient 320,258..358);
+# X to skrajne 16 px paska tytulu -> srodek (472,250).
+CLOSE_X, CLOSE_Y = 472, 250
 EXPECTED = ["ENTER", "GFX", "GUI", "KEYS", "MODE", "WINDOW", "TITLE",
             "CONTENT", "BLIT8", "READY"]
 ROWS = {"FLAMES": 147, "PLASMA": 165, "ROTOZOOM": 183, "SCALER": 201,
         "SYSINFO": 219, "TUNNEL": 237, "WOBBLE": 255, "ZZPROBE": 273}
+EFFECTS = [("FLAMES", 147), ("PLASMA", 165), ("ROTOZOOM", 183),
+           ("SCALER", 201), ("TUNNEL", 237), ("WOBBLE", 255)]
 
 
 def sh(cmd):
@@ -94,8 +97,10 @@ def prepare():
         r"\DEMOS\SYSINFO.APP": REAL + "/build/system/SYSINFO.APP",
         r"\DEMOS\ZZPROBE.APP": REAL + "/build/system/FXTRACE.APP",
     }
-    for fx in ["PLASMA", "TUNNEL", "FLAMES", "ROTOZOOM", "SCALER", "WOBBLE"]:
-        build["\\DEMOS\\%s.APP" % fx] = REAL + "/build/system/DEMO_%s.APP" % fx
+    # Sześć efektów wgrywa produkcyjny instalator (katalog, wpisy, weryfikacja);
+    # config pulpitu i tak nadpisujemy niżej własnym, 800x600.
+    sh(["python3", REAL + "/tools/install_demos.py", IMG,
+        "--build", REAL + "/build/system", "--no-launch", "--no-desktop"])
     for target, src in build.items():
         sh(["python3", DEMO + "/install_file.py", IMG, target, src])
     open("/tmp/demos-desk.cfg", "w").write(DESKTOP)
@@ -125,6 +130,21 @@ def open_icon(s, x, y):
     s.inject(x, y, 0)
     time.sleep(0.35)
     s.key(0x1c)
+
+
+def close_window(s, timeout=8.0):
+    """X w pasku tytułu -> WCLS -> app_main kończy się, jądro woła
+    kernel_user_end (kdbg_end_pid/status).  Zwraca status wyjścia albo None."""
+    before = s.rd32("kdbg_end_pid")
+    s.inject(CLOSE_X, CLOSE_Y, 1)
+    s.inject(CLOSE_X, CLOSE_Y, 0)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        pid = s.rd32("kdbg_end_pid")
+        if pid != before:
+            return s.rd32("kdbg_end_status")
+        time.sleep(0.25)
+    return None
 
 
 def open_row(s, x, y):
@@ -160,22 +180,25 @@ def main():
         check("file window DEMOS", win[1] != boot[1],
               "zrzut demos-filewin.png")
 
-        # --- PLASMA z file window -----------------------------------------
-        open_row(s, FB_X, ROWS["PLASMA"])
-        time.sleep(2.5)
-        plasma = s.shot("demos-plasma")
-        blit = s.rd32("kdbg_blit8_calls")
-        pal = s.rd32("kdbg_palette_calls")
-        uf = s.rd32("kdbg_uf_count")
-        check("PLASMA: BLIT8", blit > blit_boot, "%s -> %s" % (blit_boot, blit))
-        check("PLASMA: PALETTE", pal > pal_boot, "%s -> %s" % (pal_boot, pal))
-        check("PLASMA: bez wyjatku CPU", uf == uf_boot,
-              "kdbg_uf_count %s" % uf)
-        check("PLASMA: okno inne niz pulpit", plasma[1] != win[1],
-              "zrzut demos-plasma.png")
-        s.inject(PLASMA_X, PLASMA_Y, 1)      # X w pasku tytulu = close (WCLS)
-        s.inject(PLASMA_X, PLASMA_Y, 0)
-        time.sleep(1.5)
+        # --- wszystkie sześć efektów z file window ------------------------
+        for name, row in EFFECTS:
+            b0 = s.rd32("kdbg_blit8_calls")
+            p0 = s.rd32("kdbg_palette_calls")
+            u0 = s.rd32("kdbg_uf_count")
+            open_row(s, FB_X, row)
+            time.sleep(2.0)
+            shot = s.shot("demos-%s" % name.lower())
+            b1 = s.rd32("kdbg_blit8_calls")
+            p1 = s.rd32("kdbg_palette_calls")
+            u1 = s.rd32("kdbg_uf_count")
+            check("%s: BLIT8" % name, b1 > b0, "%s -> %s" % (b0, b1))
+            check("%s: PALETTE" % name, p1 > p0, "%s -> %s" % (p0, p1))
+            check("%s: bez wyjatku CPU" % name, u1 == u0, "kdbg_uf_count %s" % u1)
+            check("%s: okno widoczne" % name, shot[1] != win[1],
+                  "zrzut demos-%s.png" % name.lower())
+            status = close_window(s)
+            check("%s: zamkniete (WCLS)" % name, status == 0, "status %s" % status)
+            time.sleep(0.8)
 
         # --- FXTRACE: etapy startu do \FXTn.TXT ----------------------------
         open_row(s, FB_X, ROWS["ZZPROBE"])
@@ -200,8 +223,8 @@ def main():
               ", ".join(got))
         check("FXTRACE: doszedl do READY", stages.get(9) == "READY",
               "FXT9=%r" % stages.get(9))
-        s.inject(PLASMA_X, PLASMA_Y, 1)      # zamknij okno proby
-        s.inject(PLASMA_X, PLASMA_Y, 0)
+        status = close_window(s)             # zamknij okno proby
+        print("    FXTRACE close status:", status, flush=True)
         time.sleep(1.2)
 
         # --- SYSINFO z tego samego file window (odniesienie) --------------

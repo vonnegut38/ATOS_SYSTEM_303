@@ -80,6 +80,7 @@ DEP += build/system/kernel_pcm.d build/system/modplay.d build/system/micromod.d
 -include $(DEP)
 
 .PHONY: all clean check toolchain hatari hatari-st hatari-rgb hatari-mono hatari-medium
+.PHONY: demos fxprobe demos-image
 # Ikony: stale+ID (system/icons_ids.h) i dane \SYSTEM\ICONS.DAT w formacie v5
 # (sekcje 32/48/64) - regenerowane, gdy zmieni sie zestaw PNG albo generator.
 system/icons_ids.h system/icons_color.h: tools/mk_icons_color.py $(wildcard system/ICONS/*.png)
@@ -393,6 +394,11 @@ build/system/FXTRACE.APP: build/system/gui_app_runtime.o build/system/fxtrace.o 
 	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/fxtrace.elf $(filter %.o,$^) -lgcc
 	$(OBJCOPY) -O binary build/system/fxtrace.elf $@
 	python3 tools/patch_boot_checksum.py $@
+
+# Install the pack into an existing image:  make demos-image IMG=obraz.img
+demos-image: demos
+	@test -n "$(IMG)" || { echo "usage: make demos-image IMG=<obraz.img>"; exit 1; }
+	python3 tools/install_demos.py $(IMG) --verify
 all: build/system/HW.APP
 
 build/system/dirtest_app.o: system/dirtest_app.S

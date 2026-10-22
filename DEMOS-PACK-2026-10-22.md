@@ -33,27 +33,32 @@ katalogu. `\DEMOS` tworzy `tools/img_mkdir.py` (FAT16).
 
 ## Build i instalacja
 
-`make TOS=1 demos` buduje `build/system/DEMO_*.APP`.
-Gotowe aplikacje instaluje się jako `\DEMOS\*.APP`, np.:
+`make TOS=1 demos` buduje `build/system/DEMO_*.APP`, a całą paczkę wgrywa
+jeden instalator (tworzy `\DEMOS`, kopiuje sześć plików, dopisuje
+`DEMOS=*D\DEMOS` do `LAUNCH.CFG` i pozycję ikony do `DESKTOP.CFG`):
 
 ```sh
-for fx in PLASMA TUNNEL FLAMES ROTOZOOM SCALER WOBBLE; do
-  python3 ../display-demo/install_file.py obraz.img \
-      "\\DEMOS\\$fx.APP" build/system/DEMO_$fx.APP
-done
+make TOS=1 demos
+python3 tools/install_demos.py obraz.img --verify
+# albo:
+make demos-image IMG=obraz.img
 ```
 
-(`install_file.py` zakłada plik, jeśli go nie ma; katalog `\DEMOS` musi
-już istnieć.)
+Instalator jest idempotentny (drugie uruchomienie nic nie duplikuje) i po
+`--verify` porównuje rozmiary wgranych plików z `build/system`.  Obraz musi
+być z bieżącego drzewa: efekty wymagają syscalli `BLIT8` (89) i `PALETTE` (90);
+starsze obrazy (np. `ATOS_AKTUALNY/ATOS.img`, KERNEL 463 834 B) ich nie mają.
 
 ## Stan testów (2026-10-23)
 
 - folder/ikona: działa (zrzut `folder-icon.png`),
 - file window listuje aplikacje (`folder-open.png`),
 - start SYSINFO z tego samego file window działa (`demos-sysinfo.png`),
-- start PLASMA i pozostałych efektów z file window: **działa** —
-  okno wstaje, BLIT8/PALETTE rosną, brak wyjątku CPU
-  (`test-demos-start.py` 9/9 PASS, zrzut `demos-plasma.png`),
+- start **wszystkich sześciu** efektów z file window: **działa** — okno
+  wstaje, BLIT8/PALETTE rosną, brak wyjątku CPU, okno zamyka się przez X
+  (WCLS, status 0) — `test-demos-start.py` **35/35 PASS**; zrzuty
+  `demos-flames.png`, `demos-plasma.png`, `demos-rotozoom.png`,
+  `demos-scaler.png`, `demos-tunnel.png`, `demos-wobble.png`,
 - ślad etapów startu: `\FXT0.TXT`..`\FXT9.TXT` dochodzi do `READY`
   (`FXTRACE.APP`, zrzut `demos-probe.png`).
 
@@ -137,14 +142,16 @@ bez udziału użytkownika) — 9/9 PASS:
 
 | krok | wynik |
 |---|---|
-| dwuklik ikony DEMOS → file window | OK |
-| dwuklik PLASMA.APP → BLIT8 0→1 | OK |
-| PLASMA: PALETTE 0→~210 (animacja) | OK |
-| PLASMA: `kdbg_uf_count` bez zmian | OK |
-| okno PLASMA widoczne (`demos-plasma.png`) | OK |
+| klik ikony DEMOS + Enter → file window | OK |
+| sześć efektów: okno, BLIT8↑, PALETTE↑, brak `kdbg_uf_*` | 6/6 OK |
+| każde okno zamyka się przez X (WCLS, status 0) | 6/6 OK |
+| zrzuty `demos-{flames,plasma,rotozoom,scaler,tunnel,wobble}.png` | OK |
 | FXTRACE: `FXT0..FXT9` = ENTER…READY | OK |
-| FXTRACE: doszedł do `READY` | OK |
 | SYSINFO z tego samego file window | OK (`demos-sysinfo.png`) |
+
+Razem **35/35 PASS** (`test-demos-start.py`).  Test wgrywa sześć aplikacji
+przez produkcyjny `tools/install_demos.py`, więc przy okazji sprawdza
+instalator.
 
 Etapy `FXTRACE` (zapisane pliki, każdy ~1 s na sklonowanym obrazie):
 `ENTER, GFX, GUI, KEYS, MODE, WINDOW, TITLE, CONTENT, BLIT8, READY`.
@@ -192,6 +199,7 @@ zrzuty [show-folder.png](display-demo/show-folder.png) i
 - `ATOS 2.1/tools/check_gui_apps.py` — efekty i sonda w bramce PIC,
 - `ATOS 2.1/system/demofx.c` — komentarz o wymaganym `app_math.o`,
 - `ATOS 2.1/system/fxtrace.c` — nowa sonda etapów (`make fxprobe`),
+- `ATOS 2.1/tools/install_demos.py` — instalator paczki (`make demos-image`),
 - `display-demo/test-demos-start.py` — regresja startu z file window,
 - zrzuty: `demos-boot.png`, `demos-filewin.png`, `demos-plasma.png`,
   `demos-probe.png`, `demos-sysinfo.png`, `show-folder.png`,
