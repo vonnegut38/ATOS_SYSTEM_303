@@ -52,6 +52,16 @@ TOS_CLIENT = (80, 109, 720, 509)   # okno TOS 640x400 wysrodkowane, title 18 px
 PLASMA_RECT = (240, 192, 560, 408) # okno PLASMA 320x216 wysrodkowane (na wierzchu)
 
 
+def rd(s, name, tries=6):
+    """rd32 potrafi zwrocic None (memdump nie zdazyl / log nie splukany).
+    Ponawiamy zamiast wywalac sie na porownaniu z None."""
+    for _ in range(tries):
+        v = s.rd32(name)
+        if v is not None:
+            return v
+        time.sleep(0.25)
+    return 0
+
 def sh(cmd):
     subprocess.run(cmd, check=True, capture_output=True)
 
@@ -125,9 +135,9 @@ def main():
         s.inject(PLASMA_ROW[0], PLASMA_ROW[1], 0)
         time.sleep(0.5); s.key(0x1c)
         deadline = time.time() + 15
-        while time.time() < deadline and not s.rd32("kdbg_palette_calls"):
+        while time.time() < deadline and not rd(s, "kdbg_palette_calls"):
             time.sleep(0.25)
-        print("PLASMA palette_calls=%s" % s.rd32("kdbg_palette_calls"), flush=True)
+        print("PLASMA palette_calls=%s" % rd(s, "kdbg_palette_calls"), flush=True)
 
         s.inject(FB_CLOSE[0], FB_CLOSE[1], 1)      # zamknij file window
         s.inject(FB_CLOSE[0], FB_CLOSE[1], 0)
@@ -137,11 +147,11 @@ def main():
         time.sleep(0.4); s.key(0x1c)                 # Enter = TOS RUN
         time.sleep(5.0)
 
-        pal = s.rd32("kdbg_palette_calls")
+        pal = rd(s, "kdbg_palette_calls")
         shot, h = s.shot("demos-tos-palette")
         time.sleep(2.0)
         shot2, h2 = s.shot("demos-tos-palette-b")
-        pal2 = s.rd32("kdbg_palette_calls")
+        pal2 = rd(s, "kdbg_palette_calls")
         frac = nonblack_fraction(shot, TOS_CLIENT)
         # Okno PLASMA stoi NAD oknem TOS (320x216 na srodku) - porownujemy
         # tylko odsłoniętą część klienta TOS.

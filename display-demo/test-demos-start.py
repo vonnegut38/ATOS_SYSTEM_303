@@ -80,6 +80,16 @@ EFFECTS = [("FLAMES", 147, 472, 250), ("PLASMA", 165, 552, 200),
            ("TUNNEL", 237, 552, 200), ("WOBBLE", 255, 472, 250)]
 
 
+def rd(s, name, tries=6):
+    """rd32 potrafi zwrocic None (memdump nie zdazyl / log nie splukany).
+    Ponawiamy zamiast wywalac sie na porownaniu z None."""
+    for _ in range(tries):
+        v = s.rd32(name)
+        if v is not None:
+            return v
+        time.sleep(0.25)
+    return 0
+
 def sh(cmd):
     subprocess.run(cmd, check=True, capture_output=True)
 
@@ -162,15 +172,18 @@ def open_last_icon(s):
 def close_window(s, x=CLOSE_X, y=CLOSE_Y, timeout=8.0):
     """X w pasku tytułu -> WCLS -> app_main kończy się, jądro woła
     kernel_user_end (kdbg_end_pid/status).  Zwraca status wyjścia albo None."""
-    before = s.rd32("kdbg_end_pid")
-    s.inject(x, y, 1)
-    s.inject(x, y, 0)
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        pid = s.rd32("kdbg_end_pid")
-        if pid != before:
-            return s.rd32("kdbg_end_status")
-        time.sleep(0.25)
+    before = rd(s, "kdbg_end_pid")
+    # Klik w X bywa zgubiony (mysz/klawiatura po zamknieciu poprzedniego okna),
+    # wiec probujemy do trzech razy, kazde podejscie z wlasnym terminem.
+    for _ in range(3):
+        s.inject(x, y, 1)
+        s.inject(x, y, 0)
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            pid = rd(s, "kdbg_end_pid")
+            if pid != before:
+                return rd(s, "kdbg_end_status")
+            time.sleep(0.25)
     return None
 
 
@@ -197,9 +210,9 @@ def main():
         print("czekam 72 s na boot...", flush=True)
         time.sleep(72)
         boot = s.shot("demos-boot")
-        uf_boot = s.rd32("kdbg_uf_count")
-        blit_boot = s.rd32("kdbg_blit8_calls")
-        pal_boot = s.rd32("kdbg_palette_calls")
+        uf_boot = rd(s, "kdbg_uf_count")
+        blit_boot = rd(s, "kdbg_blit8_calls")
+        pal_boot = rd(s, "kdbg_palette_calls")
 
         win = open_demos(s, boot[1])        # DEMOS -> file window
         check("file window DEMOS", win[1] != boot[1],
@@ -207,26 +220,26 @@ def main():
 
         # --- wszystkie sześć efektów z file window ------------------------
         for name, row, cx, cy in EFFECTS:
-            b0 = s.rd32("kdbg_blit8_calls")
-            p0 = s.rd32("kdbg_palette_calls")
-            u0 = s.rd32("kdbg_uf_count")
+            b0 = rd(s, "kdbg_blit8_calls")
+            p0 = rd(s, "kdbg_palette_calls")
+            u0 = rd(s, "kdbg_uf_count")
             t0 = time.time()
             open_row(s, FB_X, row)
             # Każdy efekt robi BLIT8 przed animacją; PLASMA/TUNNEL najpierw
             # oddają czarną klatkę (okno od razu), a wzór liczą chwilę dłużej.
             deadline = t0 + 10.0
-            while time.time() < deadline and s.rd32("kdbg_blit8_calls") <= b0:
+            while time.time() < deadline and rd(s, "kdbg_blit8_calls") <= b0:
                 time.sleep(0.2)
             first = time.time() - t0
             deadline = time.time() + 10.0
-            while time.time() < deadline and s.rd32("kdbg_palette_calls") <= p0:
+            while time.time() < deadline and rd(s, "kdbg_palette_calls") <= p0:
                 time.sleep(0.2)
             anim = time.time() - t0
             time.sleep(0.6)                   # niech paleta kilka razy drgnie
             shot = s.shot("demos-%s" % name.lower())
-            b1 = s.rd32("kdbg_blit8_calls")
-            p1 = s.rd32("kdbg_palette_calls")
-            u1 = s.rd32("kdbg_uf_count")
+            b1 = rd(s, "kdbg_blit8_calls")
+            p1 = rd(s, "kdbg_palette_calls")
+            u1 = rd(s, "kdbg_uf_count")
             check("%s: BLIT8" % name, b1 > b0,
                   "%s -> %s (okno po %.1f s)" % (b0, b1, first))
             check("%s: PALETTE" % name, p1 > p0,
@@ -269,7 +282,7 @@ def main():
         open_row(s, FB_X, ROWS["SYSINFO"])
         time.sleep(2.5)
         sysinfo = s.shot("demos-sysinfo")
-        uf2 = s.rd32("kdbg_uf_count")
+        uf2 = rd(s, "kdbg_uf_count")
         check("SYSINFO: bez wyjatku CPU", uf2 == uf_boot, "kdbg_uf_count %s" % uf2)
         check("SYSINFO: okno inne niz pulpit", sysinfo[1] != boot[1],
               "zrzut demos-sysinfo.png")

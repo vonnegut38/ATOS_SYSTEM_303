@@ -73,6 +73,13 @@ static uint8_t *buf;                 /* 64 KB z ATOS_CALL_ALLOC, rysowany raz */
 #else
 static uint8_t buf[W*H];
 #endif
+#if defined(FX_FLAMES)
+static uint8_t noise[256];
+/* Bufor ciepla 0..255 (indeksy palety to 236+v>>4).  Statyczny razem z buf
+   dalby 32 KB .bss i koncowka wypadlaby poza zasieg PC-relative +/-32 KB,
+   wiec bierzemy go z ALLOC (wskaznik zostaje blisko kodu). */
+static uint8_t *fire;
+#endif
 #if defined(FX_ROTOZOOM)||defined(FX_SCALER)||defined(FX_WOBBLE)
 static uint8_t tex[64u*64u];
 #endif
@@ -117,8 +124,8 @@ static const uint16_t wheel[16] __attribute__((unused))={
     0x0f8u,0x0ffu,0x0cfu,0x08fu,0x00fu,0x40fu,0x80fu,0xf0fu
 };
 static const uint16_t firepal[16] __attribute__((unused))={
-    0x000u,0x200u,0x400u,0x600u,0x800u,0xa00u,0xc00u,0xe00u,
-    0xf20u,0xf40u,0xf60u,0xf80u,0xfa0u,0xfc0u,0xfe0u,0xfffu
+    0x000u,0x200u,0x400u,0x600u,0x800u,0x910u,0xa20u,0xb40u,
+    0xc60u,0xd80u,0xea0u,0xfb0u,0xfc0u,0xfd0u,0xfe0u,0xfffu
 };
 static const uint16_t bluepal[16] __attribute__((unused))={
     0x000u,0x003u,0x005u,0x007u,0x009u,0x00bu,0x00du,0x00fu,
@@ -196,7 +203,7 @@ static void apply_frame(unsigned phase)
     set_pal(p);
 }
 #else
-static void init_effect(void)
+static int init_effect(void)
 {
     unsigned x,y;
 #if defined(FX_ROTOZOOM)||defined(FX_SCALER)||defined(FX_WOBBLE)
@@ -206,28 +213,53 @@ static void init_effect(void)
     }
 #endif
 #if defined(FX_FLAMES)
-    for(y=0;y<H;++y)for(x=0;x<W;++x)buf[y*W+x]=0;
-    for(x=0;x<W;++x)buf[(H-1)*W+x]=(uint8_t)(12u+(rnd()&3u));
+    /* prefer_tt=0: bufor ciepla jest maly (16 KB) i gorąca pętla czyta go
+       co piksel - ST-RAM okazuje sie szybszy niz TT w tej symulacji. */
+    fire=(uint8_t *)(uintptr_t)gui_call(ATOS_CALL_ALLOC,(uint32_t)W*H,0u,0u,0u);
+    if(!fire)return -1;
+    for(x=0;x<256u;++x)noise[x]=(uint8_t)(rnd()>>8);
+    for(y=0;y<H;++y)for(x=0;x<W;++x){buf[y*W+x]=0;fire[y*W+x]=0;}
+    for(x=0;x<W;++x)buf[(H-1)*W+x]=(uint8_t)(236u+12u+(rnd()&3u));
 #endif
+    return 0;
 }
 static void apply_frame(unsigned phase)
 {
     unsigned x,y;(void)phase;
 #if defined(FX_FLAMES)
-    {uint8_t *last=buf+(H-1)*W;
-     for(x=0;x<W;++x)last[x]=(uint8_t)(12u+(rnd()&3u));}
+    /* Klasyczny ogien demoscenowy: cieplo 0..255, losowe, gorące dno z
+       iskrami, usrednianie 3 sasiadow z wiersza nizej + tlumienie 2/row.
+       Wiatr (-1..2 px na wiersz) daje jezyki; indeks palety = 236+(v>>4). */
+    {uint8_t *last=fire+(H-1)*W;
+     for(x=0;x<W;++x){
+         unsigned r=rnd();
+         unsigned v;
+         if((r&7u)==0u)v=255u;                       /* iskra */
+         else if((r&15u)==1u)v=0u;                   /* przerwa: jezyki */
+         else v=96u+((r>>4)&127u);                   /* 96..223 */
+         last[x]=(uint8_t)v;
+     }}
     for(y=H-1;y>0;--y){
-        /* Wiersze jako wskazniki: bez pieciu mnozen y*W+x na piksel. */
-        const uint8_t *row=buf+y*W;
-        const uint8_t *below=buf+((y+1<H)?y+1:y)*W;
-        uint8_t *out=buf+(y-1)*W;
+        const uint8_t *row=fire+y*W;
+        const uint8_t *below=fire+((y+1<H)?y+1:y)*W;
+        uint8_t *out=fire+(y-1)*W;
+        uint8_t *dst=buf+(y-1)*W;
+        unsigned n=(unsigned)y*5u;
         for(x=0;x<W;++x){
-            unsigned a=row[x];
-            unsigned l=(x?row[x-1]:a),r=(x+1<W?row[x+1]:a);
-            unsigned v=(a+l+r+below[x])>>2;
-            out[x]=(uint8_t)(v>1u?v-1u:0u);
+            unsigned r=noise[(n+x*3u)&255u];
+            int xl=(int)x+(int)(r&3u)-1;            /* wiatr -1..2 px */
+            unsigned dec=1u+((r>>7)&1u);            /* tlumienie 1..2 */
+            if(xl<0)xl=0;else if(xl>=(int)W)xl=(int)W-1;
+            {   int xr=xl+1;if(xr>=(int)W)xr=(int)W-1;
+                unsigned v=(row[xl]+row[x]+row[xr]+below[x]+2u)>>2;
+                v=v>dec?v-dec:0u;
+                out[x]=(uint8_t)v;
+                dst[x]=(uint8_t)(236u+(v>>4));
+            }
         }
     }
+    {const uint8_t *last=fire+(H-1)*W;uint8_t *dst=buf+(H-1)*W;
+     for(x=0;x<W;++x)dst[x]=(uint8_t)(236u+(last[x]>>4));}
     set_pal(firepal);
 #elif defined(FX_ROTOZOOM)
     {int co=sin_tab[(phase*3+64)&255],si=sin_tab[(phase*3)&255];
@@ -315,7 +347,8 @@ int app_main(void)
     if(draw_static()!=0)return 1;
     apply_frame(0);
 #else
-    init_effect();apply_frame(0);
+    if(init_effect()!=0)return 1;
+    apply_frame(0);
 #endif
     last=hires();
     while(!quit){
