@@ -122,6 +122,13 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    tylko zmieniony prostokąt.
 2. TASKMGR: diff wierszy — rysuj tylko zmienione wiersze (CPU/state/RAM).
 3. SYSINFO: zmiana zakładki = content rect; REFRESH tylko zmienione pola.
+   **ZROBIONE (2026-10-23, częściowo)**: `paint_content()` odświeża tylko
+   pasek zakładek + zawartość + status (bez tytułu i dolnych przycisków) —
+   zakładki/REFRESH/RUN/strzałki/benchmark.  Pomiar (800×600, SYSINFO,
+   `kdbg_dmg_px` na klik): 596 624 → 551 920 px (−7%).  Wniosek: **to nie
+   paint aplikacji dominuje** — resztę daje ścieżka WM przy kliknięciu
+   (podniesienie/focus/chrom), więc następny krok P0 to tam, nie w
+   aplikacjach.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.

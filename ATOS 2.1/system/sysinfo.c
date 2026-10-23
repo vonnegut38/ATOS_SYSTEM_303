@@ -299,6 +299,28 @@ static void paint(void)
     (void)gfx(GFX_CONTENT,(uint32_t)chh,0,0);
 }
 
+/* Czesciowe odswiezenie: pasek zakladek + zawartosc + status.  Nie rusza
+   tytulu ani dolnych przyciskow (ich stan nie zmienia sie przy zmianie
+   zakladki/odswiezeniu), wiec damage jest wyraznie mniejszy niz w paint().
+   Widoki i tak rysuja w obszarze zawartosci (8,44)-(cw-8,chh-32). */
+static void paint_content(void)
+{
+    uint16_t cw=ui_width(),chh=ui_height();
+    n=0;
+    add(GUI_FILL,8,20,(uint16_t)(cw-16u),20,chunky?15u:1u,0);
+    button(8,20,120,"HARDWARE",page==0);
+    button(134,20,120,"DISK",page==1);
+    button(260,20,120,"BENCHMARK",page==2);
+    button(386,20,120,"DEVICES",page==3);
+    add(GUI_FILL,8,44,(uint16_t)(cw-16u),(uint16_t)(chh-76u),chunky?15u:1u,0);
+    add(GUI_FRAME,8,44,(uint16_t)(cw-16u),(uint16_t)(chh-76u),0,0);
+    if(page==3)devices_build();
+    if(page==0)hardware_view();else if(page==1)disk_view();else if(page==2)benchmark_view();else devices_view();
+    if(status[0])add(GUI_TEXT,362,(int)(chh-20),0,0,chunky?0u:0u,status);
+    flush();
+    (void)gfx(GFX_CONTENT,(uint32_t)chh,0,0);
+}
+
 /* ---- benchmark control --------------------------------------------------- */
 static void free_ram(void){if(ram){gui_call(17,0,0,(void *)ram,0);ram=0;}}
 static void begin(unsigned which,unsigned mode){int32_t p;unsigned i;
@@ -332,7 +354,7 @@ static void step(void){unsigned which=bench,i;uint32_t now;
     /* Disk: bound the step count so a slow (or IRQ-stalled) IDE/ACSI read can
        never grind through 16 MiB for minutes; 32 reads = 128 KiB is plenty. */
     if(now-start>=100||amount>=0x1000000u||(which==4u&&steps>=32u)){results[which-1].amount=amount;results[which-1].ticks=now-start;results[which-1].state=1;free_ram();bench=0;advance(which);}
-    else if(now-last_paint>=10){last_paint=now;paint();}
+    else if(now-last_paint>=10){last_paint=now;paint_content();}
 }
 static void cancel(void){if(bench){results[bench-1].state=4;bench=all_tests=0;free_ram();copytext(status,lng_text(SYS_STOPPED),79);}}
 
@@ -345,35 +367,35 @@ static void mouse_click(int mx,int my)
     /* tabs */
     saw_mouse=1u;
     if(ui_width()<520u||ui_height()<330u)return;
-    if(cy>=20&&cy<40){if(cx>=8&&cx<128)page=0;else if(cx>=134&&cx<254)page=1;else if(cx>=260&&cx<380)page=2;else if(cx>=386&&cx<506)page=3;else return;paint();return;}
+    if(cy>=20&&cy<40){if(cx>=8&&cx<128)page=0;else if(cx>=134&&cx<254)page=1;else if(cx>=260&&cx<380)page=2;else if(cx>=386&&cx<506)page=3;else return;paint_content();return;}
 
     /* bottom buttons (windowed or full-screen row) */
     {int by=(int)ui_height();
      if(cy>=by-24&&cy<=by-4){
         if(cx>=8&&cx<118){cancel();quit=1;return;}
-        if(cx>=124&&cx<234){if(!bench){if(refresh())copytext(status,lng_text(SYS_REPORT_ERROR),79);else copytext(status,lng_text(SYS_REFRESHED),79);}paint();return;}
-        if(cx>=240&&cx<350){if(!bench)run_all();paint();return;}
-        if(page==3&&cx>=366&&cx<448){dev_first=dev_first>=dev_visible()?dev_first-dev_visible():0;paint();return;}
-        if(page==3&&cx>=454&&cx<536){if(dev_first+dev_visible()<dev_count)dev_first+=dev_visible();paint();return;}
+        if(cx>=124&&cx<234){if(!bench){if(refresh())copytext(status,lng_text(SYS_REPORT_ERROR),79);else copytext(status,lng_text(SYS_REFRESHED),79);}paint_content();return;}
+        if(cx>=240&&cx<350){if(!bench)run_all();paint_content();return;}
+        if(page==3&&cx>=366&&cx<448){dev_first=dev_first>=dev_visible()?dev_first-dev_visible():0;paint_content();return;}
+        if(page==3&&cx>=454&&cx<536){if(dev_first+dev_visible()<dev_count)dev_first+=dev_visible();paint_content();return;}
      }}
 }
 static void key_event(uint32_t scan)
 {
     if(scan==1||scan==0x44){cancel();quit=1;return;}
     saw_key=1u;
-    if(scan==0x3b){page=0;paint();return;}
-    if(scan==0x3c){page=1;paint();return;}
-    if(scan==0x3d){page=2;paint();return;}
-    if(scan==0x3e){page=3;paint();return;}
-    if(scan==0x43&&!bench){if(refresh())copytext(status,lng_text(SYS_REPORT_ERROR),79);else copytext(status,lng_text(SYS_REFRESHED),79);paint();return;}
-    if(scan==0x3f&&!bench){run_all();paint();return;}
+    if(scan==0x3b){page=0;paint_content();return;}
+    if(scan==0x3c){page=1;paint_content();return;}
+    if(scan==0x3d){page=2;paint_content();return;}
+    if(scan==0x3e){page=3;paint_content();return;}
+    if(scan==0x43&&!bench){if(refresh())copytext(status,lng_text(SYS_REPORT_ERROR),79);else copytext(status,lng_text(SYS_REFRESHED),79);paint_content();return;}
+    if(scan==0x3f&&!bench){run_all();paint_content();return;}
     if(page==3&&(scan==0x48||scan==0x50||scan==0x49||scan==0x51)){
         unsigned step=(scan==0x49||scan==0x51)?dev_visible():1u;
         if(scan==0x48||scan==0x49)dev_first=dev_first>=step?dev_first-step:0;
         else if(dev_first+dev_visible()<dev_count)dev_first+=step;
-        paint();return;
+        paint_content();return;
     }
-    if(page==1&&(scan==0x49||scan==0x51)){if(scan==0x49)disk_page=disk_page>=8?disk_page-8:0;else if(disk_page+8<info.volumes)disk_page+=8;paint();return;}
+    if(page==1&&(scan==0x49||scan==0x51)){if(scan==0x49)disk_page=disk_page>=8?disk_page-8:0;else if(disk_page+8<info.volumes)disk_page+=8;paint_content();return;}
 
 }
 
