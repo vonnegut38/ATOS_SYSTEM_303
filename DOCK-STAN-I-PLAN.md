@@ -296,8 +296,14 @@ skrótach**, **usunięte ikony task/desk u góry**.
    pasku i gdy jest miejsce (`rx > lx+3`), więc zrzut startowy (pasek
    zwinięty) się nie zmienia.  Zrzut: `dock-separator.png` (FLAMES bez
    skrótu → prawa strona, kreska przy x≈761, y=585).
-   **Zostaje**: menu aplikacji (close/minimize) pod PPM na prawej ikonie;
-   prawa ikona nadal jest blisko krawędzi.
+   ~~menu PPM~~ **ZROBIONE (2026-10-23)**: PPM na prawej ikonie (aplikacja bez
+   skrótu) otwiera menu `APPLICATION` → `MINIMIZE`, `CLOSE`, `CANCEL`.
+   MINIMIZE woła `window_minimize()`, CLOSE — `kernel_wm_close_pid()`; liczniki
+   `kdbg_dock_minimize`, `kdbg_dock_close`.  Test:
+   `display-demo/test-dock-ppm.py` (FLAMES: minimize zatrzymuje animację,
+   klik ikony przywraca, close kończy proces — `kdbg_end_pid` rośnie),
+   zrzuty `dock-ppm-menu.png`, `dock-ppm-closed.png`.
+   **Zostaje**: prawa ikona nadal jest blisko krawędzi.
 2. ~~**Ukryte hotspoty**~~ — **ZROBIONE (2026-10-23)**: klik w puste miejsce
    prawego górnego rogu nie otwiera już dropdownu task/desk; wywołania
    `task_click`/`desk_click` usunięte z gałęzi press (funkcje zostają

@@ -1071,7 +1071,8 @@ static int __attribute__((unused)) desk_click(int16_t mx,int16_t my)
 #define DOCK_MENU_W 232
 #define DOCK_MENU_PAGE 7u
 enum {DOCK_MENU_NONE,DOCK_MENU_REMOVE,DOCK_MENU_ADD,DOCK_MENU_CLOSE,
-      DOCK_MENU_PICK,DOCK_MENU_NEXT,DOCK_MENU_PREV};
+      DOCK_MENU_PICK,DOCK_MENU_NEXT,DOCK_MENU_PREV,
+      DOCK_MENU_APP_MIN,DOCK_MENU_APP_CLOSE};   /* PPM na prawej ikonie */
 
 typedef struct {char label[13];char path[64];uint8_t icon;} dock_short_t;
 /* Statyczna tablica w linii (nie wskaznik): jadro ma statyczny BSS, a GUI
@@ -1104,6 +1105,7 @@ static wm_rect_t dock_menu_rect;
 uint32_t kdbg_dock_click,kdbg_dock_open,kdbg_dock_draws;
 uint32_t kdbg_dock_slots,kdbg_dock_launch,kdbg_dock_rc;
 uint32_t kdbg_dock_menu,kdbg_dock_add,kdbg_dock_remove;
+uint32_t kdbg_dock_minimize,kdbg_dock_close;   /* PPM na prawej ikonie */
 uint32_t kdbg_dock_save_rc,kdbg_dock_menu_draws;
 uint32_t kdbg_dock_restore,kdbg_dock_running,kdbg_dock_left_running;
 uint32_t kdbg_test_spawn;           /* hook testowy: 1 = uruchom PLASMA poza skrotami */
@@ -1731,9 +1733,27 @@ static void dock_menu_build_add(void)
     }
     dock_menu_row(dock_menu_rows++,DOCK_MENU_CLOSE,0u,0xFFu,"CANCEL");
 }
+/* PPM na prawej ikonie: CLOSE/MINIMIZE dla uruchomionej aplikacji BEZ skrotu. */
+static void dock_menu_build_app(void)
+{
+    unsigned i=dock_menu_slot;
+    dock_menu_rows=0u;
+    if(i>=dock_run_count){
+        dock_menu_row(dock_menu_rows++,DOCK_MENU_NONE,0u,0xFFu,"(APP GONE)");
+    }else{
+        char text[24];unsigned k=0;
+        while(k<20u&&dock_run[i].label[k]){text[k]=dock_run[i].label[k];++k;}
+        text[k]=0;
+        dock_menu_row(dock_menu_rows++,DOCK_MENU_NONE,0u,0xFFu,text);
+        dock_menu_row(dock_menu_rows++,DOCK_MENU_APP_MIN,(uint8_t)i,dock_run[i].icon,"MINIMIZE");
+        dock_menu_row(dock_menu_rows++,DOCK_MENU_APP_CLOSE,(uint8_t)i,dock_run[i].icon,"CLOSE");
+    }
+    dock_menu_row(dock_menu_rows++,DOCK_MENU_CLOSE,0u,0xFFu,"CANCEL");
+}
 static void dock_menu_build(void)
 {
-    if(dock_menu_mode)dock_menu_build_add();
+    if(dock_menu_mode==2u)dock_menu_build_app();
+    else if(dock_menu_mode)dock_menu_build_add();
     else dock_menu_build_main();
     dock_menu_geometry();
 }
@@ -1752,6 +1772,10 @@ static void dock_menu_open_at(int16_t x,int16_t y)
     dock_menu_mode=0u;dock_menu_page=0u;dock_menu_slot=0xFFu;dock_menu_hover=-1;
     part=dock_part_at(x,y);
     if(part>=1u&&part<=DOCK_MAX_SHORT)dock_menu_slot=(uint8_t)(part-1u);
+    else if(part>=DOCK_PART_RUN&&part<DOCK_PART_RUN+DOCK_MAX_RUN){
+        unsigned ri=(unsigned)(part-DOCK_PART_RUN);
+        if(ri<dock_run_count){dock_menu_mode=2u;dock_menu_slot=(uint8_t)ri;}
+    }
     dock_menu_build();
     dock_menu_open=1u;
     dock_dirty=1u;
@@ -1815,6 +1839,27 @@ static void dock_menu_activate(unsigned row)
     if(action==DOCK_MENU_NEXT){++dock_menu_page;dock_menu_changed();return;}
     if(action==DOCK_MENU_PREV){if(dock_menu_page)--dock_menu_page;dock_menu_changed();return;}
     if(action==DOCK_MENU_REMOVE){dock_menu_remove(arg);return;}
+    if(action==DOCK_MENU_APP_MIN){
+        unsigned w;
+        if(arg>=dock_run_count){dock_menu_close();return;}
+        w=dock_run[arg].win;
+        dock_menu_close();
+        if(w<wm.count&&(wm.win[w].flags&1u)&&!(wm.win[w].flags&8u)){
+            window_minimize(w);++kdbg_dock_minimize;
+        }
+        dock_dirty=1u;wm_force_compose=1;
+        return;
+    }
+    if(action==DOCK_MENU_APP_CLOSE){
+        uint32_t pid;
+        if(arg>=dock_run_count){dock_menu_close();return;}
+        pid=dock_run[arg].pid;
+        dock_menu_close();
+        if(pid)kernel_wm_close_pid(pid);
+        ++kdbg_dock_close;
+        dock_dirty=1u;wm_force_compose=1;
+        return;
+    }
     if(action==DOCK_MENU_PICK){dock_menu_add(arg);return;}
 }
 static int dock_menu_press(int16_t x,int16_t y)
@@ -1857,7 +1902,7 @@ static void dock_menu_paint(void)
     title=box;title.h=DOCK_MENU_TITLE;
     wm_fill_rect(&d,&title,(wm_bpp==8u)?NC_BLUE:WM_INK);
     kgfx_text((int32_t)title.x+4,(int32_t)title.y,
-              dock_menu_mode?"ADD ITEM":"DOCK - SETTINGS",
+              dock_menu_mode==2u?"APPLICATION":(dock_menu_mode?"ADD ITEM":"DOCK - SETTINGS"),
               WM_PAPER,(wm_bpp==8u)?NC_BLUE:WM_INK,0);
     top=(int32_t)title.y+DOCK_MENU_TITLE;
     for(i=0;i<dock_menu_rows;++i){
