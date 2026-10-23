@@ -129,6 +129,13 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    paint aplikacji dominuje** — resztę daje ścieżka WM przy kliknięciu
    (podniesienie/focus/chrom), więc następny krok P0 to tam, nie w
    aplikacjach.
+   **Rozbicie pomiaru (SYSINFO, 800×600, `kdbg_dmg_px`)**: spokój **+0**;
+   klik w **tytuł** (bez ruchu!) **+288 328**; klik w zawartość **+512**;
+   klik w zakładkę **+551 920**.  Czyli: (a) sam press na pasku tytułu
+   uruchamia drag i kosztuje ~2× powierzchnię okna, (b) zmiana zakładki to
+   ~3,8× okna.  Następne kroki: nie uszkadzać okna przy press bez ruchu
+   (drag start dopiero przy pierwszym kroku) i sprawdzić, czemu compose z
+   samym `wm_force_compose` (bez damage) potrafi dodać duży obszar.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.
