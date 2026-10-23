@@ -136,6 +136,11 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    ~3,8× okna.  Następne kroki: nie uszkadzać okna przy press bez ruchu
    (drag start dopiero przy pierwszym kroku) i sprawdzić, czemu compose z
    samym `wm_force_compose` (bez damage) potrafi dodać duży obszar.
+   **ZROBIONE (2026-10-23)**: przeciąganie startuje dopiero przy pierwszym
+   RUCHU myszy (>2 px od punktu pressu), nie na press.  Sam klik w tytuł:
+   `kdbg_dmg_px` **+288 328 → +512** (zostaje tylko kursor).  Przeciągnięcie
+   nadal działa (okno 100,60 → 180,110 na zrzucie `dg-drag.png`).
+   To był największy pojedynczy koszt pod GUI.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.

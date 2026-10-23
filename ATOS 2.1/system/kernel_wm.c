@@ -490,6 +490,10 @@ static uint8_t drag_active,wm_force_compose;
    wszedzie: podnies WM_LIVE_MAX_PIXELS. */
 #define WM_LIVE_MAX_PIXELS 130000u
 static uint8_t drag_live,drag_step_valid;
+/* Press na pasku tytulu NIE zaczyna jeszcze przeciagania: dopiero pierwszy
+   ruch myszy.  Wczesniej drag startowal na press, co samo w sobie kosztowalo
+   ~280 tys. pikseli damage (pomiar: klik w tytul +288 328 px). */
+static uint8_t drag_pending;
 /* Desktop background painted once per mode entry, not per frame. */
 static uint8_t wm_bg_done;
 
@@ -2657,7 +2661,7 @@ void kernel_wm_frame_tick(uint32_t now)
                                  if((uint32_t)drag_w*(uint32_t)drag_h>WM_LIVE_MAX_PIXELS)
                                      drag_live=0;   /* za duze okno: gumka (koszt) */
                                  drag_step_valid=0;
-                                 drag_active=1;move_drawn_valid=0;++wm_dbg_drag_start;
+                                 drag_pending=1;move_drawn_valid=0;
                              }
                          }
                      }
@@ -2721,6 +2725,16 @@ void kernel_wm_frame_tick(uint32_t now)
                           cursor_sync();kvideo_flush();
                       }
                   }}
+             }else if(drag_pending){
+                 /* Pierwszy ruch po pressie na tytule: teraz dopiero zaczynamy
+                    przeciaganie (i dopiero teraz powstaje damage). */
+                 int32_t gx=(int32_t)wm.win[drag_win].frame.x+drag_dx;
+                 int32_t gy=(int32_t)wm.win[drag_win].frame.y+drag_dy;
+                 if(mx-gx>2||gx-mx>2||my-gy>2||gy-my>2){
+                     drag_pending=0;drag_active=1;drag_step_valid=0;
+                     ++wm_dbg_drag_start;
+                     drag_nx=mx-drag_dx;drag_ny=my-drag_dy;
+                 }
              }else if(drag_active){
                  drag_nx=mx-drag_dx;drag_ny=my-drag_dy;++wm_dbg_drag_move;
                  wm_dbg_mx=(uint32_t)mx;wm_dbg_my=(uint32_t)my;wm_dbg_nx=(uint32_t)drag_nx;wm_dbg_ny=(uint32_t)drag_ny;
@@ -2848,6 +2862,7 @@ void kernel_wm_frame_tick(uint32_t now)
                  }
                  rsz_active=0;
              }
+             drag_pending=0;
              if(drag_active){
                  wm_dbg_mvx=(uint32_t)drag_nx;wm_dbg_mvy=(uint32_t)drag_ny;wm_dbg_mvwin=drag_win;
                  if(drag_live){
