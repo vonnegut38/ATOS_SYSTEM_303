@@ -1056,6 +1056,8 @@ static int __attribute__((unused)) desk_click(int16_t mx,int16_t my)
 #define DOCK_ICON 16
 #define DOCK_SLOT 24
 #define DOCK_HAMBURGER 22
+/* Odstep prawej grupy od krawedzi paska: bylo 4 px i ikona "dotykala" ramki. */
+#define DOCK_RIGHT_PAD 10
 #define DOCK_MAX_SHORT 8u
 #define DOCK_MAX_RUN 5u
 #define DOCK_LABEL_MAX 12u
@@ -1411,7 +1413,7 @@ static void dock_run_rect(unsigned index,wm_rect_t *r)
 {
     wm_rect_t d;
     dock_geometry(&d);
-    r->x=(int16_t)(d.x+d.w-4-(int)(index+1u)*DOCK_SLOT);
+    r->x=(int16_t)(d.x+d.w-DOCK_RIGHT_PAD-(int)(index+1u)*DOCK_SLOT);
     r->y=d.y;r->w=(uint16_t)DOCK_SLOT;r->h=d.h;
 }
 static int dock_short_for_name(const char *name)

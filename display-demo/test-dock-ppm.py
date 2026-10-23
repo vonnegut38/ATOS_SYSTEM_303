@@ -31,7 +31,7 @@ spec.loader.exec_module(dstart)
 # Wiersze menu: tytuł 16 px, potem FLAMES, MINIMIZE, CLOSE, CANCEL (16 px każdy).
 MINIMIZE_Y = 531
 CLOSE_Y = 547
-ICON_X, ICON_Y = 776, 586      # prawa ikona na otwartym pasku (800x600)
+ICON_X, ICON_Y = 770, 586      # prawa ikona na otwartym pasku (800x600, DOCK_RIGHT_PAD=10)
 
 
 def rd(s, name, tries=6):

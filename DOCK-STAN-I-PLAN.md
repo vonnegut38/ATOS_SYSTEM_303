@@ -303,7 +303,10 @@ skrótach**, **usunięte ikony task/desk u góry**.
    `display-demo/test-dock-ppm.py` (FLAMES: minimize zatrzymuje animację,
    klik ikony przywraca, close kończy proces — `kdbg_end_pid` rośnie),
    zrzuty `dock-ppm-menu.png`, `dock-ppm-closed.png`.
-   **Zostaje**: prawa ikona nadal jest blisko krawędzi.
+   ~~prawa ikona blisko krawędzi~~ **ZROBIONE (2026-10-23)**: `DOCK_RIGHT_PAD`
+   = 10 px (było 4) — ikona prawej grupy ma oddech od ramki paska; separator
+   i hit-test PPM przesunięte razem z nią.  Zrzut: `dock-right-pad.png`.
+   **DOCK: komplet** — zostały tylko pozycje z innych działów (P0 wydajność).
 2. ~~**Ukryte hotspoty**~~ — **ZROBIONE (2026-10-23)**: klik w puste miejsce
    prawego górnego rogu nie otwiera już dropdownu task/desk; wywołania
    `task_click`/`desk_click` usunięte z gałęzi press (funkcje zostają
