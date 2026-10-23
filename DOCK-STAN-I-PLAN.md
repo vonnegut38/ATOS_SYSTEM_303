@@ -301,6 +301,15 @@ skrótach**, **usunięte ikony task/desk u góry**.
    Test: `test-demos-start.py` 35/35 (kliknięcia w ikony/wiersze nadal
    działają) + kontrola, że klik w róg nie zmienia ekranu.
 
+3. **Kolor aktywnego paska** — w motywie CLASSIC oba paski tytułu mają ten
+   sam odcień (0,0,207 ≈ `NC_BRIGHT`); okno pod spodem nie jest ciemniejsze.
+   Próba 2026-10-23 (`active_idx` = najwyższe okno dekorowane + wymuszenie
+   repaintu przy zmianie okna na wierzchu) **nie zmieniła obrazu** — nawet po
+   podmianie koloru nieaktywnego na szary (diagnostyka) pasek został jasny,
+   czyli gałąź „nieaktywny” nie jest rysowana dla tych okien.  Potrzebny
+   zrzut stanu WM + DAC (które wpisy 17/18 są w palecie i które okno jest
+   „active”); zmiany wycofane, żeby nie zostawiać niezweryfikowanego kodu.
+
 ---
 
 ## 4. JAK DOROBIĆ (konkretny plan, z gotowymi mechanizmami)
