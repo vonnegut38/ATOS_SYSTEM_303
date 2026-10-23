@@ -1004,7 +1004,7 @@ static void desk_list_geometry(void)
     desk_list_rect.y=(int16_t)(DESK_ICON_H+4);
 }
 /* Consume a click on the icon or the open list.  1 = handled. */
-static int desk_click(int16_t mx,int16_t my)
+static int __attribute__((unused)) desk_click(int16_t mx,int16_t my)
 {
     wm_rect_t r;desk_icon_rect(&r);
     if(mx>=r.x&&my>=r.y&&mx<(int16_t)(r.x+r.w)&&my<(int16_t)(r.y+r.h)){
@@ -2111,7 +2111,7 @@ static int topstrip_damaged(void)
     return 0;
 }
 /* Consume a click on the icon or the open list.  1 = handled. */
-static int task_click(int16_t mx,int16_t my)
+static int __attribute__((unused)) task_click(int16_t mx,int16_t my)
 {
     wm_rect_t r;task_icon_rect(&r);
     task_build_rows();
@@ -2534,8 +2534,11 @@ void kernel_wm_frame_tick(uint32_t now)
                  /* px,py is the recorded button-down position (see above). */
                  /* The top-bar icon / open task list consume the click first. */
                  ++wm_dbg_press;wm_dbg_pmx=(uint32_t)px;wm_dbg_pmy=(uint32_t)py;wm_dbg_press_frame=kdbg_frames;
-                 if(dock_menu_press((int16_t)px,(int16_t)py)==0&&dock_press((int16_t)px,(int16_t)py)==0&&desk_click((int16_t)px,(int16_t)py)==0&&
-                   task_click((int16_t)px,(int16_t)py)==0){
+                 /* Ukryte hotspoty task/desk w prawym gornym rogu usuniete
+                    (DOCK-STAN §3.2): ikony z gornego paska zniknely, wiec
+                    klik w puste miejsce nie moze otwierac dropdownu.  Same
+                    funkcje zostaja w kodzie na przyszlosc. */
+                 if(dock_menu_press((int16_t)px,(int16_t)py)==0&&dock_press((int16_t)px,(int16_t)py)==0){
                      unsigned hit=wm_hit(&wm,(int16_t)px,(int16_t)py);wm_dbg_phit=hit;
                      /* Click-to-focus: the pressed window's client takes the
                         keyboard; the desktop canvas / task bar clears it. */

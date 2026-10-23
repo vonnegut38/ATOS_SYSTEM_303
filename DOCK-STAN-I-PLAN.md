@@ -293,9 +293,13 @@ skrótach**, **usunięte ikony task/desk u góry**.
 1. **Kosmetyka** — brak wyraźnego podziału lewa/prawa; prawa ikona jest bardzo
    blisko krawędzi; można dodać separator i menu aplikacji (close/minimize) pod
    PPM na prawej ikonie.
-2. **Ukryte hotspoty** — task/desk dropdowny nadal działają w pustym prawym
-   górnym rogu; jeśli mają zniknąć całkiem, usunąć też `task_click`/`desk_click`
-   (maszyneria zostaje w kodzie na przyszłość).
+2. ~~**Ukryte hotspoty**~~ — **ZROBIONE (2026-10-23)**: klik w puste miejsce
+   prawego górnego rogu nie otwiera już dropdownu task/desk; wywołania
+   `task_click`/`desk_click` usunięte z gałęzi press (funkcje zostają
+   w źródle, `__attribute__((unused))`).  Efekt uboczny: `--gc-sections`
+   wyrzucił całą maszynerię list — `KERNEL.SYS` **234 616 → 232 640 B**.
+   Test: `test-demos-start.py` 35/35 (kliknięcia w ikony/wiersze nadal
+   działają) + kontrola, że klik w róg nie zmienia ekranu.
 
 ---
 
@@ -565,7 +569,7 @@ po każdej zmianie sprawdzić oba joby.
       zminimalizowanej), klik przywraca okno; aplikacje bez skrótu mają `[>]`
       po prawej; lewy skrót nigdy nie tworzy drugiej kopii
       (`test-dock-running.py` zielony),
-- [x] ikony u góry (task/desk) usunięte; dropdowny zostają jako ukryty hit-test (krok 5),
+- [x] ikony u góry (task/desk) usunięte; **dropdowny też (2026-10-23)** — brak ukrytego hit-testu,
 - [x] **5 aplikacji naraz** (COMMANDER, SYSINFO, TASKMGR, PLASMA, MODPLAY):
       `rc=0`, `left_running=5`, podnoszenie skrótem działa
       (`test-dock-multi.py` zielony),
