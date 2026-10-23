@@ -290,9 +290,14 @@ ikony 16 px, klik uruchamiający, podpowiedź z nazwą, menu PPM z dodawaniem/
 usuwaniem pozycji, prawa strona z aplikacjami bez skrótu, **`[>]` na lewych
 skrótach**, **usunięte ikony task/desk u góry**.
 
-1. **Kosmetyka** — brak wyraźnego podziału lewa/prawa; prawa ikona jest bardzo
-   blisko krawędzi; można dodać separator i menu aplikacji (close/minimize) pod
-   PPM na prawej ikonie.
+1. **Kosmetyka** — ~~separator lewa/prawa~~ **ZROBIONE (2026-10-23)**:
+   cienka czarna kreska (1 px) w przerwie między ostatnim skrótem a pierwszą
+   ikoną uruchomionej aplikacji bez skrótu; rysowana tylko przy otwartym
+   pasku i gdy jest miejsce (`rx > lx+3`), więc zrzut startowy (pasek
+   zwinięty) się nie zmienia.  Zrzut: `dock-separator.png` (FLAMES bez
+   skrótu → prawa strona, kreska przy x≈761, y=585).
+   **Zostaje**: menu aplikacji (close/minimize) pod PPM na prawej ikonie;
+   prawa ikona nadal jest blisko krawędzi.
 2. ~~**Ukryte hotspoty**~~ — **ZROBIONE (2026-10-23)**: klik w puste miejsce
    prawego górnego rogu nie otwiera już dropdownu task/desk; wywołania
    `task_click`/`desk_click` usunięte z gałęzi press (funkcje zostają

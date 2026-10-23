@@ -1910,6 +1910,18 @@ static void dock_draw(void)
                zminimalizowany) - klik przywroci okno, nie uruchomi kopii. */
             if(dock_short_running[i])dock_badge_draw(&d,(int16_t)(s.x+4),(int16_t)(s.y+4));
         }
+        /* Separator lewa/prawa: cienka kreska w przerwie miedzy ostatnim
+           skrotem a pierwsza ikona uruchomionej aplikacji (jesli jest miejsce). */
+        if(dock_run_count){
+            int16_t rx=(int16_t)(r.x+r.w-4-(int)dock_run_count*DOCK_SLOT);
+            int16_t lx=(int16_t)(r.x+DOCK_HAMBURGER+2+(int)dock_short_count*DOCK_SLOT);
+            if(rx>lx+3){
+                wm_rect_t sep;
+                sep.x=(int16_t)(rx-3);sep.y=(int16_t)(r.y+3);
+                sep.w=1;sep.h=(uint16_t)(r.h-6);
+                wm_fill_rect(&d,&sep,WM_INK);
+            }
+        }
         /* Prawa strona: aplikacje BEZ skrotu po lewej.  [>] = program dziala. */
         for(i=0;i<dock_run_count;++i){
             wm_rect_t s;dock_run_rect(i,&s);
