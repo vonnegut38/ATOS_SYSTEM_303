@@ -124,6 +124,29 @@ def read_fxt(n):
     return open(out, "rb").read().decode("latin1").strip()
 
 
+DEMOS_ICON = (278, 62)        # DESKTOP.CFG: DEMOS=2,0, siatka 100x68 od (28,28)
+
+
+def open_demos(s, boot_hash, tries=3):
+    """Otwórz ikonę DEMOS i SPRAWDŹ zrzutem, że folder się otworzył.
+
+    Pojedyncze zdarzenie bywa gubione: raz Enter przychodził przed
+    przetworzeniem release myszy (sel_icon=-1), raz klawisz trafiał, zanim
+    pulpit przejął klawiaturę po boocie.  Dlatego klik+Enter w pętli z
+    weryfikacją zrzutu zamiast jednej próby."""
+    win = None
+    for _ in range(tries):
+        s.inject(DEMOS_ICON[0], DEMOS_ICON[1], 1)
+        s.inject(DEMOS_ICON[0], DEMOS_ICON[1], 0)
+        time.sleep(0.7)
+        s.key(0x1c)                       # Enter: icon_activate(zaznaczona)
+        time.sleep(1.2)
+        win = s.shot("demos-filewin")
+        if win[1] != boot_hash:
+            return win
+    return win
+
+
 def open_last_icon(s):
     """Wybierz OSTATNIA ikone pulpitu strzalka w lewo i uruchom Enterem.
 
@@ -178,9 +201,7 @@ def main():
         blit_boot = s.rd32("kdbg_blit8_calls")
         pal_boot = s.rd32("kdbg_palette_calls")
 
-        open_last_icon(s)                   # DEMOS -> file window
-        time.sleep(1.5)
-        win = s.shot("demos-filewin")
+        win = open_demos(s, boot[1])        # DEMOS -> file window
         check("file window DEMOS", win[1] != boot[1],
               "zrzut demos-filewin.png")
 

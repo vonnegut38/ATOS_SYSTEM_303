@@ -83,25 +83,31 @@ Pomiar na 800×600 (`test-demos-fps.py`): czas z `kernel_timer_ticks`
 (Timer C = 50 Hz), klatki z `kdbg_palette_calls` (PLASMA/TUNNEL) albo
 `kdbg_blit8_calls` (reszta).
 
-| efekt | fps | co klatkę |
-|---|---:|---|
-| PLASMA | 41,9 | tylko paleta (wzór policzony raz) |
-| TUNNEL | 42,9 | tylko paleta |
-| FLAMES | 10,6 | pełny BLIT8 160×100 |
-| ROTOZOOM | 9,9 | pełny BLIT8 160×100 |
-| SCALER | 14,4 | pełny BLIT8 160×100 |
-| WOBBLE | 12,5 | pełny BLIT8 160×100 |
+| efekt | fps przed | fps po deko | co klatkę |
+|---|---:|---:|---|
+| PLASMA | 41,9 | 41,9 | tylko paleta (wzór policzony raz) |
+| TUNNEL | 42,9 | 42,9 | tylko paleta |
+| FLAMES | 10,8 | **13,5** | pełny BLIT8 160×100 |
+| ROTOZOOM | 10,0 | **12,9** | pełny BLIT8 160×100 |
+| SCALER | 14,4 | **20,0** | pełny BLIT8 160×100 |
+| WOBBLE | 12,5 | 12,5 | pełny BLIT8 160×100 |
+
+Najpierw pomiar wskazał winowajcę: w kompozycji **dekoracje kosztowały
+21–28 ms na klatkę** (`kdbg_deco_cycles`), bo przy każdym blicie klienta
+kompozytor przepisywał cały pasek tytułu, tekst i trzy gadżety.  Blit
+klienta (0,0,w,h) dotyka ramki, ale nie paska — więc `win_title_dirty`
+(`system/kernel_wm.c`) rysuje tytuł i gadżety tylko wtedy, gdy damage
+naprawdę dotyka 16-pikselowego paska (plus przemalowanie wszystkich
+pasków, gdy zmieni się okno na wierzchu — inaczej okno pod nowym
+zostawało z jasnym tytułem).  Dekoracje spadły do **1,9 ms/klatkę**,
+a fps wzrósł o 25–39%.
 
 Optymalizacja samych pętli (wskaźniki wierszy w FLAMES, krok fixed-point
-zamiast mnożeń w ROTOZOOM/SCALER, jedno `sin` na wiersz w WOBBLE) **nie
-zmieniła fps** — liczby są identyczne przed i po.  Limit nie leży więc
-w liczeniu pikseli, tylko w ścieżce BLIT8 → kompozytor → flush na każdą
-klatkę (audyt `AUDYT-WYDAJNOSCI-2026-10-22.md`: flush to ~73% kosztu).
-Efekty per-pixel mają więc ~10–15 fps, a nie „~20 fps” jak wcześniej
-zakładano; PLASMA/TUNNEL, które nie blitują co klatkę, dochodzą do ~42 fps.
-Podniesienie tych czterech wymaga kroku P0 z audytu (damage/flush na
-prostokątach, nie cała powierzchnia) — to ten sam krok 5 z
-`PERF-IMPLEMENTACJA-2026-10-22.md`.
+zamiast mnożeń w ROTOZOOM/SCALER, jedno `sin` na wiersz w WOBBLE) nie
+zmieniła fps *przed* tą poprawką — limit siedział w kompozytorze.  Teraz
+zostało ok. 18–24 ms kompozycji + praca aplikacji; SCALER dobija do
+swojego celu 20 fps, FLAMES/ROTOZOOM ~13 fps (kolejny krok to P0 z audytu:
+damage/flush na prostokątach i diff wierszy w aplikacjach).
 
 ## Paleta 236..251 a program TOS (2026-10-23)
 
@@ -249,6 +255,7 @@ proces żyje — zrzuty [show-folder.png](display-demo/show-folder.png) i
 - `ATOS 2.1/system/fxtrace.c` — nowa sonda etapów (`make fxprobe`),
 - `ATOS 2.1/tools/install_demos.py` — instalator paczki (`make demos-image`),
 - `ATOS 2.1/system/kernel_exception.c` — bariera palety 236..251 przy TOS,
+- `ATOS 2.1/system/kernel_wm.c` — tytuł/gadżety tylko przy damage paska,
 - `display-demo/test-demos-start.py` — regresja startu z file window,
 - `display-demo/test-demos-tos-palette.py` — paleta TOS vs animacja demo,
 - `display-demo/test-demos-fps.py` — pomiar fps z zegara jądra,

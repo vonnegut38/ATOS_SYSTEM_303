@@ -111,6 +111,22 @@ Build: `KERNEL.SYS` **233 668 B** (TOS=1), 180 086 B (TOS=0),
 Rekomendacja: zostało tylko **per-command (5)**; po nim powtórzyć golden,
 kliknięcia i pomiar. Kroki 1–4, 6–7 są w `bd1791a`/następnym commicie.
 
+## 11. Chrome clipping — zrobione (2026-10-23)
+
+Pomiar na efektach z `\DEMOS` pokazał, że **dekoracje** kosztowały
+21–28 ms na klatkę: przy każdym blicie klienta kompozytor rysował cały
+pasek tytułu, tekst i trzy gadżety.  `win_title_dirty[i]` w
+`kernel_wm.c` ogranicza to do przypadków, gdy damage dotyka 16-px paska
+(dodatkowo: zmiana okna na wierzchu przemalowuje wszystkie paski, żeby
+kolor aktywnego się zgadzał).  Wynik: `kdbg_deco_cycles`
+**21–28 → 1,9 ms/klatkę**, fps efektów per-pixel +25–39%
+(FLAMES 10,8→13,5; ROTOZOOM 10,0→12,9; SCALER 14,4→20,0).
+
+To pierwszy kawałek P0 z audytu; zostało: damage per prostokąt z
+aplikacji (TASKMGR/SYSINFO/MODPLAY), flush tylko uszkodzonych
+fragmentów i kompozycja chrome przycięta do damage (teraz tytuł albo
+cały, albo wcale — wystarcza, bo tytuł zmienia się rzadko).
+
 
 ---
 

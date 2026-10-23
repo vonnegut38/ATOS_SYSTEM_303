@@ -13,6 +13,7 @@ Test mierzy udział nie-czarnych pikseli w kliencie okna TOS (640x400).
 
 Użycie: python3 test-demos-tos-palette.py [--keep]
 """
+import importlib.util
 import os
 import subprocess
 import sys
@@ -25,6 +26,12 @@ IMG = DEMO + "/demo-tospal.img"
 
 sys.path.insert(0, DEMO)
 import stress_atos as st
+st.IMG = IMG
+# Helpery (open_demos) z testu startu; jego import ustawia st.IMG na swoj
+# obraz, wiec po nim przywracamy nasz.
+spec = importlib.util.spec_from_file_location("dstart", DEMO + "/test-demos-start.py")
+dstart = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dstart)
 st.IMG = IMG
 
 DESKTOP = open(DEMO + "/desktop-cfg-wzor.txt").read()
@@ -112,8 +119,8 @@ def main():
     try:
         print("boot 76 s...", flush=True)
         time.sleep(76)
-        s.key(0x4b); time.sleep(0.3); s.key(0x1c)   # Left+Enter: DEMOS
-        time.sleep(1.6)
+        boot = s.shot("tospal-boot")
+        dstart.open_demos(s, boot[1])
         s.inject(PLASMA_ROW[0], PLASMA_ROW[1], 2)
         s.inject(PLASMA_ROW[0], PLASMA_ROW[1], 0)
         time.sleep(0.5); s.key(0x1c)

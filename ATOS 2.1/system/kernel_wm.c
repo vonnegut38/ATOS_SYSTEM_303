@@ -2851,6 +2851,8 @@ void kernel_wm_frame_tick(uint32_t now)
     /* Which windows does this composition touch?  Snapshot before recompose
        clears the damage list (see the decoration pass below). */
     uint8_t win_dirty[WM_MAX];
+    uint8_t win_title_dirty[WM_MAX];
+    static uint32_t title_top_pid;
     /* Snapshot the damage for the decoration pass: wm_recompose() below clears
        the live list, and the chrome is drawn after it. */
     {unsigned d;deco_nd=wm.damage_count;if(deco_nd>WM_DAMAGE_MAX)deco_nd=WM_DAMAGE_MAX;
@@ -2864,13 +2866,28 @@ void kernel_wm_frame_tick(uint32_t now)
         deco_nd=1;deco_dmg[0]=wm.win[drag_win].frame;
     }
     {unsigned i,d;for(i=0;i<wm.count;++i){
-        wm_rect_t bar,*bp=0;win_dirty[i]=0;
+        wm_rect_t bar,*bp=0;win_dirty[i]=0;win_title_dirty[i]=0;
         if(sb_visible(i)){bar.x=(int16_t)cxs_of(i);bar.y=wm.win[i].client.y;
             bar.w=WM_SB_W;bar.h=wm.win[i].client.h;bp=&bar;}
         for(d=0;d<deco_nd;++d)
             if(wm_chrome_damaged(&wm.win[i].frame,bp,&deco_dmg[d])){
                 win_dirty[i]=1;break;}
-    }}
+        /* Pasek tytulu + gadzety tylko wtedy, gdy damage naprawde dotyka
+           paska (y..y+16).  BLIT8 klienta (0,0,w,h) dotyka ramki, ale nie
+           paska - wczesniej kazda klatka efektu przepisywala tekst tytulu i
+           trzy gadzety (~20 ms/klatke, kdbg_deco_cycles). */
+        {wm_rect_t tb;tb.x=wm.win[i].frame.x;tb.y=wm.win[i].frame.y;
+         tb.w=wm.win[i].frame.w;tb.h=16;
+         for(d=0;d<deco_nd;++d)
+             if(wm_rect_intersect(&tb,&deco_dmg[d],&bar)){win_title_dirty[i]=1;break;}}
+        if(drag_active&&(int)i==(int)drag_win)win_title_dirty[i]=1;
+    }
+    /* Zmiana okna na wierzchu zmienia kolor paska (aktywny = jasny): oba
+       paski musza sie przemalowac, choc damage ich nie dotyka.  Bez tego
+       okno pod nowo otwartym zostawalo z jasnym tytulem. */
+    {uint32_t tp=wm.count?wm.win[wm.count-1u].pid:0u;
+     if(tp!=title_top_pid){title_top_pid=tp;
+         for(d=0;d<wm.count;++d)win_title_dirty[d]=1;}}}
     /* Tell the video layer only the rectangles that actually changed: the
        VOFA flush then touches those scanlines, not the whole screen. */
     {unsigned d;for(d=0;d<wm.damage_count;++d){
@@ -2919,6 +2936,10 @@ void kernel_wm_frame_tick(uint32_t now)
             feel) ungrabbable; correct clipping needs the drawing helpers to be
             clip-aware, so it is left for a follow-up. */
          clip=r;(void)have;(void)d2;
+         /* Pasek tytulu i gadzety rysujemy tylko, gdy damage dotyka paska.
+            Sam blit klienta (0,0,w,h) paska nie uszkadza - a wczesniej kazda
+            klatka efektu przepisywala tekst tytulu i trzy gadzety. */
+         if(win_title_dirty[i]){
           c.x=r.x;c.y=r.y;c.w=r.w;c.h=16;
           /* Norton-style chrome in 8 bpp: the active (top) window gets a bright
              blue title bar, the rest a darker blue; mono keeps solid vs dither. */
@@ -2941,12 +2962,13 @@ void kernel_wm_frame_tick(uint32_t now)
                              (wm_bpp==8u||active)?WM_PAPER:WM_INK,
                              (wm_bpp==8u)?(active?NC_BRIGHT:NC_BLUE):(active?WM_INK:WM_PAPER),1);
            }}
+         }
           /* Win98-style raised frame: blue shades in 8 bpp, black/white in mono,
              drawn after the title so it caps the frame. */
           deco_bevel(&d,&r,(wm_bpp==8u)?NC_BG:WM_INK,(wm_bpp==8u)?NC_BRIGHT:WM_PAPER,0);
          /* Title-bar gadgets, matching wm_hit_part(): rightmost 16px closes,
             the next 16px minimizes.  Each is a small outlined box. */
-         {wm_rect_t g;int k;
+         if(win_title_dirty[i]){wm_rect_t g;int k;
           for(k=0;k<3;++k){
               uint8_t part=(uint8_t)(k==0?WM_PART_CLOSE:(k==1?WM_PART_MINIMIZE:WM_PART_ZOOM));
               int zoomed=(part==WM_PART_ZOOM&&(wm.win[i].flags&16u));
