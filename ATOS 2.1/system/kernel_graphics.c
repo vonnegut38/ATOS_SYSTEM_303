@@ -338,7 +338,7 @@ void kgfx_palette_defaults(void)
 {
     static const uint16_t default_palette[20]={0x000,0xfff,0x088,0x888,0x000,0xfff,0xfff,0x000,
          0x000,0xfff,0xfff,0xf00,0x333,0x555,0x777,0xaaa,
-         0x005,0x009,0x00c,0x0ff};  /* 16..19 = Norton-Commander blue theme */
+         0x005,0x009,0x04f,0x0ff};  /* 16..19 = Norton-Commander blue theme */
     uint8_t pi;
     for(pi=0;pi<20u;++pi)(void)kgfx_set_palette(pi,default_palette[pi]);
     kgfx_icon_palette();   /* colour icons: RAMDAC entries 20.. */

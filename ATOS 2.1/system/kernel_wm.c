@@ -451,6 +451,10 @@ uint32_t kdbg_wm_calls,kdbg_wm_composes,kdbg_outline_draws,kdbg_deco_draws;
 uint32_t kdbg_autodrag;
 /* Hires-cycle accumulators (12288 counts/s) for the compose sections. */
 uint32_t kdbg_recompose_cycles,kdbg_deco_cycles,kdbg_cursor_cycles,kdbg_total_cycles,kdbg_outline_cycles;
+/* Diagnostyka paska tytulu: ktore okno jest "aktywne", ile jest okien i jaki
+   indeks koloru trafil na ostatni rysowany pasek (17 = nieaktywny, 18 = aktywny). */
+uint32_t kdbg_active_idx,kdbg_wm_count,kdbg_title_fill_idx;
+uint32_t kdbg_title_fill[8];   /* indeks koloru paska per okno (17/18) */
 
 uint32_t kdbg_loop_cycles,kdbg_loop_calls;
 extern uint32_t kdbg_frames;
@@ -2855,7 +2859,27 @@ void kernel_wm_frame_tick(uint32_t now)
        clears the damage list (see the decoration pass below). */
     uint8_t win_dirty[WM_MAX];
     uint8_t win_title_dirty[WM_MAX];
-    static uint32_t title_top_pid;
+    /* Aktywne okno = najwyzej polozone okno DEKOROWANE.  "Ostatni wpis w
+       tablicy" zawodzil: na koncu stoi niewidoczne okno konsoli/tla, wiec
+       zaden pasek nie dostawal koloru aktywnego. */
+    int active_idx=-1;
+    {unsigned k;for(k=0;k<wm.count;++k)
+        if((wm.win[k].flags&1u)&&!(wm.win[k].flags&2u)&&!(wm.win[k].flags&4u))
+            active_idx=(int)k;}
+    kdbg_active_idx=(uint32_t)(active_idx<0?0xffffffffu:(uint32_t)active_idx);
+    kdbg_wm_count=(uint32_t)wm.count;
+    /* Zmiana okna na wierzchu zmienia kolor paska (aktywny = jasniejszy
+       blekit, pozostale = szary).  Chrom rysuje sie TYLKO w obszarze damage
+       (deco_vis), wiec bez dodania paskow do damage stary kolor zostawal.
+       Robimy to PRZED snapshotem damage ponizej. */
+    {static int last_active=-2;unsigned k;
+     if(active_idx!=last_active){
+         last_active=active_idx;
+         for(k=0;k<wm.count;++k){
+             wm_rect_t t;t.x=wm.win[k].frame.x;t.y=wm.win[k].frame.y;
+             t.w=wm.win[k].frame.w;t.h=16;
+             wm_damage_add(&wm,t);
+         }}}
     /* Snapshot the damage for the decoration pass: wm_recompose() below clears
        the live list, and the chrome is drawn after it. */
     {unsigned d;deco_nd=wm.damage_count;if(deco_nd>WM_DAMAGE_MAX)deco_nd=WM_DAMAGE_MAX;
@@ -2885,12 +2909,7 @@ void kernel_wm_frame_tick(uint32_t now)
              if(wm_rect_intersect(&tb,&deco_dmg[d],&bar)){win_title_dirty[i]=1;break;}}
         if(drag_active&&(int)i==(int)drag_win)win_title_dirty[i]=1;
     }
-    /* Zmiana okna na wierzchu zmienia kolor paska (aktywny = jasny): oba
-       paski musza sie przemalowac, choc damage ich nie dotyka.  Bez tego
-       okno pod nowo otwartym zostawalo z jasnym tytulem. */
-    {uint32_t tp=wm.count?wm.win[wm.count-1u].pid:0u;
-     if(tp!=title_top_pid){title_top_pid=tp;
-         for(d=0;d<wm.count;++d)win_title_dirty[d]=1;}}}
+    }   /* koniec bloku pre-loop (win_dirty/win_title_dirty) */
     /* Tell the video layer only the rectangles that actually changed: the
        VOFA flush then touches those scanlines, not the whole screen. */
     {unsigned d;for(d=0;d<wm.damage_count;++d){
@@ -2921,9 +2940,16 @@ void kernel_wm_frame_tick(uint32_t now)
      wm_fb_t d;unsigned i;
      d.data=wm_framebuffer;d.pitch=wm_pitch;d.w=(uint16_t)wm.screen_w;d.h=(uint16_t)wm.screen_h;d.bpp=wm_bpp;
      for(i=0;i<wm.count;++i){
-         wm_rect_t r=wm.win[i].frame,clip,c,c2;int active=(i+1==wm.count),have=0;unsigned d2;
+         wm_rect_t r=wm.win[i].frame,clip,c,c2;
+         int active=(active_idx>=0&&(int)i==active_idx);
+         uint8_t bar=(wm_bpp==8u)?(active?NC_BRIGHT:14u):WM_INK;   /* 14 = szary */
+         int have=0;unsigned d2;
          if(!(wm.win[i].flags&1u))continue;
          if(wm.win[i].flags&2u)continue;   /* full-screen surface: no title bar/border */
+         /* Samonaprawianie koloru paska: gdy okno przestaje/staJe sie aktywne,
+            zapisany indeks nie zgadza sie z biezacym - wymuszamy przemalowanie
+            tylko tego okna (raz na zmiane, nie co klatke). */
+         if(i<8u&&kdbg_title_fill[i]!=(uint32_t)bar){win_dirty[i]=1u;win_title_dirty[i]=1u;}
          if(!win_dirty[i])continue;
          /* Live move: only the dragged window redraws its chrome; other windows
             would otherwise repaint their whole frame on every step. */
@@ -2947,8 +2973,9 @@ void kernel_wm_frame_tick(uint32_t now)
           /* Norton-style chrome in 8 bpp: the active (top) window gets a bright
              blue title bar, the rest a darker blue; mono keeps solid vs dither. */
           if(wm_rect_intersect(&c,&clip,&c2)){
-              if(active)deco_fill(&d,&c2,(wm_bpp==8u)?NC_BRIGHT:WM_INK);
-              else if(wm_bpp==8u)deco_fill(&d,&c2,NC_BLUE);
+              kdbg_title_fill_idx=(uint32_t)bar;
+              if(i<8u)kdbg_title_fill[i]=(uint32_t)bar;
+              if(wm_bpp==8u)deco_fill(&d,&c2,bar);
               else deco_dither(&d,&c2);
           }
           /* Window title: white on the blue band (8 bpp) or inverse video (mono),
@@ -2963,7 +2990,7 @@ void kernel_wm_frame_tick(uint32_t now)
                    deco_text(&d,(int16_t)(r.x+18+(int)ci*8),(int16_t)(r.y+1),
                              (uint8_t)tb[ci],
                              (wm_bpp==8u||active)?WM_PAPER:WM_INK,
-                             (wm_bpp==8u)?(active?NC_BRIGHT:NC_BLUE):(active?WM_INK:WM_PAPER),1);
+                             bar,1);
            }}
          }
           /* Win98-style raised frame: blue shades in 8 bpp, black/white in mono,

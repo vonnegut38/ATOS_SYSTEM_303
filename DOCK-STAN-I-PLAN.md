@@ -301,14 +301,21 @@ skrótach**, **usunięte ikony task/desk u góry**.
    Test: `test-demos-start.py` 35/35 (kliknięcia w ikony/wiersze nadal
    działają) + kontrola, że klik w róg nie zmienia ekranu.
 
-3. **Kolor aktywnego paska** — w motywie CLASSIC oba paski tytułu mają ten
-   sam odcień (0,0,207 ≈ `NC_BRIGHT`); okno pod spodem nie jest ciemniejsze.
-   Próba 2026-10-23 (`active_idx` = najwyższe okno dekorowane + wymuszenie
-   repaintu przy zmianie okna na wierzchu) **nie zmieniła obrazu** — nawet po
-   podmianie koloru nieaktywnego na szary (diagnostyka) pasek został jasny,
-   czyli gałąź „nieaktywny” nie jest rysowana dla tych okien.  Potrzebny
-   zrzut stanu WM + DAC (które wpisy 17/18 są w palecie i które okno jest
-   „active”); zmiany wycofane, żeby nie zostawiać niezweryfikowanego kodu.
+3. ~~**Kolor aktywnego paska**~~ — **ZROBIONE (2026-10-23)**:
+   - aktywne okno = **najwyżej położone okno dekorowane** (`active_idx`), a nie
+     „ostatni wpis w tablicy” (na końcu stoi niewidoczne okno konsoli/tła —
+     dlatego żaden pasek nie był jaśniejszy),
+   - kolory: **aktywny = wpis 18** (motyw CLASSIC podjaśniony `0x00c → 0x04f`,
+     nadal niebieski, jaśniejszy), **nieaktywny = wpis 14** (`0x777`, szary),
+   - przy zmianie okna na wierzchu paski trafiają do **damage** — chrom rysuje
+     się tylko w obszarze damage (`deco_vis`), więc bez tego stary kolor
+     zostawał (to był powód, dla którego dwie próby „na flagach” nie działały),
+   - diagnostyka: `kdbg_active_idx`, `kdbg_wm_count`, `kdbg_title_fill[]`
+     (indeks koloru paska per okno — po tym poznaje się, czy okno było
+     przemalowane).
+   Test: `display-demo/test-wm-title-colors.py` (PLASMA + FLAMES: pasek
+   aktywny `(0,69,255)`, nieaktywny `(117,117,117)`), zrzut
+   `wm-title-colors.png`; pełna regresja `test-demos-start.py` 35/35.
 
 ---
 
