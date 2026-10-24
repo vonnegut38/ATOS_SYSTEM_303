@@ -161,6 +161,10 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    `kdbg_dmg_px` (~505 tys.) liczy natomiast **video damage** (`kvideo_damage`
    w kernel_video.c) — czyli treść + chrom + pasek + górny pasek.  Po tej
    poprawce WM dokłada już tylko to, co naprawdę się zmieniło.
+   **Benchmark SYSINFO (2026-10-23)**: `step()` odświeżał treść 10 Hz
+   (`now-last_paint>=10`), czyli ~2,3 mln px/s damage przy oknie 600x470.
+   Odświeżanie zbite do **5 Hz** — wynik i tak jest całkowany po zakończeniu
+   testu, więc połowa klatek nie wnosiła informacji.
    **Uwaga metodyczna (2026-10-23)**: `kdbg_dmg_px` to SUMA wywołań
    `kvideo_damage` (każdy prymityw rysowania aplikacji woła `mark_dirty`),
    a nie suma unii prostokątów — te same piksele liczą się dwa razy (raz

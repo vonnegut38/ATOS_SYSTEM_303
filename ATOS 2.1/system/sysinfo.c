@@ -354,7 +354,11 @@ static void step(void){unsigned which=bench,i;uint32_t now;
     /* Disk: bound the step count so a slow (or IRQ-stalled) IDE/ACSI read can
        never grind through 16 MiB for minutes; 32 reads = 128 KiB is plenty. */
     if(now-start>=100||amount>=0x1000000u||(which==4u&&steps>=32u)){results[which-1].amount=amount;results[which-1].ticks=now-start;results[which-1].state=1;free_ram();bench=0;advance(which);}
-    else if(now-last_paint>=10){last_paint=now;paint_content();}
+    /* Podczas benchmarku odswiezamy 5 Hz zamiast 10 Hz: kazdy paint to
+       pelny prostokat tresci (dla okna 600x470 ~235 tys. px) i przy 10 Hz
+       dawalo to ~2,3 mln px/s damage.  Pomiar i tak jest calkowany po
+       zakonczeniu, wiec polowa odswiezen nie zmienia wyniku. */
+    else if(now-last_paint>=20){last_paint=now;paint_content();}
 }
 static void cancel(void){if(bench){results[bench-1].state=4;bench=all_tests=0;free_ram();copytext(status,lng_text(SYS_STOPPED),79);}}
 
