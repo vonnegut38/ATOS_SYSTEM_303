@@ -43,6 +43,20 @@ katalogu, odczyt liczników jądra: `kdbg_tos_faults`, `kdbg_tos_divzero`,
 4. **Instalator AHDI nie tworzy katalogów** — blokuje PixArt/Papyrus/Papillon/
    Stardust, które potrzebują swoich drzew.
 
+## Postęp (2026-10-24, ciąg dalszy)
+
+- **`\SYSTEM\TOS.SYS` wgrany do `demo-manual.img`** — warstwa zgodności TOS
+  ładuje się (`kdbg_tos_compat_loads`/`adopted_module` rosną, fallbacki znikają).
+- **Nowe narzędzie `ATOS 2.1/tools/install_tree.py`** — kopiuje CAŁE drzewa
+  katalogów do obrazu AHDI (tworzy katalogi wielopoziomowe, wpisy "."/"..",
+  8.3).  Test: drzewo Papyrusa (70 plików, m.in. `Modules/`) wgrane do
+  `\SYSTEM\TEST`.
+- **Kobold 3.5**: po wgraniu modułu TOS nadal `divzero+1` i `faults+1` —
+  dzieli przez wartość, którą warstwa ATOS zwraca jako 0.
+- **Papyrus X**: z pełnym drzewem ładuje się BEZ faultów i bez fallbacków, ale
+  nie prezentuje ekranu (25 s czekania) — trzeba prześledzić, na czym staje
+  (VDI/GEMDOS), albo wymaga kolorowego ekranu.
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
