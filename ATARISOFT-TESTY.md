@@ -90,6 +90,26 @@ Do ustalenia: czy kod programu w ogóle wystartował (debug: PC wejścia i
 kanał `tos_trace_gemdos` (opt-in przez debugger), ale jego wyjście idzie na
 konsolę BIOS-u.
 
+## Kobold — divzero zlokalizowany (2026-10-24)
+
+Fault PC = `0x0401ACEE` (kod programu).  Disasemblacja (text od `0x04000440`):
+
+```
+401ace8:  divsw 0x0002df02,%d1     <- dzielenie przez slowo spod 0x2DF02
+401acee:  mulsw 0x0002df02,%d1     <- tu zapisany PC faultu
+```
+
+Program trzyma pod `0x2DF00/0x2DF02/0x2DF08` swoje metryki (najpewniej
+szerokosc/wysokosc komorki fontu) i **dzieli przez 0**.  Wartosci te pochodza
+z VDI; w przebiegu program wywolal opcody **3, 43, 47, 65, 79, 201, 205,
+213, 215, 227, 233** — czyli zestaw poza standardowym zakresem zaimplementowanym
+w `tos_vdi.h` (do ~133).  `kdbg_vdi_dbginfo` (wynik vqt_fontinfo) zaczyna sie od
+**0** — zgodne z hipoteza, ze nieznane opcody zwracaja zera.
+
+**Wniosek**: brakuje obslugi czesci zapytan VDI, ktorych uzywa Kobold
+(opcody 201–233); dostaje zera i dzieli przez nie.  Nastepny krok: zmapowac
+te opcody (nazwy z VDI) i zwrocic sensowne wartosci.
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
