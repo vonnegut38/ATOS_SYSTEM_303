@@ -18,6 +18,12 @@
 #define W 160u
 #define H 100u
 #endif
+#if defined(FX_FLAMES)
+/* Symulacja ognia w polowie szerokosci (80x100), skalowana 2x w poziomie:
+   pion (jezyki) zostaje pelnej rozdzielczosci, a koszt symulacji spada
+   o polowe.  Zapis do bufora to jeden 16-bitowy store na pare pikseli. */
+#define FW (W/2u)
+#endif
 #if defined(FX_PLASMA) || defined(FX_TUNNEL)
 #define PAL_ANIM 1
 #ifndef FRAME_COUNTS
@@ -75,6 +81,7 @@ static uint8_t buf[W*H];
 #endif
 #if defined(FX_FLAMES)
 static uint8_t noise[256];
+/* fire[] ma FW*H bajtow (polowa szerokosci okna). */
 /* Bufor ciepla 0..255 (indeksy palety to 236+v>>4).  Statyczny razem z buf
    dalby 32 KB .bss i koncowka wypadlaby poza zasieg PC-relative +/-32 KB,
    wiec bierzemy go z ALLOC (wskaznik zostaje blisko kodu). */
@@ -215,11 +222,11 @@ static int init_effect(void)
 #if defined(FX_FLAMES)
     /* prefer_tt=0: bufor ciepla jest maly (16 KB) i gorąca pętla czyta go
        co piksel - ST-RAM okazuje sie szybszy niz TT w tej symulacji. */
-    fire=(uint8_t *)(uintptr_t)gui_call(ATOS_CALL_ALLOC,(uint32_t)W*H,0u,0u,0u);
+    fire=(uint8_t *)(uintptr_t)gui_call(ATOS_CALL_ALLOC,(uint32_t)FW*H,0u,0u,0u);
     if(!fire)return -1;
     for(x=0;x<256u;++x)noise[x]=(uint8_t)(rnd()>>8);
-    for(y=0;y<H;++y)for(x=0;x<W;++x){buf[y*W+x]=0;fire[y*W+x]=0;}
-    for(x=0;x<W;++x)buf[(H-1)*W+x]=(uint8_t)(236u+12u+(rnd()&3u));
+    for(y=0;y<H;++y)for(x=0;x<W;++x)buf[y*W+x]=0;
+    for(y=0;y<H;++y)for(x=0;x<FW;++x)fire[y*FW+x]=0;
 #endif
     return 0;
 }
@@ -230,8 +237,8 @@ static void apply_frame(unsigned phase)
     /* Klasyczny ogien demoscenowy: cieplo 0..255, losowe, gorące dno z
        iskrami, usrednianie 3 sasiadow z wiersza nizej + tlumienie 2/row.
        Wiatr (-1..2 px na wiersz) daje jezyki; indeks palety = 236+(v>>4). */
-    {uint8_t *last=fire+(H-1)*W;
-     for(x=0;x<W;++x){
+    {uint8_t *last=fire+(H-1)*FW;
+     for(x=0;x<FW;++x){
          unsigned r=rnd();
          unsigned v;
          if((r&7u)==0u)v=255u;                       /* iskra */
@@ -240,26 +247,31 @@ static void apply_frame(unsigned phase)
          last[x]=(uint8_t)v;
      }}
     for(y=H-1;y>0;--y){
-        const uint8_t *row=fire+y*W;
-        const uint8_t *below=fire+((y+1<H)?y+1:y)*W;
-        uint8_t *out=fire+(y-1)*W;
+        const uint8_t *row=fire+y*FW;
+        const uint8_t *below=fire+((y+1<H)?y+1:y)*FW;
+        uint8_t *out=fire+(y-1)*FW;
         uint8_t *dst=buf+(y-1)*W;
         unsigned n=(unsigned)y*5u;
-        for(x=0;x<W;++x){
+        for(x=0;x<FW;++x){
             unsigned r=noise[(n+x*3u)&255u];
             int xl=(int)x+(int)(r&3u)-1;            /* wiatr -1..2 px */
             unsigned dec=1u+((r>>7)&1u);            /* tlumienie 1..2 */
-            if(xl<0)xl=0;else if(xl>=(int)W)xl=(int)W-1;
-            {   int xr=xl+1;if(xr>=(int)W)xr=(int)W-1;
-                unsigned v=(row[xl]+row[x]+row[xr]+below[x]+2u)>>2;
+            unsigned v;
+            if(xl<0)xl=0;else if(xl>=(int)FW)xl=(int)FW-1;
+            {   int xr=xl+1;if(xr>=(int)FW)xr=(int)FW-1;
+                v=(row[xl]+row[x]+row[xr]+below[x]+2u)>>2;
                 v=v>dec?v-dec:0u;
-                out[x]=(uint8_t)v;
-                dst[x]=(uint8_t)(236u+(v>>4));
             }
+            out[x]=(uint8_t)v;
+            {uint8_t idx=(uint8_t)(236u+(v>>4));
+             *(uint16_t *)(void *)(dst+2u*x)=(uint16_t)((uint16_t)idx|((uint16_t)idx<<8));}
         }
     }
-    {const uint8_t *last=fire+(H-1)*W;uint8_t *dst=buf+(H-1)*W;
-     for(x=0;x<W;++x)dst[x]=(uint8_t)(236u+(last[x]>>4));}
+    {const uint8_t *last=fire+(H-1)*FW;uint8_t *dst=buf+(H-1)*W;
+     for(x=0;x<FW;++x){
+         uint8_t idx=(uint8_t)(236u+(last[x]>>4));
+         *(uint16_t *)(void *)(dst+2u*x)=(uint16_t)((uint16_t)idx|((uint16_t)idx<<8));
+     }}
     set_pal(firepal);
 #elif defined(FX_ROTOZOOM)
     {int co=sin_tab[(phase*3+64)&255],si=sin_tab[(phase*3)&255];

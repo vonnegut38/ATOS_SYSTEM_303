@@ -8,7 +8,7 @@
 |---|---|---|---|
 | PLASMA.APP | spirala/zoom/rotator | 320×200 | wzór + paleta 236..251, ~40 fps |
 | TUNNEL.APP | tunel | 320×200 | wzór + paleta, ~40 fps |
-| FLAMES.APP | ogień | 160×100 | symulacja ognia (ciepło 0..255) + BLIT8, ~8,5 fps |
+| FLAMES.APP | ogień | 160×100 | symulacja ognia (ciepło 0..255) 80×100 + skalowanie 2×, ~13,2 fps |
 | ROTOZOOM.APP | obrót+zoom tekstury | 160×100 | próbkowanie + BLIT8, ~10 fps |
 | SCALER.APP | skalowanie | 160×100 | próbkowanie + BLIT8, ~14 fps |
 | WOBBLE.APP | deformacja falkowa | 160×100 | próbkowanie + BLIT8, ~12 fps |
@@ -20,7 +20,7 @@ UI/ikony nie zmieniają kolorów.  Rozmiary obrazów po naprawie (2026-10-23):
 |---|---|
 | PLASMA.APP | 2105 |
 | TUNNEL.APP | 2125 |
-| FLAMES.APP | 1959 |
+| FLAMES.APP | 1965 |
 | ROTOZOOM.APP | 2129 |
 | SCALER.APP | 1983 |
 | WOBBLE.APP | 1963 |
@@ -76,10 +76,12 @@ starsze obrazy (np. `ATOS_AKTUALNY/ATOS.img`, KERNEL 463 834 B) ich nie mają.
   przekraczałby ±32 KB, więc idzie przez `ATOS_CALL_ALLOC` w ST-RAM),
   uśrednianie trzech sąsiadów z wiersza niżej i tłumienie 1–2 losowane
   z tablicy 256 B szumu (wiatr −1..2 px i języki), dno 96–255 z iskrami
-  i przerwami; indeks palety = `236+(v>>4)`.  Kosztuje to ~8,5 fps zamiast
-  ~13,5 przy poprzedniej, „gradientowej” symulacji — wygląda jak ogień,
-  ale jest cięższy; ewentualne przyspieszenie to symulacja w połowie
-  rozdzielczości i skalowanie 2×.
+  i przerwami; indeks palety = `236+(v>>4)`.  Symulacja liczy się w połowie
+  szerokości (80×100), a do bufora idzie skalowanie 2× w poziomie (jeden
+  store 16-bit na parę pikseli) — pion zostaje pełny, więc języki nie
+  tracą wyglądu.  Daje to **~13,2 fps** (było 8,5 przy pełnej szerokości
+  i 13,5 przy starym, „gradientowym” ogniu — teraz wygląda jak ogień
+  i jest równie szybki).
 - Okno powstaje przy pierwszym `BLIT8` (WM tworzy powierzchnię leniwie),
   więc PLASMA/TUNNEL oddają najpierw **czarną klatkę**, a wzór wchodzi
   chwilę później.  Zmierzone: okno ~1–1,5 s od startu procesu, animacja
