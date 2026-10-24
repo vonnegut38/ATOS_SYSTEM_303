@@ -3620,7 +3620,11 @@ int32_t kernel_tos_run_program(const char *path)
         kmem_free(file,KMEM_OWNER_KERNEL);return -5;
     }
     tlen=rd32(file+2);dlen=rd32(file+6);blen=rd32(file+10);slen=rd32(file+14);
-    if(tlen==0u||tlen>0x70000u||dlen>0x70000u||blen>0x70000u||28u+tlen+dlen>loaded){
+    /* Gorny limit segmentu byl 0x70000 (448 kB) i po cichu odrzucal kazdy
+       wiekszy program (Papyrus X 1.5 MB, PixArt 716 kB) kodem -6 - pulpit
+       pokazywal wowczas "TOS STARTED", a program nie startowal.  Realnym
+       ograniczeniem jest TPA (4 MB), sprawdzane nizej przez `need`. */
+    if(tlen==0u||tlen>0x300000u||dlen>0x300000u||blen>0x300000u||28u+tlen+dlen>loaded){
         kmem_free(file,KMEM_OWNER_KERNEL);return -6;
     }
     /* TOS gives a normal program the whole remaining TPA: p_hitpa is the TPA

@@ -57,6 +57,19 @@ katalogu, odczyt liczników jądra: `kdbg_tos_faults`, `kdbg_tos_divzero`,
   nie prezentuje ekranu (25 s czekania) — trzeba prześledzić, na czym staje
   (VDI/GEMDOS), albo wymaga kolorowego ekranu.
 
+## Znaleziony limit loadera (2026-10-24) — NAPRAWIONY
+
+`kernel_tos_run_program()` odrzucał programy, których **tekst/dane/bss
+przekraczały 0x70000 (448 kB)**, kodem `-6` — po cichu, a pulpit i tak
+pokazywał „TOS STARTED”.  Dlatego **Papyrus X (1,5 MB) i PixArt (716 kB)
+nigdy się nie ładowały**, a Kobold (192 kB) ładował się i padał dalej
+(`divzero`).
+
+Po podniesieniu limitu do 0x300000 (realnym ograniczeniem jest TPA 4 MB,
+sprawdzane niżej): Papyrus zaczyna się ładować i wykonuje kod
+(`kdbg_tos_faults +1` — wpada na błąd w swojej inicjalizacji, ale to już
+inny, późniejszy problem).
+
 ## Trace Papyrusa (2026-10-24)
 
 Po pełnym drzewie (`Modules/`) Papyrus ładuje się czysto, ale po 8 s:
