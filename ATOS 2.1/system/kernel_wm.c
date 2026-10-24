@@ -3560,6 +3560,7 @@ void kernel_wm_app_dirty(uint8_t *surface,int32_t l,int32_t t,int32_t r,int32_t 
     unsigned i,j;wm_rect_t d,c;
     if(!wm_ready||!surface)return;
     for(i=0;i<wm.count;++i)if(wm.win[i].pid==(uint32_t)(uintptr_t)surface){
+
         /* Niewidoczne/zwinięte okno nie ma czego składać.  Dla widocznego
            okna damage jest przycinany do wm.clip[] - czyli do faktycznie
            widocznej części (okna wyżej, ekran, inna sesja). */

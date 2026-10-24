@@ -173,6 +173,12 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    samym prostokącie treści 234 768 px = 117 384 słowa — czyli narzut
    ~1,33× (chrom + pasek + górny pasek).  To jest liczba, którą warto
    zbijać dalej.
+   **Skąd narzut (2026-10-23)**: ostatnie app-dirty w klatce kliknięcia to
+   **okno 1 (SYSINFO), 234 768 px** — pulpit NIE przemalowuje się przy kliknięciu
+   w okno aplikacji (jego pasy w pierścieniu pochodziły z uruchomienia).
+   Narzut to chrom okna (pas tytułu 9 600 px), górny pasek (12 800 px — odświeża
+   się z zegarem) i rezerwa scalania spanów.  Czyli P0 jest domknięte:
+   pozostały koszt to legalne odświeżenie treści przez aplikację.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.
