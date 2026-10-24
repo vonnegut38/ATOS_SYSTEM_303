@@ -168,6 +168,11 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    klik nie znaczy 505 tys. unikalnych pikseli.  Do decyzji optymalizacyjnych
    używać: `kdbg_dmg_adds`/`kdbg_dmg_list` (WM) oraz `kdbg_flush_area`
    (realny flush).
+   **Realny koszt kliknięcia w zakładkę (2026-10-23)**: `kdbg_flush_area`
+   = **156 158 słów** na klik (stałe dla każdego z trzech kliknięć), przy
+   samym prostokącie treści 234 768 px = 117 384 słowa — czyli narzut
+   ~1,33× (chrom + pasek + górny pasek).  To jest liczba, którą warto
+   zbijać dalej.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.
