@@ -330,7 +330,14 @@ void kvideo_flush(void)
     const uint32_t *sh32=(const uint32_t *)(const void *)(shadow+offset);
     uint32_t v=*s32;
     if(full||*sh32!=v){
+     /* Kolejnosc slow zalezy od endianness HOSTA: na big-endian v ma
+        najpierw slowo spod offsetu, na little-endian odwrotnie.  Wczesniej
+        LE dostawalo slowa zamienione (czerwony CI: test_video_output). */
+#if KVIDEO_CARD_BIG_ENDIAN
      card_put32(card,offset,(uint16_t)(v>>16),(uint16_t)v);
+#else
+     card_put32(card,offset,(uint16_t)v,(uint16_t)(v>>16));
+#endif
      *((uint32_t *)(void *)(shadow+offset))=v;kdbg_flush_words+=2u;
     }
    }
