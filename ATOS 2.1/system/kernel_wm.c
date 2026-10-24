@@ -454,6 +454,12 @@ uint32_t kdbg_recompose_cycles,kdbg_deco_cycles,kdbg_cursor_cycles,kdbg_total_cy
 /* Diagnostyka paska tytulu: ktore okno jest "aktywne", ile jest okien i jaki
    indeks koloru trafil na ostatni rysowany pasek (17 = nieaktywny, 18 = aktywny). */
 uint32_t kdbg_active_idx,kdbg_wm_count,kdbg_title_fill_idx;
+/* Lista damage W MOMENCIE kompozycji (do 8 prostokatow) - do szukania,
+   kto doklada najwieksze obszary. */
+uint32_t kdbg_dmg_list_n,kdbg_dmg_list[8][4];
+/* Lista damage W MOMENCIE kompozycji (do 8 prostokatow) - do szukania,
+   kto doklada najwieksze obszary. */
+uint32_t kdbg_dmg_list_n,kdbg_dmg_list[8][4];
 uint32_t kdbg_title_fill[8];   /* indeks koloru paska per okno (17/18) */
 
 uint32_t kdbg_loop_cycles,kdbg_loop_calls;
@@ -2986,7 +2992,12 @@ void kernel_wm_frame_tick(uint32_t now)
     }   /* koniec bloku pre-loop (win_dirty/win_title_dirty) */
     /* Tell the video layer only the rectangles that actually changed: the
        VOFA flush then touches those scanlines, not the whole screen. */
-    {unsigned d;     for(d=0;d<wm.damage_count;++d){
+    {unsigned d;kdbg_dmg_list_n=wm.damage_count;
+     for(d=0;d<wm.damage_count&&d<8u;++d){
+         kdbg_dmg_list[d][0]=(uint32_t)(uint16_t)wm.damage[d].x;
+         kdbg_dmg_list[d][1]=(uint32_t)(uint16_t)wm.damage[d].y;
+         kdbg_dmg_list[d][2]=wm.damage[d].w;kdbg_dmg_list[d][3]=wm.damage[d].h;}
+     for(d=0;d<wm.damage_count;++d){
         kvideo_damage(wm.damage[d].x,wm.damage[d].y,(int32_t)wm.damage[d].w,(int32_t)wm.damage[d].h);
         wm_damage_pixels+=(uint32_t)wm.damage[d].w*(uint32_t)wm.damage[d].h;}}
     /* Only the session being displayed composes and hit-tests its windows. */

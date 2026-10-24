@@ -155,6 +155,12 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    (zostaje tylko prostokąt treści rysowany przez aplikację).  Uwaga: `dmg_px`
    mierzony na pierwszym kliknięciu po starcie zawiera jeszcze zaległy damage
    z uruchomienia, dlatego uczciwą metryką jest liczba/suma dodań.
+   **Weryfikacja (2026-10-23)**: `kdbg_dmg_list` pokazuje, że lista damage
+   w momencie kompozycji po kliknięciu w zakładkę ma **1 prostokąt**:
+   `(108,101,584,402)` = 234 768 px (treść rysowana przez aplikację).
+   `kdbg_dmg_px` (~505 tys.) liczy natomiast **video damage** (`kvideo_damage`
+   w kernel_video.c) — czyli treść + chrom + pasek + górny pasek.  Po tej
+   poprawce WM dokłada już tylko to, co naprawdę się zmieniło.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.
