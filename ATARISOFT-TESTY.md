@@ -107,8 +107,14 @@ w `tos_vdi.h` (do ~133).  `kdbg_vdi_dbginfo` (wynik vqt_fontinfo) zaczyna sie od
 **0** — zgodne z hipoteza, ze nieznane opcody zwracaja zera.
 
 **Wniosek**: brakuje obslugi czesci zapytan VDI, ktorych uzywa Kobold
-(opcody 201–233); dostaje zera i dzieli przez nie.  Nastepny krok: zmapowac
-te opcody (nazwy z VDI) i zwrocic sensowne wartosci.
+(opcody 201–233); dostaje zera i dzieli przez nie.
+
+**Korekta po odczycie `tos_aes_log` (2026-10-24)**: ostatnie 123 wywolania to
+**AES 114 (`rsrc_obfix`)** — program iteruje po obiektach swojej Resources
+i przelicza wspolrzedne znakowe na pikselowe.  Warstwa AES w ATOS jest
+z założenia **stubem** ("LEGACY / EXPERIMENTAL"), wiec metryki, ktore z tego
+wychodza, sa zerowe → `divsw` przez 0.  To nie jest pojedynczy brakujacy
+opcode, tylko brak realnego AES (wind_*, rsrc_*, objc_*, form_*).
 
 ## Następne kroki
 
