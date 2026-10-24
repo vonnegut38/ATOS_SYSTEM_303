@@ -272,3 +272,31 @@ proces żyje — zrzuty [show-folder.png](display-demo/show-folder.png) i
 - zrzuty: `demos-boot.png`, `demos-filewin.png`, `demos-plasma.png`,
   `demos-probe.png`, `demos-sysinfo.png`, `show-folder.png`,
   `show-plasma.png` (1024×768).
+
+## 9. Porządki w `display-demo` (2026-10-23)
+
+Katalog rósł do **31 GB** przez 41 obrazów testowych po 768 MB.  Wszystkie
+obrazy robocze są **generowane od nowa** z bazy (`prepare()` kopiuje
+`BASE → IMG`), więc zostawiamy tylko dwie bazy:
+
+- `demo-manual.img` — obraz bazowy z `\DEMOS` (1024×768, użytkownika),
+- `demo-guard.img` — baza dla starszych testów docka/TOS.
+
+Po sprzątaniu: **1,6 GB**.  Usunięte obrazy to wyłącznie wyniki testów
+(`demo-*.img`), odtwarzane przy każdym uruchomieniu testu.
+Weryfikacja po sprzątaniu: `test-demos-start.py` **35/35 PASS** (obraz
+`demo-demosfx.img` powstał od zera z `demo-manual.img`).
+
+### CI — stan lokalny (bez GitHuba)
+
+| krok | wynik |
+|---|---|
+| `make CROSS=m68k-elf- TOS=1` | OK |
+| `make CROSS=m68k-elf- TOS=0` | OK |
+| `make TOS=1 check-graphics` | OK |
+| `make TOS=1 check-video` | **FAIL** — `vram[2+i*2]==(a[i]&255)` |
+
+`check-video` pada na macOS/clang; `kernel_video.c` jest **bez zmian** od
+commita `c94be89` (zweryfikowane `git diff 75a7ab4 HEAD`), więc to nie
+regresja z tej sesji — najpewniej różnica klang vs gcc (kolejność bajtów
+w asercji).  Do potwierdzenia na CI (Ubuntu/gcc).
