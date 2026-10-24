@@ -1,0 +1,51 @@
+# AtariSoft — testy programów TOS na ATOS (2026-10-24)
+
+**Materiał:** `AtariSoft/` — 5 archiwów, 23 MB, rozpakowane do `AtariSoft/unpacked/`:
+
+| program | typ | główny plik | zasoby |
+|---|---|---|---|
+| Stardust | gra (HDD, STE/Falcon, 2 MB) | `STARDUST/RUNME.TOS` | `FILES/`, `FSD273.HST`, `HAGA` |
+| Papyrus X | procesor tekstu | `Papyrus X/papyrus.app` (1,5 MB) | `papyrus.rsc`, `papyrus.inf`, `Modules/` |
+| Papillon 3.04 (DE) | DTP | `PAPILLON.PRG` | `PAPILLON.RSC`, `MODULE/`, `FONTS/` |
+| PixArt 4.52 | edytor grafiki | `pixart.app` | `PIXART.RSC`, `ICON/`, `DOCS/` |
+| Kobold 3.5 | menedżer plików | `KOBOLD35.PRG` | `KOBOLD_3.INF` |
+
+## Metoda
+
+Obraz roboczy (kopia `demo-manual.img`), program instalowany jako
+`\SYSTEM\TEST\SYSINFO.PRG` (ścieżka ikony SYSTOS) + zasoby w tym samym
+katalogu, odczyt liczników jądra: `kdbg_tos_faults`, `kdbg_tos_divzero`,
+`kdbg_tos_compat_loads`, `kdbg_tos_adopted_module`,
+`kdbg_tos_screen_fallbacks`.
+
+## Wyniki
+
+| program | efekt | liczniki |
+|---|---|---|
+| **SYSINFO.PRG** (kontrola) | ✅ pełne okno GEM (TOS 2.06/GEM 2.60/AES 3.30, mono 640×400) | — |
+| **KOBOLD35.PRG** | ❌ „TOS STARTED”, ekran pusty | `compat_loads+1`, `adopted_module+1`, **`divzero+1`, `faults+1`** |
+| **Papyrus X** | ❌ „TOS STARTED”, ekran pusty | bez faultów, bez fallbacków |
+| PixArt, Papillon, Stardust | nietestowane w pełni — brak drzew katalogów (instalator nie tworzy katalogów) | — |
+
+## Znalezione braki
+
+1. **`\SYSTEM\TOS.SYS` nie było w obrazie** — warstwa zgodności TOS w ogóle się
+   nie ładowała, każde uruchomienie TOS-owego programu kończyło się fallbackiem
+   (`kdbg_tos_screen_fallbacks`).  Po wgraniu modułu (`build/system/TOS.SYS`,
+   264 B) `compat_loads` i `adopted_module` rosną, fallbacki znikają.
+   **Moduł został wgrany do `demo-manual.img`.**
+2. **Kobold dzieli przez zero** po starcie (`divzero+1`, `faults+1`) — dzieli
+   jakąś wartość z VDI/GEM, którą warstwa ATOS zwraca jako 0 (typowy kandydat:
+   atrybuty tekstu / wymiary komórki / liczba kolorów).  Do znalezienia
+   debugerem (który opcode VDI poprzedza dzielenie).
+3. **Papyrus nie startuje bez faultów** — najpewniej brak `Modules/`
+   (instalator obrazu nie tworzy katalogów) albo czeka na zdarzenie.
+4. **Instalator AHDI nie tworzy katalogów** — blokuje PixArt/Papyrus/Papillon/
+   Stardust, które potrzebują swoich drzew.
+
+## Następne kroki
+
+1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
+2. Zbadanie `divzero` w Koboldzie (trace VDI/GEMDOS),
+3. Kolorowa stacja VDI w warstwie TOS (ST-LOW 320×200×4 / STE) — bez tego
+   kolorowe aplikacje zostaną na mono 640×400.
