@@ -57,6 +57,26 @@ katalogu, odczyt liczników jądra: `kdbg_tos_faults`, `kdbg_tos_divzero`,
   nie prezentuje ekranu (25 s czekania) — trzeba prześledzić, na czym staje
   (VDI/GEMDOS), albo wymaga kolorowego ekranu.
 
+## Trace Papyrusa (2026-10-24)
+
+Po pełnym drzewie (`Modules/`) Papyrus ładuje się czysto, ale po 8 s:
+
+```
+tos_vdi_opcount  = tylko opcode 3 (1 raz)
+tos_call_log     = PUSTE  (zero wywołań GEMDOS)
+tos_aes_opcount  = PUSTE  (zero wywołań AES)
+kdbg_tos_faults  = 0
+```
+
+Czyli program **nie wykonuje żadnego I/O plikowego ani AES** — stanął bardzo
+wcześnie, przed otwarciem własnych zasobów, i nie zgłasza błędu.  To nie jest
+problem braku plików (te są) ani fault CPU.
+
+Do ustalenia: czy kod programu w ogóle wystartował (debug: PC wejścia i
+`tos_last_caller_pc`) oraz czym się blokuje.  W warstwie jest już gotowy
+kanał `tos_trace_gemdos` (opt-in przez debugger), ale jego wyjście idzie na
+konsolę BIOS-u.
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
