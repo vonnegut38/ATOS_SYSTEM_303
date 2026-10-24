@@ -141,6 +141,12 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    `kdbg_dmg_px` **+288 328 → +512** (zostaje tylko kursor).  Przeciągnięcie
    nadal działa (okno 100,60 → 180,110 na zrzucie `dg-drag.png`).
    To był największy pojedynczy koszt pod GUI.
+   **Dalej (2026-10-23)**: klik w zakładkę SYSINFO to nadal +551 920 px, ale
+   rozbicie pokazało **2 dodania damage o sumie 516 768 px i 1 kompozycję**;
+   po scaleniu prostokąty to całe okno `(100,65,600,470)` + pasek `(8,574)`.
+   Aplikacja nie jest głównym źródłem (jej partia to ~37 tys. px) — reszta
+   pochodzi z WM.  Liczniki `kdbg_dmg_adds/sum/max` zostają w jądrze; następny
+   krok to pierścień ostatnich dodań z adresem powrotu (żeby wskazać call site).
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.

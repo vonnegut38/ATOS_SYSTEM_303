@@ -297,12 +297,16 @@ void wm_move_live(wm_state_t *s,unsigned i,int16_t nx,int16_t ny)
     damage_outside(s,&nw,&old);
     wm_rebuild_clip(s);
 }
+/* Tanie liczniki diagnostyczne: ile prostokatow damage dodano i jaki byl
+   najwiekszy.  Sluza do pilnowania, zeby optymalizacje nie cofaly zyskow. */
+uint32_t kdbg_dmg_adds,kdbg_dmg_add_sum,kdbg_dmg_add_max;
 void wm_damage_add(wm_state_t *s,wm_rect_t r)
 {
     wm_rect_t screen;unsigned i;
     if(!s)return;
     screen.x=0;screen.y=0;screen.w=(uint16_t)s->screen_w;screen.h=(uint16_t)s->screen_h;
     if(!wm_rect_intersect(&r,&screen,&r))return;
+    {uint32_t a=(uint32_t)r.w*r.h;++kdbg_dmg_adds;kdbg_dmg_add_sum+=a;if(a>kdbg_dmg_add_max)kdbg_dmg_add_max=a;}
     for(i=0;i<s->damage_count;++i){
         wm_rect_t u;
         if(wm_rect_union(&s->damage[i],&r,&u)){

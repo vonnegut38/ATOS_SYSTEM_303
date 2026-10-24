@@ -2278,6 +2278,15 @@ static void paint_icons(int clear_cells)
 static void icon_activate(int idx)
 {
     if(idx<0)return;
+    /* Zdejmij zaznaczenie PRZED uruchomieniem.  Inaczej zostaje ono na
+       pulpicie i pierwszy klik w oknie aplikacji kazal pulpitowi wyczyscic
+       zaznaczenie i przemalowac CALY ekran (800x600 = 480 tys. px damage
+       na jeden klik, zmierzone kdbg_dmg_add_max). */
+    /* Tylko zdejmij zaznaczenie - ZADNEGO gfx() tutaj: icon_activate bywa
+       wolane z wnetrza petli komunikatow i synchroniczna partia w tym miejscu
+       blokowala pulpit (regresja: 12/35, aplikacje z ikon nie startowaly).
+       Komorka odswiezy sie przy nastepnym paint_hover/repaint. */
+    sel_icon=-1;
     if(icons[idx].builtin==1u){(void)gfx(GFX_CONSOLE_SHOW,0,0,0);
         copytext(status,"TERMINAL",sizeof(status));paint();return;}
     if(icons[idx].builtin==2u){tr_open_it();return;}

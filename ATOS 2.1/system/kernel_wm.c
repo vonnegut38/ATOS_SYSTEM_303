@@ -2986,7 +2986,7 @@ void kernel_wm_frame_tick(uint32_t now)
     }   /* koniec bloku pre-loop (win_dirty/win_title_dirty) */
     /* Tell the video layer only the rectangles that actually changed: the
        VOFA flush then touches those scanlines, not the whole screen. */
-    {unsigned d;for(d=0;d<wm.damage_count;++d){
+    {unsigned d;     for(d=0;d<wm.damage_count;++d){
         kvideo_damage(wm.damage[d].x,wm.damage[d].y,(int32_t)wm.damage[d].w,(int32_t)wm.damage[d].h);
         wm_damage_pixels+=(uint32_t)wm.damage[d].w*(uint32_t)wm.damage[d].h;}}
     /* Only the session being displayed composes and hit-tests its windows. */
