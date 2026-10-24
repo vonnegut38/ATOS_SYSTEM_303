@@ -147,6 +147,14 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    Aplikacja nie jest głównym źródłem (jej partia to ~37 tys. px) — reszta
    pochodzi z WM.  Liczniki `kdbg_dmg_adds/sum/max` zostają w jądrze; następny
    krok to pierścień ostatnich dodań z adresem powrotu (żeby wskazać call site).
+   **ZROBIONE (2026-10-23)**: pierścień `kdbg_dmg_ring[]` (x,y,w,h,caller)
+   wskazał `kernel_wm_set_content` — **każde `GFX_CONTENT`** (a aplikacje
+   wołają je po każdym paint) dodawało damage CAŁEJ ramki okna.  Teraz damage
+   tylko przy realnej zmianie (`content_h` albo przycięcie `src_y`).
+   Pomiar kliknięcia w zakładkę: **dodania 2 → 1, suma 516 768 → 234 768 px**
+   (zostaje tylko prostokąt treści rysowany przez aplikację).  Uwaga: `dmg_px`
+   mierzony na pierwszym kliknięciu po starcie zawiera jeszcze zaległy damage
+   z uruchomienia, dlatego uczciwą metryką jest liczba/suma dodań.
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.

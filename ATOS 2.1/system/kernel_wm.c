@@ -3486,10 +3486,16 @@ void kernel_wm_set_content(uint32_t pid,uint16_t handle,uint16_t content_h)
     }
     kdbg_setc_pid=pid;kdbg_setc_handle=handle;kdbg_setc_h=(uint32_t)content_h;kdbg_setc_found=0u;
     for(i=0;i<wm.count;++i)if(wm.win[i].pid==(uint32_t)(uintptr_t)surf){
+        int changed=0;
         kdbg_setc_found=1u;
-        wm.win[i].content_h=content_h;
-        if(wm.win[i].src_y>(int16_t)sb_range(i))wm.win[i].src_y=(int16_t)sb_range(i);
-        wm_damage_add(&wm,wm.win[i].frame);return;}
+        /* Damage TYLKO przy realnej zmianie.  Wczesniej kazde GFX_CONTENT
+           (a aplikacje wolaja je po kazdym paint) uszkadzalo CALA ramke okna:
+           pomiar SYSINFO 600x470 - +282 000 px na jedno odswiezenie, mimo ze
+           wysokosc zawartosci sie nie zmienila. */
+        if(wm.win[i].content_h!=content_h){wm.win[i].content_h=content_h;changed=1;}
+        if(wm.win[i].src_y>(int16_t)sb_range(i)){wm.win[i].src_y=(int16_t)sb_range(i);changed=1;}
+        if(changed)wm_damage_add(&wm,wm.win[i].frame);
+        return;}
 }
 /* Offset przewiniecia okna aplikacji (src_y), zeby klient mogl mapowac
    klikniecia na wiersze, gdy rysuje CALA liste w powierzchni, a przewija WM. */

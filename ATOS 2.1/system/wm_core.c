@@ -300,13 +300,20 @@ void wm_move_live(wm_state_t *s,unsigned i,int16_t nx,int16_t ny)
 /* Tanie liczniki diagnostyczne: ile prostokatow damage dodano i jaki byl
    najwiekszy.  Sluza do pilnowania, zeby optymalizacje nie cofaly zyskow. */
 uint32_t kdbg_dmg_adds,kdbg_dmg_add_sum,kdbg_dmg_add_max;
+/* Pierscien ostatnich 8 dodan damage: x,y,w,h + adres powrotu (call site). */
+uint32_t kdbg_dmg_ring[8][5];
+uint32_t kdbg_dmg_ring_n;
 void wm_damage_add(wm_state_t *s,wm_rect_t r)
 {
     wm_rect_t screen;unsigned i;
     if(!s)return;
     screen.x=0;screen.y=0;screen.w=(uint16_t)s->screen_w;screen.h=(uint16_t)s->screen_h;
     if(!wm_rect_intersect(&r,&screen,&r))return;
-    {uint32_t a=(uint32_t)r.w*r.h;++kdbg_dmg_adds;kdbg_dmg_add_sum+=a;if(a>kdbg_dmg_add_max)kdbg_dmg_add_max=a;}
+    {uint32_t a=(uint32_t)r.w*r.h;++kdbg_dmg_adds;kdbg_dmg_add_sum+=a;if(a>kdbg_dmg_add_max)kdbg_dmg_add_max=a;
+     {uint32_t k=(kdbg_dmg_ring_n++)&7u;
+      kdbg_dmg_ring[k][0]=(uint32_t)(uint16_t)r.x;kdbg_dmg_ring[k][1]=(uint32_t)(uint16_t)r.y;
+      kdbg_dmg_ring[k][2]=r.w;kdbg_dmg_ring[k][3]=r.h;
+      kdbg_dmg_ring[k][4]=(uint32_t)(uintptr_t)__builtin_return_address(0);}}
     for(i=0;i<s->damage_count;++i){
         wm_rect_t u;
         if(wm_rect_union(&s->damage[i],&r,&u)){
