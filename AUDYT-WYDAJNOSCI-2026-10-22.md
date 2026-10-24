@@ -161,6 +161,13 @@ To nie jest jeszcze rozbicie na poszczególne funkcje — brakuje liczników
    `kdbg_dmg_px` (~505 tys.) liczy natomiast **video damage** (`kvideo_damage`
    w kernel_video.c) — czyli treść + chrom + pasek + górny pasek.  Po tej
    poprawce WM dokłada już tylko to, co naprawdę się zmieniło.
+   **Uwaga metodyczna (2026-10-23)**: `kdbg_dmg_px` to SUMA wywołań
+   `kvideo_damage` (każdy prymityw rysowania aplikacji woła `mark_dirty`),
+   a nie suma unii prostokątów — te same piksele liczą się dwa razy (raz
+   przy rysowaniu partii, raz w pętli damage WM).  Dlatego ~505 tys. na
+   klik nie znaczy 505 tys. unikalnych pikseli.  Do decyzji optymalizacyjnych
+   używać: `kdbg_dmg_adds`/`kdbg_dmg_list` (WM) oraz `kdbg_flush_area`
+   (realny flush).
 4. `kvideo_flush()`: flush tylko uszkodzonych **fragmentów wierszy** (już
    ma spans; ograniczyć pełne wiersze), zwłaszcza dla pełnego okna PLASMA.
 5. WM: damage per rect, nie cały frame; blit tylko uszkodzonego fragmentu.
