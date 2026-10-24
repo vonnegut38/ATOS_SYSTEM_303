@@ -283,11 +283,15 @@ static void apply_frame(unsigned phase)
          int32_t bx=((int32_t)dx0*co-(int32_t)dy*si)*zoom;
          int32_t by=((int32_t)dx0*si+(int32_t)dy*co)*zoom;
          uint8_t *dst=buf+y*W;
-         for(x=0;x<W;++x){
+         /* Probkujemy co drugi piksel (2x skalowanie w poziomie jednym
+            16-bitowym store): pion zostaje pelny, a koszt probkowania
+            spada o polowe. */
+         for(x=0;x<W/2u;++x){
              unsigned tx=(unsigned)((bx>>12)+32)&63u;
              unsigned ty=(unsigned)((by>>12)+32)&63u;
-             dst[x]=tex[ty*64u+tx];
-             bx+=sxc;by+=syc;
+             uint8_t v=tex[ty*64u+tx];
+             *(uint16_t *)(void *)(dst+2u*x)=(uint16_t)((uint16_t)v|((uint16_t)v<<8));
+             bx+=sxc*2;by+=syc*2;
          }
      }
      set_pal(bluepal);}
@@ -298,10 +302,11 @@ static void apply_frame(unsigned phase)
          int32_t bx=(int32_t)dx0*zoom;
          unsigned ty=(unsigned)((((int)y-(int)H/2)*zoom>>8)+32)&63u;
          uint8_t *dst=buf+y*W;
-         for(x=0;x<W;++x){
+         for(x=0;x<W/2u;++x){
              unsigned tx=(unsigned)((bx>>8)+32)&63u;
-             dst[x]=tex[ty*64u+tx];
-             bx+=zoom;
+             uint8_t v=tex[ty*64u+tx];
+             *(uint16_t *)(void *)(dst+2u*x)=(uint16_t)((uint16_t)v|((uint16_t)v<<8));
+             bx+=zoom*2;
          }
      }
      set_pal(bluepal);}
@@ -310,11 +315,13 @@ static void apply_frame(unsigned phase)
         int ox=sin_tab[(y*2+phase)&255]>>4;
         int tyb=(int)y&63;
         uint8_t *dst=buf+y*W;
-        for(x=0;x<W;++x){
-            int oy=sin_tab[(x*2-phase)&255]>>4;
-            unsigned tx=(unsigned)((int)x+ox)&63u;
+        for(x=0;x<W/2u;++x){
+            int sx=(int)x*2;
+            int oy=sin_tab[(sx-phase)&255]>>4;
+            unsigned tx=(unsigned)(sx+ox)&63u;
             unsigned ty=(unsigned)(tyb+oy)&63u;
-            dst[x]=tex[ty*64u+tx];
+            uint8_t v=tex[ty*64u+tx];
+            *(uint16_t *)(void *)(dst+2u*x)=(uint16_t)((uint16_t)v|((uint16_t)v<<8));
         }
     }
     set_pal(bluepal);

@@ -21,9 +21,9 @@ UI/ikony nie zmieniają kolorów.  Rozmiary obrazów po naprawie (2026-10-23):
 | PLASMA.APP | 2105 |
 | TUNNEL.APP | 2125 |
 | FLAMES.APP | 1965 |
-| ROTOZOOM.APP | 2129 |
-| SCALER.APP | 1983 |
-| WOBBLE.APP | 1963 |
+| ROTOZOOM.APP | 2163 |
+| SCALER.APP | 2005 |
+| WOBBLE.APP | 1971 |
 
 ## Folder na pulpicie
 
@@ -71,7 +71,10 @@ starsze obrazy (np. `ATOS_AKTUALNY/ATOS.img`, KERNEL 463 834 B) ich nie mają.
   `atan2_8` używa 16-bitowego `divu.w` (argumenty ≤ 320), bo dzielenie
   przez `app_math` (odejmowanie) wydłużało start 320×200 do ~2,5 s.
 - **FLAMES/ROTOZOOM/SCALER/WOBBLE: 160×100** z buforem statycznym
-  (16 tys. pikseli/klatkę).
+  (16 tys. pikseli/klatkę).  FLAMES symuluje ogień, a ROTOZOOM/SCALER/WOBBLE
+  próbkują teksturę **co drugi piksel** i zapisują parę jednym 16-bitowym
+  store — pion zostaje pełny, koszt próbkowania spada o połowę (ROTOZOOM
+  12,9→17,2, WOBBLE 12,5→20,1; SCALER 20,0 to już sufit tempa klatek).
 - **FLAMES: klasyczny ogień** — bufor ciepła 0..255 (drugi statyczny bufor
   przekraczałby ±32 KB, więc idzie przez `ATOS_CALL_ALLOC` w ST-RAM),
   uśrednianie trzech sąsiadów z wiersza niżej i tłumienie 1–2 losowane
@@ -100,7 +103,7 @@ Pomiar na 800×600 (`test-demos-fps.py`): czas z `kernel_timer_ticks`
 | FLAMES | 10,8 | **13,5** → **8,5** po nowym ogniu | pełny BLIT8 160×100 |
 | ROTOZOOM | 10,0 | **12,9** | pełny BLIT8 160×100 |
 | SCALER | 14,4 | **20,0** | pełny BLIT8 160×100 |
-| WOBBLE | 12,5 | 12,5 | pełny BLIT8 160×100 |
+| WOBBLE | 12,5 → **20,1** | 12,5 | pełny BLIT8 160×100 |
 
 Najpierw pomiar wskazał winowajcę: w kompozycji **dekoracje kosztowały
 21–28 ms na klatkę** (`kdbg_deco_cycles`), bo przy każdym blicie klienta
