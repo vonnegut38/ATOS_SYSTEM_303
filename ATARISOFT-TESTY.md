@@ -392,3 +392,72 @@ tematu potrzebny pomiar na sprzęcie (TF536), nie w Hatari.
   `.PRECIOUS: build/system/demo_%.o` — `make TOS=1 all` kończy się kodem 0.
 - `image-v10-clean` przerywał się na `ICONS.DAT` („not a recognized Atari
   System image") — instalacja wymaga `--data`.
+
+## Etap 0.6 — Mshrink oddaje TPA, linia poleceń w formacie Pascala (2026-10-25)
+
+Dwie zmiany w warstwie, obie potrzebne, żeby zadziałał **launcher → program**
+(czyli to, co robi każdy instalator, overlay i większość programów GEM):
+
+1. **`Mshrink` naprawdę zwalnia ogon TPA.** Wcześniej tylko obniżał
+   `tos_process_limit`; `tos_tpa_next` zostawał na szczycie, więc dziecko
+   dostawało zero bajtów i `Pexec` kończył się kodem −6 („TOS STARTED", nic na
+   ekranie). Teraz zapisuje też `p_hitpa` (basepage+4) i cofa `tos_tpa_next`.
+2. **Linia poleceń `Pexec` to string PASCAL-a** (bajt długości + tekst), a nie
+   C-string. Wcześniej bajt długości trafiał do argumentów, a czytanie szło za
+   koniec bufora — to samo źródło, z którego w starych logach brały się
+   „GEMDOS fn 281/309/338". Teraz: tail z `Pexec` jest kopiowany **dosłownie**
+   do basepage dziecka (jak w TOS/EmuTOS `init_pd_fields`), a program
+   uruchomiony natywnie (shell/pulpit) dostaje formę `" <argumenty>"` z
+   długością obejmującą tę spację; bez argumentów długość 0.
+
+Nowe programy testowe: `system/tostask.c` (rodzic: przenosi stos do własnego
+BSS, `Mshrink` do 32 KB, `Pexec` dziecka), `system/tostask_stack.S` (przełączenie
+stosu — w C się nie da, bo lokalne są liczone od SP), `system/tosarg.c`
+(dziecko: publikuje swój `p_cmdlin` i kończy `Pterm(7)`).
+Scenariusz: `atos2-tools/scenario_tostask.py`.
+
+**Dowód (jeden przebieg, w którym maszyna nie wpadła w znany hang):**
+
+```
+0x8B0 = 5441534B  ("TASK")   0x8B4 = 0   (Mshrink OK)
+0x8B8 = 00000007  (Pexec = kod wyjścia dziecka)   0x8BC = 0000900D
+```
+
+### ZNALEZIONY BLOKER: launch potrafi ZAMROZIĆ maszynę (do naprawy)
+
+W obrazie `work/atos-v10-clean.img` uruchomienie `TOSTASK.PRG` z pełnym jądrem
+zatrzymuje system w `tos_open_window()`: `kdbg_tos_load_stage` staje na 6,
+`kernel_timer_ticks` przestaje rosnąć (Timer C nie chodzi — wygląda na podwójny
+bus error / pętlę z IPL 7). Ten sam program na jądrze z HEAD (bez zmian 0.6)
+działa i kończy się `pexec=-6`; `TOSTICK.PRG` (identyczna ścieżka okna) działa
+na obu. Czyli: ścieżka otwierania okna TOS jest wrażliwa na układ/rozmiar
+jądra i jedna konkretna kombinacja ją zabija.
+
+Po dodaniu pod-etapów w `tos_open_window` (61 po `vid_enter`, 62 po
+`kernel_wm_set_title`, 63 po `kernel_wm_app_surface`, 64 przed
+`tos_composite_now`, 65 po nim) zatrzymanie wypada na **stage 64** — czyli w
+`tos_composite_now()`. W innych przebiegach ten sam program przechodzi przez
+okno i dochodzi do stage 100, więc to **wyścig**, nie deterministyczny błąd:
+kompozytor wołany z loadera (kontekst shella, przed wejściem do gościa)
+potrafi się zablokować, prawdopodobnie w starciu z `tos_composite_tick()` z
+Timer C.
+
+To jest **priorytet następnej sesji**: dopóki okno TOS może zawiesić całą
+maszynę, żaden test launchera nie jest wiarygodny. Dalej od stage 64: co robi
+`tos_composite_now()` (blit + `vid_flush`), czym różni się wołanie z loadera od
+wołania z pętli głównej i czy `tos_composite_pending` nie jest ustawiany
+równolegle z ISR.
+
+### Diagnostyka dodana przy okazji (zostaje na stałe)
+
+- `kdbg_tos_load_stage` — jak daleko doszedł loader (1 header, 2 TPA, 3 pamięć,
+  4 basepage, 5 ekran, 6/7 okno, 8 stos, 100 wejście do gościa),
+- `kdbg_tos_last_rc` — kod wyniku ostatniego uruchomienia (konsola bywa
+  nieczytelna, a shellowy „TOS RC n" nie jest wtedy dostępny).
+
+### Uwaga o ABI `Mshrink`
+
+Pierwszy argument `Mshrink` jest **WORD** (EmuTOS `xsetblk(int n, void *blk,
+long len)`, tablica dispatchu: 5 słów = 10 bajtów), a nie LONG. Test, który
+pchał trzy LONGi, dostawał `EIMBA (-40)` dla poprawnego bloku — to nie był błąd
+warstwy.

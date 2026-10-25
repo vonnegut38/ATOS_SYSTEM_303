@@ -166,6 +166,9 @@ static uint32_t tos_clock_last;
 static uint8_t tos_clock_ready;
 static uint32_t tos_mfp_ticks=12u*720000u; /* 200 Hz, starts at noon */
 static uint32_t rd32(const uint8_t *p);
+/* Loader stage (defined far below): declared early so tos_open_window can mark
+   its own sub-steps - a hang there is otherwise just "stage 6". */
+uint32_t kdbg_tos_load_stage;
 /* Guest program area (TT-RAM).  Declared here because the Timer C path has to
    know which callback addresses are real code. */
 #define TOS_TPA_BASE 0x04000000UL
@@ -179,6 +182,13 @@ static int tos_code_plausible(uint32_t a)
 {
     return (a>=0x800u&&a<0x00c00000u)||(a>=TOS_TPA_BASE&&a<TOS_TPA_TOP);
 }
+/* Command tail inherited from Pexec (Pascal string: length byte + text).  The
+   child's basepage must receive exactly these bytes, not the program path. */
+static uint8_t tos_exec_tail[128];
+static char tos_exec_tail_text[128];
+static uint8_t tos_exec_tail_len;
+/* Defined next to the TPA allocator far below; Mshrink releases the tail here. */
+static uint32_t tos_tpa_next;
 static void tos_clock_tick(void)
 {
     uint16_t saved_sr;uint32_t now,ticks=0u;
@@ -1534,7 +1544,19 @@ static int tos_mshrink(void *p,uint32_t bytes)
         kaudio_dosound_revalidate((const uint8_t *)base,
                                   (const uint8_t *)(uintptr_t)tos_process_limit,
                                   (const uint8_t *)(base+bytes));
-        tos_process_limit=base+bytes;return 0;
+        tos_process_limit=base+bytes;
+        /* A shrink has to RELEASE the tail, not just lower a limit.  Two users
+           of that memory have to learn about it:
+             - the program's own p_hitpa (basepage+4): programs size their heap
+               from it, and PFX/HWAM unpack downward from it;
+             - tos_tpa_next, the bump pointer a child gets from Pexec.  It used
+               to stay at the top, so a launcher that shrank itself and then
+               called Pexec gave the child ZERO bytes and the run failed with
+               -6 ("TOS STARTED", nothing on screen). */
+        wr32((uint8_t *)(uintptr_t)(base+4u),base+bytes);
+        {uint32_t end=(base+bytes+15u)&~15u;
+         if(tos_tpa_next>end)tos_tpa_next=end;}
+        return 0;
     }
     for(i=0;i<TOS_ALLOC_SLOTS;i++)if(tos_allocs[i].ptr==p&&tos_allocs[i].process==tos_current_basepage){
         if(bytes>tos_allocs[i].size)return -39;
@@ -1748,10 +1770,25 @@ static int32_t tos_gemdos_impl(uint32_t fn,uint32_t *frame,uint32_t usp)
         uint32_t prog=rd32((const uint8_t *)a+2u);
         uint32_t cmdline=rd32((const uint8_t *)a+6u);
         int32_t r;
-        if(!prog)return -1;
+        if(mode!=0u&&!prog)return -1;
         if(mode==0u){                                                   /* load + execute */
             if(tos_state_depth>=4)return -1;
-            if(cmdline)kernel_user_set_arguments((const char *)(uintptr_t)cmdline);
+            tos_exec_tail_len=0u;
+            if(cmdline){
+                /* GEMDOS passes a PASCAL string: first byte is the length, then
+                   the text.  Handing that straight to a C-string API put the
+                   length byte in front of the arguments and read past the end;
+                   it is also what produced the bogus "GEMDOS fn 281/309/338"
+                   calls in the old logs.  Keep the exact bytes for the child's
+                   basepage (TOS copies the caller's tail verbatim) and a
+                   NUL-terminated copy for the kernel's argument path. */
+                const uint8_t *cs=(const uint8_t *)(uintptr_t)cmdline;
+                uint32_t n=cs[0],k;
+                if(n>126u)n=126u;
+                for(k=0u;k<n;++k){tos_exec_tail[k]=(uint8_t)cs[1u+k];tos_exec_tail_text[k]=(char)cs[1u+k];}
+                tos_exec_tail[n]=0u;tos_exec_tail_text[n]=0;tos_exec_tail_len=(uint8_t)n;
+                kernel_user_set_arguments(tos_exec_tail_text);
+            }
             tos_state_save(&tos_states[tos_state_depth]);
             tos_state_depth++;
             r=kernel_tos_run_program((const char *)(uintptr_t)prog);
@@ -2113,6 +2150,7 @@ uint32_t tos_aes_log_n;
 #define TOS_AES_VERSION 0x0330u
 /* Command line passed to the running TOS program; shel_read() hands it back. */
 static char tos_cmdline[128];
+
 /* The TOS persona runs synchronously inside asf_tos_enter, so the kernel main
    loop (and with it the compositor) is blocked for the whole program.  Pump
    one composite from the app's event loop so its window actually reaches the
@@ -3565,6 +3603,7 @@ static int tos_open_window(const char *name)
     if(tos_win_y<8)tos_win_y=8;
     ++tos_window_seq;
     vid_enter();
+    kdbg_tos_load_stage=61u;
     tos_desktop_active=1u;
     tos_apply_palette();
     /* D2: register the TOS window in the WM with a client surface; the WM
@@ -3579,8 +3618,10 @@ static int tos_open_window(const char *name)
         /* Name the window after the program: without this the WM chrome said
            "APPLICATION" for every TOS program. */
         kernel_wm_set_title(wpid,wh,name);
+        kdbg_tos_load_stage=62u;
         if(tos_async_state)kernel_gui_focus_set(TOS_ASYNC_PID);
         tos_client_surface=kernel_wm_app_surface(wpid,wh);
+        kdbg_tos_load_stage=63u;
         tos_surface_installed=tos_client_surface?1u:0u;
         /* A GEM program waits for WM_REDRAW right after opening its window and
            blocks in evnt_mesag until it arrives; that message is what makes it
@@ -3600,7 +3641,9 @@ static int tos_open_window(const char *name)
     if(!tos_shadow)tos_shadow=(uint8_t *)kmem_alloc(TOS_SHADOW_BYTES,4u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
     tos_wm_input_pending=0u;tos_force_present=0u;
     tos_last_cursor_tick=tos_now_ticks();
+    kdbg_tos_load_stage=64u;
     tos_composite_now();
+    kdbg_tos_load_stage=65u;
     return 1;
 }
 
@@ -3723,7 +3766,17 @@ static void tos_tpa_publish(void)
 
 }
 
-int32_t kernel_tos_run_program(const char *path)
+/* Last result of a launch, for the harness.  The shell prints "TOS RC n" on
+   the console, but a test that cannot read the console is blind to which of the
+   loader's early exits fired (-2..-7, -0x40); this records it in memory. */
+uint32_t kdbg_tos_last_rc;
+/* How far the loader got in the LAST launch: 0 = not started, 1 = header ok,
+   2 = TPA reserved, 3 = memory allocated, 4 = basepage built, 5 = screen ready,
+   100 = guest entered.  A launch that ends before 100 died in an early return,
+   and the stage names which one - the shell's "TOS RC n" is not readable when
+   the console is broken. */
+uint32_t kdbg_tos_load_stage;
+static int32_t tos_run_program_impl(const char *path)
 {
     uint32_t size=0u,tlen,dlen,blen,slen,reloc,total,loaded=0u,i,tpa_mark;
     uint8_t attr=0;
@@ -3764,6 +3817,7 @@ int32_t kernel_tos_run_program(const char *path)
        (24-bitowe wskazniki).  Na razie tylko to wykrywamy i raportujemy -
        sam TPA w ST-RAM to osobny krok (wymaga dynamicznej bazy TPA). */
     kdbg_tos_prgflags=rd32(file+22);
+    kdbg_tos_load_stage=1u;
     if(!(kdbg_tos_prgflags&2u))++kdbg_tos_tt_unsafe;
     /* Gorny limit segmentu byl 0x70000 (448 kB) i po cichu odrzucal kazdy
        wiekszy program (Papyrus X 1.5 MB, PixArt 716 kB) kodem -6 - pulpit
@@ -3799,10 +3853,12 @@ int32_t kernel_tos_run_program(const char *path)
      }}
     {uint32_t tpa_start=(tos_tpa_next+15u)&~15u,tpa_top=tos_tpa_top(),need=0x100u+tlen+dlen+blen;
      if(tpa_top<=tpa_start||tpa_top-tpa_start<need){kmem_free(file,KMEM_OWNER_KERNEL);return -6;}
-     total=tpa_top-tpa_start;}
+     total=tpa_top-tpa_start;
+     kdbg_tos_load_stage=2u;}
     tpa_mark=tos_tpa_next;
     mem=(uint8_t *)tos_tpa_alloc(total);      /* EmuTOS alloc_tpa: first free ST-RAM block */
     if(!mem){kmem_free(file,KMEM_OWNER_KERNEL);return -7;}
+    kdbg_tos_load_stage=3u;
     tos_current_basepage=mem;tos_process_limit=(uint32_t)(uintptr_t)mem+total;
     tos_tpa_publish();
     tos_trace("LD:alloc-mem\n");
@@ -3856,11 +3912,26 @@ int32_t kernel_tos_run_program(const char *path)
      if(env){env[0]=0u;env[1]=0u;wr32(mem+0x2cu,(uint32_t)(uintptr_t)env);env_block=env;}
      else wr32(mem+0x2cu,0u);}
     /* The basepage command tail is the ARGUMENTS only (what followed the
-       program name), never the program path itself. */
-    {uint32_t k3=0u;const char *args=kernel_user_get_arguments();
-     while(args&&args[k3]&&k3<126u){mem[0x81u+k3]=(uint8_t)args[k3];++k3;}
-     mem[0x80]=(uint8_t)k3;mem[0x81u+k3]=0u;}
+       program name), never the program path itself.
+       Two sources, in TOS order:
+         1. a tail inherited from Pexec - copy it VERBATIM (TOS does the same,
+            so a caller that includes the leading blank keeps it);
+         2. a native launch (shell/desktop): arguments arrive as a C string and
+            are published as " <args>", the usual TOS form, with the length
+            INCLUDING that blank.  With no arguments the length is 0. */
+    if(tos_exec_tail_len){
+        uint32_t k4;
+        for(k4=0u;k4<tos_exec_tail_len;++k4)mem[0x81u+k4]=tos_exec_tail[k4];
+        mem[0x80]=tos_exec_tail_len;mem[0x81u+tos_exec_tail_len]=0u;
+        tos_exec_tail_len=0u;              /* consumed by this run */
+    }else{
+        uint32_t k3=0u;const char *args=kernel_user_get_arguments();
+        while(args&&args[k3]&&k3<125u){mem[0x82u+k3]=(uint8_t)args[k3];++k3;}
+        if(k3){mem[0x81]=' ';mem[0x80]=(uint8_t)(k3+1u);mem[0x82u+k3]=0u;}
+        else {mem[0x80]=0u;mem[0x81u]=0u;}
+    }
 
+    kdbg_tos_load_stage=4u;
     /* Window mode is the model (T4) and the TOS.SYS buffer is adopted inside
        this branch, so it stays the default.  What changed: the flag is set HERE
        - after every validation that can fail - instead of before them, so a
@@ -3911,6 +3982,7 @@ int32_t kernel_tos_run_program(const char *path)
         return -0x40;
     }
     tos_mode=2u;
+    kdbg_tos_load_stage=5u;
     /* Guest-owned interrupt hooks start clean.  The VBL queue pointer and
        etv_timer survive a run (they are plain sysvars), so without this reset
        the second run would still call handlers that lived in the FIRST run's
@@ -3980,7 +4052,9 @@ int32_t kernel_tos_run_program(const char *path)
         tos_active=1u;
         kernel_tos_runtime_enabled=1u;
         tos_rawlog_n=0u;tos_rawlog_i=0u;
+        kdbg_tos_load_stage=6u;
         tos_open_window(tos_basename(path));
+        kdbg_tos_load_stage=7u;
         /* Task 3: keep the load geometry readable from normal context even
            after the program closes. */
         kernel_tos_dbg_basepage=(uint32_t)(uintptr_t)mem;
@@ -3995,9 +4069,11 @@ int32_t kernel_tos_run_program(const char *path)
            a0 = 0 marks a normal program.  Packers read the basepage from the
            stack; PFX decompresses downward from p_hitpa. */
         {uint8_t *usp=(uint8_t *)(uintptr_t)(((uintptr_t)(mem+total-58u))&~1u);
+         kdbg_tos_load_stage=8u;
          uint32_t z;for(z=0u;z<54u;z+=4u)wr32(usp+z,0u);
          wr32(usp+0,0u);
          wr32(usp+4,(uint32_t)(uintptr_t)mem);
+         kdbg_tos_load_stage=100u;
          asf_tos_enter(mem,entry,usp);}   /* a3=basepage; a0=0 set inside */
         tos_active=0u;
         kernel_tos_runtime_enabled=0u;
@@ -4069,6 +4145,12 @@ int32_t kernel_tos_run_program(const char *path)
     }
     rc=tos_exit_code;
     if(rc<0)tos_print("TOS PROGRAM FAULT\n");
+    return rc;
+}
+int32_t kernel_tos_run_program(const char *path)
+{
+    int32_t rc=tos_run_program_impl(path);
+    kdbg_tos_last_rc=(uint32_t)rc;
     return rc;
 }
 

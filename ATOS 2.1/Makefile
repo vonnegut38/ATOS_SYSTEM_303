@@ -1647,6 +1647,32 @@ build/system/tostick.o: system/tostick.c
 	@mkdir -p $(@D)
 	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
 
+# Launcher scenario: TOSTASK shrinks itself and Pexecs TOSARG with a Pascal
+# tail.  Proves Mshrink releases the TPA tail and that the child sees " ARG ".
+.PHONY: tostask
+tostask: build/system/tostask.o build/system/tostask_stack.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/tostask.elf build/system/tos_start.o build/system/tostask.o build/system/tostask_stack.o
+	$(OBJCOPY) -O binary build/system/tostask.elf build/system/tostask.bin
+	python3 tools/mk_tosprg.py build/system/tostask.elf build/system/TOSTASK.PRG
+
+build/system/tostask.o: system/tostask.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
+build/system/tostask_stack.o: system/tostask_stack.S
+	@mkdir -p $(@D)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+.PHONY: tosarg
+tosarg: build/system/tosarg.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/tosarg.elf build/system/tos_start.o build/system/tosarg.o
+	$(OBJCOPY) -O binary build/system/tosarg.elf build/system/tosarg.bin
+	python3 tools/mk_tosprg.py build/system/tosarg.elf build/system/TOSARG.PRG
+
+build/system/tosarg.o: system/tosarg.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
 # Audio XBIOS probe: exercises Giaccess/Offgibit/Ongibit/Dosound and proves the
 # Dosound sequence advances during a busy loop that never calls the OS (the
 # Timer C daemon must be the one playing it).
