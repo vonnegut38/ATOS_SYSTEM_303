@@ -294,6 +294,19 @@ NULL jest **jednym z pól struktury `a4`**.  Dalsze kroki (statycznie):
 ustalić, co to za struktura i skąd `a4` (RSC programu? konfiguracja? wynik
 wywołania TOS) oraz co robi `0x10EC2C`.
 
+## Etap 0.4 — _vbclock / _frclock (2026-10-25)
+
+`tos_clock_tick()` aktualizuje teraz oprócz `_hz_200` (0x4BA) także
+**`_vbclock` (0x462)** i **`_frclock` (0x466)** = `ticks/4` (Timer C 200 Hz
+→ 50 Hz VBL).  Weryfikacja w Hatari: po ~2 s od startu programu
+`0x462 = 0x002EB518`, `0x466` = ta sama wartość (wcześniej zawsze 0).
+
+Uwaga: **skala `_hz_200` wygląda na zawyżoną** (0x00BAD120 po ~2 min pracy,
+czyli ~17 h) — wzór `tos_mfp_ticks += (now-last)*4` wymaga sprawdzenia;
+programy mierzą delty, więc na razie nie blokuje, ale do poprawy.
+
+Kolejka VBL i `etv_timer` nadal nie są wołane — to osobny krok.
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),

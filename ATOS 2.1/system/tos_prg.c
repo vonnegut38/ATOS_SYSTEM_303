@@ -174,6 +174,13 @@ static void tos_clock_tick(void)
     tos_clock_last=now;
     {void *p=(void *)(uintptr_t)0x4BAu;uint32_t v=tos_mfp_ticks;
      __asm__ volatile("move.l %1,%0@"::"a"(p),"d"(v):"memory");}
+    /* _vbclock (0x462) i _frclock (0x466): liczniki VBL, 50 Hz.  Wcześniej
+       nie były aktualizowane w ogóle - programy czekające na VBL bez XBIOS
+       (albo mierzące czas przez _frclock) stały albo dostawały zero.
+       Timer C chodzi z 200 Hz, więc VBL = ticks/4. */
+    {uint32_t fr=tos_mfp_ticks>>2;
+     {void *q=(void *)(uintptr_t)0x462u;__asm__ volatile("move.l %1,%0@"::"a"(q),"d"(fr):"memory");}
+     {void *q=(void *)(uintptr_t)0x466u;__asm__ volatile("move.l %1,%0@"::"a"(q),"d"(fr):"memory");}}
     __asm__ volatile("move.w %0,%%sr"::"d"(saved_sr):"memory");
 }
 /* T2 window mode.  A program's window is opened LAZILY, when the run is
