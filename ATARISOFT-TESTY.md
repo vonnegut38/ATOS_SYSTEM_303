@@ -161,6 +161,23 @@ Pozostałe „unsupported” po zmianie: AES 13/130/12/108 już obsłużone; zos
 3 dziwne wywołania GEMDOS (fn 281/309/338 — najpewniej błędny odczyt numeru
 funkcji ze stosu) i jedno z warstwy 5 (fn 113).
 
+### Gdzie Kobold staje teraz (2026-10-25)
+
+Po naprawie `vst_point` program **żyje**: okno WM jest, pętla zdarzeń chodzi
+(`tos_evmulti_n=28`), dostał 1 komunikat (`tos_evmes_n=1`), zero faultów.
+Nie maluje zawartości.  Histogram AES pokazuje rodzinę opcodów spoza
+zaimplementowanych:
+
+```
+51 form_dial x28, 229 x52, 155 x2, 157 x3, 201, 203, 209 x2, 211, 215 x4, 217
+```
+
+Ostatnie wywołania w logu: `rsrc_obfix` (114) → VDI 129 → `graf_mouse` (78),
+czyli program wszedł w pętlę zdarzeń, ale nie dostał/nie wykorzystał redrawu
+do narysowania.  Następny krok: rozpoznać opcody 155–229 (rodzina form_/graf_/
+menu_) i dostarczyć WM_REDRAW po `wind_open` (kolejka istnieje, wpis w logu
+pokazuje 1 komunikat).
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
