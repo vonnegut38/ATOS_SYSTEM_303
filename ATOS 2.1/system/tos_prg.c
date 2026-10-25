@@ -276,6 +276,7 @@ uint32_t kdbg_tos_faults;
 /* Deterministyczny zapis PIERWSZEGO faultu: pc/a0/sp/usp + zrzut stosu.
    Wczesniej odczyt zywego stanu dawal raz wartosci, raz zera (program
    zdazyl zrestartowac albo odczyt trafial miedzy faulty). */
+uint32_t kdbg_tos_prgflags,kdbg_tos_tt_unsafe;
 uint32_t kdbg_tos_fault_pc,kdbg_tos_fault_a0,kdbg_tos_fault_sp;
 uint32_t kdbg_tos_fault_usp,kdbg_tos_fault_ok,kdbg_tos_fault_stack[24];
 volatile uint32_t kernel_tos_dbg_basepage,kernel_tos_dbg_entry,kernel_tos_dbg_total;
@@ -3713,6 +3714,12 @@ int32_t kernel_tos_run_program(const char *path)
         kmem_free(file,KMEM_OWNER_KERNEL);return -5;
     }
     tlen=rd32(file+2);dlen=rd32(file+6);blen=rd32(file+10);slen=rd32(file+14);
+    /* ph_prgflags (offset +22): bit 1 = PF_TTRAMLOAD "wolno ladowac do
+       TT-RAM".  Stardust (RUNME.TOS) ma 0, wiec powinien trafic do ST-RAM
+       (24-bitowe wskazniki).  Na razie tylko to wykrywamy i raportujemy -
+       sam TPA w ST-RAM to osobny krok (wymaga dynamicznej bazy TPA). */
+    kdbg_tos_prgflags=rd32(file+22);
+    if(!(kdbg_tos_prgflags&2u))++kdbg_tos_tt_unsafe;
     /* Gorny limit segmentu byl 0x70000 (448 kB) i po cichu odrzucal kazdy
        wiekszy program (Papyrus X 1.5 MB, PixArt 716 kB) kodem -6 - pulpit
        pokazywal wowczas "TOS STARTED", a program nie startowal.  Realnym

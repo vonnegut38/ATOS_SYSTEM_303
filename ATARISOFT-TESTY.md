@@ -313,6 +313,23 @@ zakresu adresów.  `etv_timer` (0x400) jeszcze nie jest wołany.
 Weryfikacja: Kobold po włączeniu kolejki działa bez zmian (faults 0,
 divzero 0, UI narysowane).
 
+## Etap 0.5 — prgflags wykrywane (2026-10-25)
+
+`kernel_tos_run_program()` czyta teraz `ph_prgflags` (offset +22 nagłówka):
+`kdbg_tos_prgflags` = wartość, a programy bez bitu 1 (`PF_TTRAMLOAD`)
+zwiększają licznik `kdbg_tos_tt_unsafe`.
+
+Weryfikacja:
+
+```
+Kobold/Papyrus/prgflags = 0x7   (TT-RAM dozwolony)
+Stardust RUNME.TOS      = 0x0   -> kdbg_tos_tt_unsafe = 1   (wykryty!)
+```
+
+Sam **TPA w ST-RAM** dla takich programów to osobny krok: wymaga dynamicznej
+bazy TPA (dziś na sztywno 0x04000000) i osobnej puli ST-RAM.  Stardust
+i tak potrzebuje jeszcze kolorowego ekranu.
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
