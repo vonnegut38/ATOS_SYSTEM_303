@@ -336,3 +336,59 @@ i tak potrzebuje jeszcze kolorowego ekranu.
 2. Zbadanie `divzero` w Koboldzie (trace VDI/GEMDOS),
 3. Kolorowa stacja VDI w warstwie TOS (ST-LOW 320×200×4 / STE) — bez tego
    kolorowe aplikacje zostaną na mono 640×400.
+
+## Etap 0.4 dokończony — etv_timer + kolejka VBL z Timer C (2026-10-25)
+
+Cztery usterki w jednym miejscu (`tos_clock_tick`):
+
+1. **Zakres adresów ST-only.** Wskaźnik `_vblqueue` (0x456) i adresy handlerów
+   musiały być `< 0xC00000`. Program TOS żyje w TPA (0x04000000+), więc
+   **cała jego kolejka była odrzucana**, mimo że „kolejka działa".
+   Nowy `tos_code_plausible()` = ST-RAM **lub** TPA; użyty do wskaźnika kolejki
+   i do handlerów.
+2. **Callbacki liczone „na wywołanie", nie „na tick".** `tos_clock_tick()` jest
+   wołany i z ISR (50 Hz), i z każdego trapu sondującego — więc pętla programu
+   dostawała wiele wywołań VBL na jeden VBL. Teraz liczy się `ticks` = przyrost
+   `kernel_timer_ticks`; callbacki chodzą tylko gdy `ticks != 0`.
+3. **`etv_timer` (wektor 0x100 = adres 0x400) nie był wołany wcale.** Setexc
+   zapisywał wektor, ale nikt go nie wywoływał. Teraz: 4 wywołania na tick
+   (200 Hz), bo tick Timer C to 1/50 s = 4 jednostki `_hz_200`.
+4. **Zapis rejestrów przy wywołaniu z przerwania.** `asf_tos_supexec` zachowuje
+   tylko zbiór callee-saved (d2–d7/a2–a6) — poprawne z trapu, ale przerwanie
+   może trafić program w dowolnym miejscu i zgubić d0/d1/a0/a1. Nowy
+   `asf_tos_call_guest` (tos_entry.S) zapisuje **wszystkie** rejestry i chodzi
+   na IPL 6, żeby wolny handler zgubił ticki, a nie zagnieździł Timer C.
+
+Dodatkowo hooki programu są czyszczone na starcie każdego uruchomienia
+(`0x456 = 0`, `0x400 = asf_tos_default_etv`), bo oba są zwykłymi sysvarami i
+przeżywają koniec programu — drugi przebieg wołałby kod z uwolnionego TPA.
+
+**Test:** `system/tostick.c` → `TOSTICK.PRG`, scenariusz
+`atos2-tools/scenario_tostick.py`. Program instaluje oba hooki **we własnym
+tekście** (dowód: `handler=0x04000450` w TPA), czeka 400 jednostek `_hz_200`
+i publikuje liczniki pod 0x860. Wynik w Hatari (TOS=1, `work/atos-v10-clean.img`):
+
+```
+etv=400  vbl=100  elapsed=400  ratio=4.00  done=0x900D
+PASS: run happened / handler in TPA / _hz_200 elapses / etv ~200 Hz / VBL ~50 Hz
+```
+
+Regresja: `scenario_tos_accept.py` → **PASS** (TOSPROBE „ALL PASS", TOSCOL
+markers), czyli ścieżka trapów i drugie uruchomienie bez zmian.
+
+## `_hz_200` — raport „17 h po 2 min" NIE potwierdzony (2026-10-25)
+
+Pomiar w maszynie: 400 jednostek `_hz_200` (nominalnie 2 s) trwa ~4–5 s czasu
+emulacji (7,25 s ściennych z narzutem pętli sondy; emulacja 32 MHz z włączoną
+konwersją do zrzutów chodzi poniżej czasu rzeczywistego). Skala jest
+proporcjonalna do ticków — brak dowodu na zawyżenie z raportu. Do zamknięcia
+tematu potrzebny pomiar na sprzęcie (TF536), nie w Hatari.
+
+## Build — dwie naprawy przy okazji (2026-10-25)
+
+- `demo_%.o` było plikiem pośrednim, więc make **kasował** je po linku; przy
+  `-j` dwa cele sięgały po ten sam obiekt i jedno `rm` wywalało drugie
+  (`ld: cannot find build/system/demo_WOBBLE.o: Invalid argument`). Dodane
+  `.PRECIOUS: build/system/demo_%.o` — `make TOS=1 all` kończy się kodem 0.
+- `image-v10-clean` przerywał się na `ICONS.DAT` („not a recognized Atari
+  System image") — instalacja wymaga `--data`.

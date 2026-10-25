@@ -67,6 +67,8 @@ extern void kvideo_flush(void);
 extern uint16_t kvideo_mode_height(void);
 extern void kernel_wm_app_dirty(uint8_t *surface,int32_t l,int32_t t,int32_t r,int32_t b);
 extern uint32_t asf_tos_supexec(void *fn,uint32_t arg3);
+extern void asf_tos_call_guest(void *fn);
+extern void asf_tos_default_etv(void);
 extern void asf_tos_linea(void);
 extern void asf_tos_fault2(void);
 extern void asf_tos_fault3(void);
@@ -164,14 +166,34 @@ static uint32_t tos_clock_last;
 static uint8_t tos_clock_ready;
 static uint32_t tos_mfp_ticks=12u*720000u; /* 200 Hz, starts at noon */
 static uint32_t rd32(const uint8_t *p);
+/* Guest program area (TT-RAM).  Declared here because the Timer C path has to
+   know which callback addresses are real code. */
+#define TOS_TPA_BASE 0x04000000UL
+#define TOS_TPA_TOP  0x05000000UL
+/* A guest callback/pointer is plausible when it points into ST-RAM (where TOS
+   programs have always lived, and where the ROM/kernel is) or into the
+   program's own TPA in TT-RAM.  The old check accepted only the first half, so
+   every VBL/timer handler a program installed in its own code was rejected as
+   "not plausible" and silently never called. */
+static int tos_code_plausible(uint32_t a)
+{
+    return (a>=0x800u&&a<0x00c00000u)||(a>=TOS_TPA_BASE&&a<TOS_TPA_TOP);
+}
 static void tos_clock_tick(void)
 {
-    uint16_t saved_sr;uint32_t now;
+    uint16_t saved_sr;uint32_t now,ticks=0u;
     /* Called from traps and Timer C. Keep accounting + publication atomic. */
     __asm__ volatile("move.w %%sr,%0; ori.w #0x0700,%%sr":"=d"(saved_sr)::"memory");
     now=kernel_timer_ticks;
-    if(tos_clock_ready)tos_mfp_ticks+=(now-tos_clock_last)*4u;
-    else tos_clock_ready=1u;
+    if(tos_clock_ready){
+        /* `ticks` = real Timer C ticks since the previous call.  This function
+           is entered from the ISR (200 Hz) AND from every trap that polls, so
+           "one call" is not "one tick".  Driving the callbacks from `now`
+           instead of from the call is what stops them firing many times per
+           tick (a program polling in a loop used to get a VBL handler call per
+           trap, not per VBL). */
+        if(now!=tos_clock_last){ticks=now-tos_clock_last;tos_mfp_ticks+=ticks*4u;}
+    }else tos_clock_ready=1u;
     tos_clock_last=now;
     {void *p=(void *)(uintptr_t)0x4BAu;uint32_t v=tos_mfp_ticks;
      __asm__ volatile("move.l %1,%0@"::"a"(p),"d"(v):"memory");}
@@ -182,19 +204,43 @@ static void tos_clock_tick(void)
     {uint32_t fr=tos_mfp_ticks>>2;
      {void *q=(void *)(uintptr_t)0x462u;__asm__ volatile("move.l %1,%0@"::"a"(q),"d"(fr):"memory");}
      {void *q=(void *)(uintptr_t)0x466u;__asm__ volatile("move.l %1,%0@"::"a"(q),"d"(fr):"memory");}}
-    /* Kolejka VBL: _vblqueue (0x456) wskazuje tablice adresow zakonczona 0.
-       Wolamy handlerow w trybie nadzorcy, 50 Hz (co czwarty tick Timer C).
-       Wczesniej kolejka nie byla obslugiwana w ogole - programy z wlasnym
-       handlerem VBL (animacje, mysz) nie dostawaly ani jednego wywolania. */
-    if((tos_mfp_ticks&3u)==0u){
-        uint32_t q=rd32((const uint8_t *)(uintptr_t)0x456u);
-        if(q>=0x800u&&q<0x00c00000u){
-            unsigned k;
-            for(k=0;k<8u;++k){
-                uint32_t h=rd32((const uint8_t *)(uintptr_t)(q+4u*k));
-                if(!h||(h&1u)||h<0x100u||h>=0x00c00000u)break;
-                (void)asf_tos_supexec((void *)(uintptr_t)h,0u);
+    /* Guest callbacks run only on a REAL tick (`ticks` != 0) and never
+       re-enter each other: a handler that calls GEMDOS lands back here with
+       ticks==0, and the guard keeps a slow handler from recursing through the
+       ISR path while the IPL is lowered around asf_tos_call_guest. */
+    {
+        static uint8_t in_callbacks;
+        if(ticks&&!in_callbacks){
+            /* One Timer C tick is 1/50 s and advances tos_mfp_ticks by 4 (its
+               unit is 1/200 s).  So per tick: etv_timer owes FOUR calls (200 Hz)
+               and one VBL pass (50 Hz).  `ticks` is the number of missed Timer C
+               interrupts since the previous call, bounded so a stall cannot
+               turn one delta into a call storm. */
+            unsigned t=ticks>4u?4u:ticks,j;
+            in_callbacks=1u;
+            for(j=0;j<t;++j){
+                unsigned r;
+                for(r=0;r<4u;++r){
+                    uint32_t h=rd32((const uint8_t *)(uintptr_t)0x400u);
+                    if(h&&(h&1u)==0&&tos_code_plausible(h)&&
+                       h!=(uint32_t)(uintptr_t)asf_tos_just_rte)
+                        asf_tos_call_guest((void *)(uintptr_t)h);
+                }
+                /* Kolejka VBL: _vblqueue (0x456) wskazuje tablice adresow
+                   zakonczona 0.  Handler w trybie nadzorcy, raz na tick (50 Hz).
+                   Pointer queue tez moze lezec w TPA programu - stary warunek
+                   ST-only odrzucal cala kolejke. */
+                {uint32_t q=rd32((const uint8_t *)(uintptr_t)0x456u);
+                 if(tos_code_plausible(q)){
+                    unsigned k;
+                    for(k=0;k<8u;++k){
+                        uint32_t h=rd32((const uint8_t *)(uintptr_t)(q+4u*k));
+                        if(!h||(h&1u)||!tos_code_plausible(h))break;
+                        asf_tos_call_guest((void *)(uintptr_t)h);
+                    }
+                 }}
             }
+            in_callbacks=0u;
         }
     }
     __asm__ volatile("move.w %0,%%sr"::"d"(saved_sr):"memory");
@@ -3613,9 +3659,8 @@ extern uint8_t __image_start;
    HWAM/PFX self-extractors size their decompression buffer from p_hitpa and
    _memtop, and under-sized geometry makes them unpack only part of the inner
    program (Session 9).  The TF536 has 64 MB TT-RAM; reserve its top 16 MB for
-   the TOS TPA for p_hitpa. ST sysvars remain separate from this TT-RAM program area. */
-#define TOS_TPA_BASE 0x04000000UL
-#define TOS_TPA_TOP  0x05000000UL
+   the TOS TPA for p_hitpa. ST sysvars remain separate from this TT-RAM program area.
+   (TOS_TPA_BASE/TOP are defined near the top: the Timer C callback checks need them.) */
 static uint32_t tos_tpa_next=TOS_TPA_BASE;
 static uint32_t tos_tpa_top(void){return TOS_TPA_TOP;}
 static void *tos_tpa_alloc(uint32_t bytes)
@@ -3866,6 +3911,12 @@ int32_t kernel_tos_run_program(const char *path)
         return -0x40;
     }
     tos_mode=2u;
+    /* Guest-owned interrupt hooks start clean.  The VBL queue pointer and
+       etv_timer survive a run (they are plain sysvars), so without this reset
+       the second run would still call handlers that lived in the FIRST run's
+       released TPA - the "JSR into freed memory" failure. */
+    tpa_wr32(0x456u,0u);                                         /* _vblqueue */
+    tpa_wr32(0x400u,(uint32_t)(uintptr_t)asf_tos_default_etv);   /* etv_timer */
     {int k2;for(k2=0;k2<TOS_MAX_HANDLES;k2++)tos_files[k2].used=0u;}
     tos_dta=0;tos_dir_count=0;tos_dir_index=0;tos_key_pending=-2;
     tos_heap=0;tos_heap_used=0u;

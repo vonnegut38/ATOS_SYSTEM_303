@@ -374,6 +374,14 @@ demos: $(DEMO_APPS)
 # bez zmiany zrodla: `make DEMO_CFLAGS=-DFRAME_COUNTS=246u demos`.
 build/system/demo_%.o: system/demofx.c include/gui_app.h include/app_abi.h system/icons_ids.h
 	$(CC) $(GUI_APP_CFLAGS) $(DEMO_CFLAGS) -DFX_$* -MMD -MP -c $< -o $@
+# `demo_%.o` is produced by a pattern rule and used by exactly one target, so
+# GNU make classed it as an INTERMEDIATE file and deleted it after the link.
+# That was invisible until two runs shared the object: after the profile stamp
+# changed (TOS=0 <-> TOS=1), `make -j` scheduled the .o for several consumers
+# and one of them removed it while the other was linking, which surfaced as
+# `ld: cannot find build/system/demo_WOBBLE.o: Invalid argument` and a failed
+# `make all` that had nothing to do with the source.  Keep the object.
+.PRECIOUS: build/system/demo_%.o
 # app_math.o is NOT optional here.  Without it the linker pulls the stock
 # libgcc __divsi3/__umodsi3, whose internal calls are absolute (jsr 0x660)
 # while the image is loaded at an arbitrary heap address: the first division
@@ -1182,7 +1190,7 @@ image-v10-clean: all
 	python3 tools/install_boot_sys.py work/atos-v10-clean.img build/system/BOOT.SYS
 	python3 tools/install_boot_sys.py work/atos-v10-clean.img build/system/KERNEL.SYS
 	for m in ACSI CORE VFS PROC TIMER EVENT INPUT SHELL; do python3 tools/install_boot_sys.py work/atos-v10-clean.img build/system/$$m.SYS; done
-	python3 tools/install_boot_sys.py work/atos-v10-clean.img build/system/ICONS.DAT
+	python3 tools/install_boot_sys.py work/atos-v10-clean.img build/system/ICONS.DAT --data
 	for a in INIT GFX GUI; do python3 tools/install_boot_sys.py work/atos-v10-clean.img build/system/$$a.APP; done
 
 
@@ -1623,6 +1631,19 @@ tosprobe: build/system/tosprobe.o build/system/tos_start.o linker/tos-prg.ld too
 	python3 tools/mk_tosprg.py build/system/tosprobe.elf build/system/TOSPROBE.PRG
 
 build/system/tosprobe.o: system/tosprobe.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
+# Timer-hook probe: etv_timer (vector 0x100) and the _vblqueue list, with both
+# handlers in the program's own TPA.  Proves the callbacks fire at 200/50 Hz
+# and that the TPA range is accepted (the old check rejected 0x04000000+).
+.PHONY: tostick
+tostick: build/system/tostick.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/tostick.elf build/system/tos_start.o build/system/tostick.o
+	$(OBJCOPY) -O binary build/system/tostick.elf build/system/tostick.bin
+	python3 tools/mk_tosprg.py build/system/tostick.elf build/system/TOSTICK.PRG
+
+build/system/tostick.o: system/tostick.c
 	@mkdir -p $(@D)
 	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
 

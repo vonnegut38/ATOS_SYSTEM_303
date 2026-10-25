@@ -396,11 +396,36 @@ asf_tos_call_mousevec:
 asf_tos_default_mousevec:
     rts
 
+/* Default etv_timer (vector 0x100).  It is installed before every run so a
+   program that chains to the "old" handler lands on a real RTS instead of
+   address 0 or a stale pointer from the previous run. */
+    .globl asf_tos_default_etv
+asf_tos_default_etv:
+    rts
+
 /* Reported by Setexc as the "previous handler" for vectors the kernel does not
    own, so a program that chains to it never jumps to address 0. */
     .globl asf_tos_just_rte
 asf_tos_just_rte:
     rte
+
+/* Call a guest handler from INTERRUPT context (VBL queue, etv_timer).
+   asf_tos_supexec saves only the C callee-saved set because it is entered from
+   a trap, where the sender's d0/d1/a0/a1 already sit in the trap frame.  An
+   interrupt can land anywhere inside the program, so every register has to be
+   preserved here or the interrupted code resumes with corrupted values.
+   Runs at IPL 6: a slow handler then loses ticks instead of nesting a level-6
+   Timer C interrupt on top of itself. */
+    .globl asf_tos_call_guest
+asf_tos_call_guest:
+    move.l 4(%sp),%a0           /* guest handler */
+    movem.l %d0-%d7/%a0-%a6,-(%sp)
+    move.w %sr,-(%sp)
+    move.w #0x2600,%sr
+    jsr (%a0)
+    move.w (%sp)+,%sr
+    movem.l (%sp)+,%d0-%d7/%a0-%a6
+    rts
 
     .section .bss
     .align 2
