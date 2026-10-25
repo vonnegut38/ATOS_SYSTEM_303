@@ -231,6 +231,23 @@ które wywołanie TOS zwróciło 0 zamiast wskaźnika (kandydaci: `shel_find`,
 DTA/`Fsetdta`, pola basepage, `Setexc`).  Kobold po tych zmianach nadal
 działa (faults 0, divzero 0).
 
+## Etap 0.3 — stos przy faultcie (2026-10-25)
+
+Stub `tos_fault_stub` zapisuje teraz `kernel_fault_sp` = %sp tuż przy wejściu
+(przed ramką wyjątku).  Programy TOS chodzą w trybie nadzorcy, więc `%usp`
+jest bezużyteczne do odtworzenia łańcucha wywołań.
+
+Obserwacje (Papyrus): w jednym przebiegu `sp=0x4178764`, `a0=0`,
+`pc=0x41254DE`; w następnym wszystkie zera — **odczyt stanu jest
+niedeterministyczny** (prawdopodobnie łapany przed/po faultcie albo po
+restarcie programu).  Do poprawy: zapisywać stan tylko przy PIERWSZYM
+faultcie i odczytywać po ustabilizowaniu (np. po 2 s od faultu).
+
+Wniosek o Papyrusie: `tst.b (a0)+` przy A0=0 to odczyt spod adresu 0 —
+strona zerowa jest w ATOS niedostępna dla gościa, więc NULL kończy program.
+Papyrus dostał NULL tam, gdzie spodziewał się napisu; źródło do ustalenia
+z adresu powrotu na stosie (`kernel_fault_sp`).
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),

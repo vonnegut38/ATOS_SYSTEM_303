@@ -34,6 +34,9 @@ volatile uint32_t kernel_fault_pc;
 volatile uint32_t kernel_fault_sr;
 volatile uint32_t kernel_fault_frame[6];
 volatile uint32_t kernel_fault_a0,kernel_fault_d0;
+/* Stos (A7) w chwili wyjatku - programy TOS chodza w trybie nadzorcy,
+   wiec %usp jest bezuzyteczne do odtworzenia lancucha wywolan. */
+volatile uint32_t kernel_fault_sp;
 volatile uint32_t kernel_fault_usp;   /* user stack pointer at the fault (AP) */
 volatile uint32_t kernel_fault_w4,kernel_fault_w6,kernel_fault_w8;
 volatile uint32_t kernel_fault_w10,kernel_fault_w12;   /* raw group-1 words */

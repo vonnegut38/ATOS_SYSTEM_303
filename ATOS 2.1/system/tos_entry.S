@@ -236,12 +236,18 @@ asf_tos_linea:
 /* Fault stubs installed only while a TOS program runs: instead of halting
  * the kernel they end the program and return control to the shell. */
     .extern kernel_fault_vector,kernel_fault_pc,kernel_fault_sr,kernel_fault_frame,kernel_fault_regs,kernel_fault_usp
+    .extern kernel_fault_sp
     .extern tos_composite_work
     /* Capture only the common six-byte SR/PC prefix; do not overread a
        short hardware frame. Register capture below preserves the caller. */
     .macro tos_fault_stub name, vec
     .globl \name
 \name:
+    /* Programy TOS chodza w trybie nadzorcy, wiec %usp jest bezuzyteczny
+       (0) - zapisujemy realny stos (A7) tuz przy wejsciu, przed ramka
+       wyjatku.  Bez tego nie dalo sie znalezc adresu powrotu z funkcji,
+       w ktorej program padl (Papyrus: strlen(NULL)). */
+    move.l %sp,kernel_fault_sp
     /* A TOS program that installs its own exception vector expects to receive
        the exception ITSELF: on real TOS the vector points straight at the
        program's handler, so nothing sits in between and the CPU frame is
