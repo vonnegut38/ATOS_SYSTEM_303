@@ -116,6 +116,21 @@ z założenia **stubem** ("LEGACY / EXPERIMENTAL"), wiec metryki, ktore z tego
 wychodza, sa zerowe → `divsw` przez 0.  To nie jest pojedynczy brakujacy
 opcode, tylko brak realnego AES (wind_*, rsrc_*, objc_*, form_*).
 
+## Watchpoint / breakpoint na div (2026-10-24)
+
+Proba zatrzymania w miejscu `divsw 0x2df02` (`0x0401ACE8`):
+
+- `hatari-debug b 0x0401ace8` → **blad parsera** („condition comparison
+  missing") — ten build debuggera nie przyjmuje breakpointu w tej skladni,
+- `history 120` → „No history items to show" (CPU history nieaktywne),
+- zrzut `m 0x2df00 16` (w chwili probej, bez zatrzymania):
+  `b0 aa | 00 08 | 66 00 | 00 88 ...` — czyli `0x2DF02 = 0x0008` w tej próbce,
+  wiec zero pojawia sie pozniej (program nadpisuje te metryki).
+
+Do nastepnej proby: skladnia breakpointu (`help b` / `breaked`?) albo watchpoint
+na zapis; ewentualnie sledzenie w warstwie AES (ktory opcode ustawia metryki
+programu na 0).
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
