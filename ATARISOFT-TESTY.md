@@ -214,8 +214,21 @@ kernel_linef_op = 0x4A18          <- tst.b (a0)+  (dostęp do złego/nieparzyste
 
 Czyli Papyrus nie „skacze pod 0" — **wykonuje kod i pada na odczycie przez
 wskaźnik** (najpewniej nieparzysty albo spoza przestrzeni programu).
-Kolejny krok: odczytać ramkę faultu (`kernel_linef_frame`) i A0, żeby
-zidentyfikować, kto ten wskaźnik wyprodukował.  Kobold po tych zmianach nadal
+**Rozwiązane (2026-10-25)**: `kernel_fault_a0 = 0`, a pod PC jest pętla
+`tst.b (a0)+` — to **`strlen(NULL)`**.  Program Papyrusa wykonał:
+
+```
+41254dc: moveal %a0,%a1
+41254de: tstb  %a0@+      <- A0 = 0, fault
+...
+41254fe: movel %a0,%d0
+```
+
+Czyli Papyrus **dostał NULL tam, gdzie spodziewał się wskaźnika na napis**
+i oddał go do `strlen`.  Kolejny krok: znaleźć adres powrotu na stosie
+(USP bywa raportowane jako 0 — `kernel_fault_usp` wymaga poprawki) i ustalić,
+które wywołanie TOS zwróciło 0 zamiast wskaźnika (kandydaci: `shel_find`,
+DTA/`Fsetdta`, pola basepage, `Setexc`).  Kobold po tych zmianach nadal
 działa (faults 0, divzero 0).
 
 ## Następne kroki
