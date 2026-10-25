@@ -305,7 +305,13 @@ Uwaga: **skala `_hz_200` wygląda na zawyżoną** (0x00BAD120 po ~2 min pracy,
 czyli ~17 h) — wzór `tos_mfp_ticks += (now-last)*4` wymaga sprawdzenia;
 programy mierzą delty, więc na razie nie blokuje, ale do poprawy.
 
-Kolejka VBL i `etv_timer` nadal nie są wołane — to osobny krok.
+**Kolejka VBL: ZROBIONA (2026-10-25).** `tos_clock_tick()` przy każdym
+4. ticku (50 Hz) czyta `_vblqueue` (0x456) i woła handlery przez
+`asf_tos_supexec` (tryb nadzorcy, d3=0), z limitem 8 wpisów i sprawdzaniem
+zakresu adresów.  `etv_timer` (0x400) jeszcze nie jest wołany.
+
+Weryfikacja: Kobold po włączeniu kolejki działa bez zmian (faults 0,
+divzero 0, UI narysowane).
 
 ## Następne kroki
 

@@ -163,6 +163,7 @@ extern volatile uint32_t kernel_timer_ticks;
 static uint32_t tos_clock_last;
 static uint8_t tos_clock_ready;
 static uint32_t tos_mfp_ticks=12u*720000u; /* 200 Hz, starts at noon */
+static uint32_t rd32(const uint8_t *p);
 static void tos_clock_tick(void)
 {
     uint16_t saved_sr;uint32_t now;
@@ -181,6 +182,21 @@ static void tos_clock_tick(void)
     {uint32_t fr=tos_mfp_ticks>>2;
      {void *q=(void *)(uintptr_t)0x462u;__asm__ volatile("move.l %1,%0@"::"a"(q),"d"(fr):"memory");}
      {void *q=(void *)(uintptr_t)0x466u;__asm__ volatile("move.l %1,%0@"::"a"(q),"d"(fr):"memory");}}
+    /* Kolejka VBL: _vblqueue (0x456) wskazuje tablice adresow zakonczona 0.
+       Wolamy handlerow w trybie nadzorcy, 50 Hz (co czwarty tick Timer C).
+       Wczesniej kolejka nie byla obslugiwana w ogole - programy z wlasnym
+       handlerem VBL (animacje, mysz) nie dostawaly ani jednego wywolania. */
+    if((tos_mfp_ticks&3u)==0u){
+        uint32_t q=rd32((const uint8_t *)(uintptr_t)0x456u);
+        if(q>=0x800u&&q<0x00c00000u){
+            unsigned k;
+            for(k=0;k<8u;++k){
+                uint32_t h=rd32((const uint8_t *)(uintptr_t)(q+4u*k));
+                if(!h||(h&1u)||h<0x100u||h>=0x00c00000u)break;
+                (void)asf_tos_supexec((void *)(uintptr_t)h,0u);
+            }
+        }
+    }
     __asm__ volatile("move.w %0,%%sr"::"d"(saved_sr):"memory");
 }
 /* T2 window mode.  A program's window is opened LAZILY, when the run is
