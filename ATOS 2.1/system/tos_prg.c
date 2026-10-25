@@ -260,7 +260,8 @@ void asf_tos_fault(uint32_t vector)
     /* The stub records the PC from hardware-frame offset +2. */
     pc=kernel_fault_pc;
     kernel_linef_pc=pc;
-    kernel_linef_op=(pc>=0x00040000u&&pc<0x00c00000u)?
+    kernel_linef_op=(pc>=0x00040000u&&pc<0x00c00000u)||
+                    (pc>=0x04000000u&&pc<0x05000000u)?
         (uint32_t)*(const uint16_t *)(uintptr_t)pc:0u;
     /* Keep arithmetic faults fatal; a visible window is not proof of success. */
     if((vector&0xffffu)==5u){
@@ -1497,7 +1498,14 @@ volatile uint32_t tos_exit_usp,tos_exit_stack[16];
    clean Pterm() came back as "TOS FAULT vec=2" with exit code -2 (invisible
    until the console stopped hiding diagnostics). */
 static int tos_ptr_plausible(uint32_t p)
-{return p>=0x800u&&p<0x00C00000u&&(p&1u)==0u;}
+{
+    if(p&1u)return 0;
+    /* Pamięć programu leży w TPA (TT-RAM 0x04000000+), a nie tylko poniżej
+       0xC00000 - bez tego zakresu Pterm czytal kod wyjścia jako 0, a
+       diagnostyka faultów nie widziała opcode'u ani stosu programu. */
+    if(p>=0x800u&&p<0x00C00000u)return 1;
+    return p>=0x04000000u&&p<0x05000000u;
+}
 static void tos_exit_capture(uint32_t usp)
 {
     uint8_t *p=(uint8_t *)(uintptr_t)usp;uint32_t k;
@@ -1726,8 +1734,10 @@ int32_t asf_tos_bios(uint32_t fn,uint32_t *frame,uint32_t usp)
     if(fn==10u)return (int32_t)tos_drivemap();
     if(fn==8u)return (a[0]==2u||a[0]==5u)?-1:0;                       /* Bcostat */
     if(fn==11u){uint8_t old=tos_kbshift;if((int16_t)a[0]>=0)tos_kbshift=(uint8_t)a[0];return old;}                      /* Kbshift */
-    tos_note_unsupported_at(2u,fn,0,(const int16_t *)a,4);   /* BIOS: not implemented */
-    return 0;
+    /* BIOS: nieobsluzona funkcja zwraca EINVFN (-32), a nie ciche 0 -
+       program od razu widzi brak zamiast dostawac "sukces" z zerem. */
+    tos_note_unsupported_at(2u,fn,-32,(const int16_t *)a,4);
+    return -32;
 }
 
 /* --- TOS XBIOS (trap #14) -------------------------------------------------- */

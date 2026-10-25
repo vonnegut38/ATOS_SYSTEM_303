@@ -937,6 +937,19 @@ int tos_vdi_call(uint16_t opcode,int16_t *control,const int16_t *intin,
         }
         return 0;
     default:
+        /* Zasada "zadnych cichych zer": kazde zapytanie musi dostac
+           ZDEFINIOWANE wyjscie.  Wczesniej nieobslugiwany opcode zostawial
+           w intout/ptsout smieci z poprzedniego wywolania (albo zera, gdy
+           bufor byl swiezy) i program padal daleko od przyczyny. */
+        if(control){
+            int nout=(int)(control[2]&0x7fffu);
+            int npts=(int)(control[4]&0x7fffu);
+            int k;
+            if(nout>64)nout=64;
+            if(npts>64)npts=64;
+            if(intout)for(k=0;k<nout;k++)intout[k]=0;
+            if(ptsout)for(k=0;k<npts;k++)ptsout[k]=0;
+        }
         {extern void tos_note_unsupported(int,uint32_t);
          tos_note_unsupported(5,(uint32_t)opcode);}
         return 0;

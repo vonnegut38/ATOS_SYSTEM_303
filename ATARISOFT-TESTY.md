@@ -194,6 +194,30 @@ do narysowania.  Następny krok: rozpoznać opcody 155–229 (rodzina form_/graf
 menu_) i dostarczyć WM_REDRAW po `wind_open` (kolejka istnieje, wpis w logu
 pokazuje 1 komunikat).
 
+## Etap 0 (2026-10-25): „żadnych cichych zer" + diagnostyka TT-RAM
+
+1. `tos_ptr_plausible()` akceptuje teraz zakres TPA (0x04000000–0x05000000),
+   nie tylko < 0xC00000; to samo w odczycie opcode'u przy faultcie.  Efekt:
+   **Pterm czyta kod wyjścia** (wcześniej zawsze 0), a diagnostyka widzi
+   pamięć programu.
+2. Nieobsłużony BIOS zwraca **-32 (EINVFN)** zamiast cichego 0.
+3. Nieobsłużony VDI **wypełnia zadeklarowane wyjście** (`intout` wg
+   `contrl[2]`, `ptsout` wg `contrl[4]`) zerami, zamiast zostawiać śmieci.
+
+**Wynik dla Papyrusa (po poprawkach):**
+
+```
+faults 1, divzero 0
+kernel_linef_pc = 0x041254DE      <- pierwszy raz WIDOCZNY (TT-RAM)
+kernel_linef_op = 0x4A18          <- tst.b (a0)+  (dostęp do złego/nieparzystego wskaźnika)
+```
+
+Czyli Papyrus nie „skacze pod 0" — **wykonuje kod i pada na odczycie przez
+wskaźnik** (najpewniej nieparzysty albo spoza przestrzeni programu).
+Kolejny krok: odczytać ramkę faultu (`kernel_linef_frame`) i A0, żeby
+zidentyfikować, kto ten wskaźnik wyprodukował.  Kobold po tych zmianach nadal
+działa (faults 0, divzero 0).
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
