@@ -131,6 +131,36 @@ Do nastepnej proby: skladnia breakpointu (`help b` / `breaked`?) albo watchpoint
 na zapis; ewentualnie sledzenie w warstwie AES (ktory opcode ustawia metryki
 programu na 0).
 
+## vst_point (VDI 107) — PRZEŁOM (2026-10-25)
+
+Zgodnie z analizą (`ANALIZA-TOS-20261025.md`) brakowało `case VDI_VST_POINT`:
+`ptsout` zostawało zerowe, Kobold dzielił przez wysokość komórki.
+
+Dodane:
+- `vst_point` (107): `ptsout = 8,13,8,16` dla 10 pt (8,6,8,8 dla mniejszych),
+  `contrl[2]=2`, `contrl[4]=1`,
+- `vst_height`: te same metryki znaku (13/6) i liczby słów wyjściowych,
+- `v_opnvwk`: wypełnione `ptsout` metrykami ST-High (0/6, 0/13, 1/0, 40/0,
+  15/11, 120/88) oraz `intout[39]=2`,
+- AES: `appl_find` (13 → -1), `appl_read` (12 → 0 bez blokowania),
+  `appl_getinfo` (130 → 5 zer, ale wypełnione), `wind_calc` (108 → ramka
+  1 px + tytuł 18 px).
+
+**Wynik dla Kobolda 3.5:**
+
+```
+przed:  divzero=1  faults=1  pc=0x0401ACEE  (divs $2DF02 = 0)
+po:     divzero=0  faults=0  unsup=4
+```
+
+Kobold **nie pada** — otwiera okno WM (`SYSINFO.PRG`, klient 640×400) i żyje.
+Nie rysuje jeszcze zawartości: czeka na komunikat WM_REDRAW, którego warstwa
+AES nie dostarcza (`evnt_mesag` nie ma kolejki komunikatów).
+
+Pozostałe „unsupported” po zmianie: AES 13/130/12/108 już obsłużone; zostały
+3 dziwne wywołania GEMDOS (fn 281/309/338 — najpewniej błędny odczyt numeru
+funkcji ze stosu) i jedno z warstwy 5 (fn 113).
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),

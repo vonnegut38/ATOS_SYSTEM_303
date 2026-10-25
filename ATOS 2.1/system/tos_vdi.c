@@ -522,6 +522,20 @@ int tos_vdi_call(uint16_t opcode,int16_t *control,const int16_t *intin,
              intout[8]=1;intout[9]=1;intout[10]=1;intout[11]=2;intout[12]=0;
              intout[13]=2;   /* NUMBER of colours (mono = 2), not colours-1 */
              intout[14]=1;intout[15]=1;intout[16]=(int16_t)ws[slot].text_height;
+             /* work_out[39] = liczba wpisow palety (2 dla mono).  Zero bywa
+                brane za "true colour" i rozjezdza programy pytajace o palete. */
+             intout[39]=2;
+             /* ptsout (work_out[45..]) = skrajne wymiary znakow i grubosci
+                linii; programy (m.in. Kobold/Papyrus) biora stad min./maks.
+                wysokosc znaku - wczesniej zostawalo zerowe. */
+             if(ptsout){
+                 ptsout[0]=0;ptsout[1]=6;      /* min char w/h */
+                 ptsout[2]=0;ptsout[3]=13;     /* max char w/h */
+                 ptsout[4]=1;ptsout[5]=0;      /* min line w/h */
+                 ptsout[6]=40;ptsout[7]=0;     /* max line w/h */
+                 ptsout[8]=15;ptsout[9]=11;    /* min/max marker */
+                 ptsout[10]=120;ptsout[11]=88; /* min/max cell */
+             }
              /* The handle is the slot + 1 so it is never zero, and contrl[6]
                 carries it back to the caller (standard VDI). */
              if(control)((int16_t *)(uintptr_t)control)[6]=(int16_t)(slot+1u);
@@ -658,8 +672,24 @@ int tos_vdi_call(uint16_t opcode,int16_t *control,const int16_t *intin,
         {int h=ptsin?(int)ptsin[1]:0;
          if(h>0)vdi_ws()->text_height=(int16_t)h;
          if(ptsout){int th=vdi_ws()->text_height?vdi_ws()->text_height:8;
-                    ptsout[0]=8;ptsout[1]=(int16_t)(th-1);ptsout[2]=8;ptsout[3]=th;}
-        }
+                    ptsout[0]=8;ptsout[1]=(int16_t)(th>=16?13:6);
+                    ptsout[2]=8;ptsout[3]=th;}
+         if(control){control[2]=2;control[4]=1;}}
+        return 0;
+    case VDI_VST_POINT:
+        /* vst_point(handle, punkty): intin[0]=punkty; ptsout = szer./wys. znaku
+           i komorki.  Brak tego case sprawial, ze ptsout zostawalo zerowe i
+           Kobold 3.5 dzielil przez wysokosc komorki (divs $2DF02 = 0).
+           Font systemowy ST: 10 pt -> komorka 8x16 (znak 13), 9 pt i mniej
+           -> 8x8 (znak 6).  Ustawiamy tez liczby slow wyjsciowych w contrl. */
+        {int pt=(intin&&control&&(int)control[3]>0)?(int)(uint16_t)intin[0]:10;
+         int big=(pt>=10);
+         int16_t cellh=big?16:8;
+         vdi_ws()->text_height=cellh;
+         if(intout)intout[0]=(int16_t)(big?10:9);
+         if(ptsout){ptsout[0]=8;ptsout[1]=(int16_t)(big?13:6);
+                    ptsout[2]=8;ptsout[3]=cellh;}
+         if(control){control[2]=2;control[4]=1;}}
         return 0;
     case VDI_VST_ALIGN:   if(intin)vdi_ws()->text_align=intin[0];return 0;
     case VDI_VSM_TYPE:    if(intin)vdi_ws()->marker_type=intin[0];return 0;

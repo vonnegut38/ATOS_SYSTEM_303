@@ -2367,6 +2367,20 @@ static int32_t tos_aes_dispatch(const int16_t *contrl,const int16_t *intin,
         return 1;
     case 19:                                    /* appl_exit */
         return 1;
+    case 13:                                    /* appl_find(name) -> id */
+        /* Nieznana aplikacja: -1 (tak robi AES).  Zwracanie 0 bylo brane za
+           "znaleziona" i programy dopisywaly sie do nieistniejacego klienta. */
+        if(intout)intout[0]=-1;
+        return 1;
+    case 12:                                    /* appl_read(id,len,buf) */
+        /* Brak wiadomosci: zwracamy 0 bez blokowania (warstwa nie ma kolejki
+           miedzy-aplikacyjnej).  Blokowanie zawiesiloby program na zawsze. */
+        return 0;
+    case 130:                                   /* appl_getinfo(type) */
+        /* 5 slow wyjscia; nieznane typy zerujemy, ale WYPELNIAMY wszystkie -
+           inaczej program czyta smieci z wlasnego bufora. */
+        if(intout){int k;for(k=1;k<=5;k++)intout[k]=0;}
+        return 1;
     case 77:                                    /* graf_handle */
         /* graf_handle -> handle, char w/h, box w/h.  The box metrics (1 and 0
            before) are what GEM uses to size button/border frames. */
@@ -2626,6 +2640,20 @@ static int32_t tos_aes_dispatch(const int16_t *contrl,const int16_t *intin,
         return 1;
     case 107:                                   /* wind_update */
         return 1;
+    case 108: {                                 /* wind_calc(kind,type,x,y,w,h) */
+        /* type 0 = pelne okno z klienta, 1 = klient z pelnego, 2 = obszar
+           roboczy.  Ramka ATOS: 1 px z boku, 18 px tytulu u gory. */
+        if(intin&&intout){
+            int16_t x=intin[2],y=intin[3],w=intin[4],h=intin[5];
+            int type=(int)(uint16_t)intin[1];
+            if(type==0){x=(int16_t)(x-1);y=(int16_t)(y-17);w=(int16_t)(w+2);h=(int16_t)(h+18);}
+            else if(type==1){x=(int16_t)(x+1);y=(int16_t)(y+17);w=(int16_t)(w-2);h=(int16_t)(h-18);}
+            if(w<8)w=8;
+            if(h<8)h=8;
+            intout[1]=x;intout[2]=y;intout[3]=w;intout[4]=h;
+            intout[5]=0;intout[6]=0;intout[7]=0;intout[8]=0;
+        }
+        return 1;}
     case 79:                                    /* graf_mkstate -> x,y,buttons,shift */
         if(intout){
             /* Report the real input state: no buttons, no modifiers.  Never
