@@ -275,6 +275,25 @@ jest brany — czyli NULL pochodzi z niezainicjowanego pola struktury.
 Do ustalenia: co to za struktura i czym helper `0x10EF7E` miał ją wypełnić
 (wywołania TOS: `shel_envrn`/`Dgetpath`/basepage albo plik konfiguracyjny).
 
+## Helper 0x10EF7E — co robi (2026-10-25)
+
+Disasemblacja pokazuje **tablicę dispatchu po indeksie**: dla kolejnych
+wartości (8, 9, 10, …) bierze z `a4@` wskaźnik na strukturę, wybiera jej pole
+(0, 4, 8, 12, 16), woła `jsr 0x10EC2C` i zwraca wynik w `a2`:
+
+```
+410ef8c: moveal %a4@,%a0
+410ef8e: movel  %a0@(4),%d1
+410ef92: movew  %d4,%d0
+410ef94: jsr    0x10EC2C
+410ef9a: moveal %a0,%a2
+```
+
+Czyli łańcuch jest: `a4` → pole struktury → `0x10EC2C` → napis → `strlen`.
+NULL jest **jednym z pól struktury `a4`**.  Dalsze kroki (statycznie):
+ustalić, co to za struktura i skąd `a4` (RSC programu? konfiguracja? wynik
+wywołania TOS) oraz co robi `0x10EC2C`.
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
