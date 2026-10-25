@@ -250,16 +250,32 @@ extern uint32_t kernel_fault_d0;
 /* Counted so a masked divide-by-zero is never invisible again. */
 uint32_t kdbg_tos_divzero;
 uint32_t kdbg_tos_faults;
+/* Deterministyczny zapis PIERWSZEGO faultu: pc/a0/sp/usp + zrzut stosu.
+   Wczesniej odczyt zywego stanu dawal raz wartosci, raz zera (program
+   zdazyl zrestartowac albo odczyt trafial miedzy faulty). */
+uint32_t kdbg_tos_fault_pc,kdbg_tos_fault_a0,kdbg_tos_fault_sp;
+uint32_t kdbg_tos_fault_usp,kdbg_tos_fault_ok,kdbg_tos_fault_stack[24];
 volatile uint32_t kernel_tos_dbg_basepage,kernel_tos_dbg_entry,kernel_tos_dbg_total;
-extern volatile uint32_t kernel_fault_pc;
+extern volatile uint32_t kernel_fault_pc,kernel_fault_a0,kernel_fault_usp,kernel_fault_sp;
+static uint32_t rd32(const uint8_t *p);
 void asf_tos_fault(uint32_t vector)
 {
     uint32_t pc;
     ++kdbg_tos_faults;                 /* direct evidence for the harness */
+    if(!kdbg_tos_fault_ok){
+        uint32_t k;const uint8_t *q=(const uint8_t *)(uintptr_t)kernel_fault_sp;
+        kdbg_tos_fault_ok=1u;
+        kdbg_tos_fault_sp=kernel_fault_sp;
+        kdbg_tos_fault_usp=kernel_fault_usp;
+        kdbg_tos_fault_a0=kernel_fault_a0;
+        if(q&&kernel_fault_sp>=0x04000000u&&kernel_fault_sp<0x05000000u)
+            for(k=0;k<24u;++k)kdbg_tos_fault_stack[k]=rd32(q+4u*k);
+    }
     tos_print("TOS FAULT vec=");tos_dec(vector&0xffffu);
     /* The stub records the PC from hardware-frame offset +2. */
     pc=kernel_fault_pc;
     kernel_linef_pc=pc;
+    if(kdbg_tos_fault_ok&&!kdbg_tos_fault_pc)kdbg_tos_fault_pc=pc;
     kernel_linef_op=(pc>=0x00040000u&&pc<0x00c00000u)||
                     (pc>=0x04000000u&&pc<0x05000000u)?
         (uint32_t)*(const uint16_t *)(uintptr_t)pc:0u;

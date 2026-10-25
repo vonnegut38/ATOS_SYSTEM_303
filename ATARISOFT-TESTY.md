@@ -248,6 +248,33 @@ strona zerowa jest w ATOS niedostępna dla gościa, więc NULL kończy program.
 Papyrus dostał NULL tam, gdzie spodziewał się napisu; źródło do ustalenia
 z adresu powrotu na stosie (`kernel_fault_sp`).
 
+## Papyrus — źródło NULL znalezione (2026-10-25)
+
+Zrzut stosu przy faultcie (`kdbg_tos_fault_stack`, deterministyczny zapis)
+pokazał ramkę wyjątku (SR=0x2500, PC=0x041254DE) i **adres powrotu
+0x0410F360**.  Disasemblacja tego miejsca:
+
+```
+410f34e: jsr   0x10EF7E          ; helper (indeks 8)
+410f354: tstw  %d0
+410f356: beqs  0x410F366
+410f358: moveal %a2@,%a0         ; A0 = *(a2)  <- NULL!
+410f35a: jsr   0x12509C          ; strlen (0x041254DC)
+410f360: addqw #1,%d0
+410f362: movew %d0,%a2@(24)
+...
+410f374: moveal %a2@(4),%a0      ; kolejny napis (a2+4)
+410f378: jsr   0x12509C
+```
+
+Czyli Papyrus **iteruje po tablicy wskaźników na napisy** w strukturze `a2`
+(pola 0, 4, 8, ...) i liczy ich długości; **pierwszy wskaźnik jest NULL**.
+`a2` leży w danych/BSS programu, a helper `0x10EF7E` decyduje, czy dany napis
+jest brany — czyli NULL pochodzi z niezainicjowanego pola struktury.
+
+Do ustalenia: co to za struktura i czym helper `0x10EF7E` miał ją wypełnić
+(wywołania TOS: `shel_envrn`/`Dgetpath`/basepage albo plik konfiguracyjny).
+
 ## Następne kroki
 
 1. Instalator drzew katalogów do obrazu (tworzenie katalogów + pliki),
