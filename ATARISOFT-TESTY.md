@@ -161,6 +161,21 @@ Pozostałe „unsupported” po zmianie: AES 13/130/12/108 już obsłużone; zos
 3 dziwne wywołania GEMDOS (fn 281/309/338 — najpewniej błędny odczyt numeru
 funkcji ze stosu) i jedno z warstwy 5 (fn 113).
 
+### Kobold RYSUJE (2026-10-25) — WM_REDRAW z uchwytem okna
+
+Kluczowa poprawka: `wind_open` wysyła `WM_REDRAW` **z uchwytem okna, które
+program otworzył** (`msgbuf[1]=handle`).  Wcześniej `tos_msg_redraw()` wstawiał
+uchwyt 0 — program filtrował taki komunikat jako obcy i ignorował, więc mimo
+pętli zdarzeń nigdy nie malował.
+
+Efekt: Kobold rysuje swój interfejs (dwa panele, box z „FREE/USED", kolumny),
+`faults=0`, `evmes=2`.  Tekst jest zniekształcony („FREEF2123???"), bo VDI-owe
+rysowanie znaków nie zgadza się z fontem, którego program oczekuje — to
+następny temat.
+
+Dodane też: pierścień `tos_aes_log` 64→256 wpisów, liczniki
+`kdbg_aes_last`/`kdbg_aes_last_pc`.
+
 ### Gdzie Kobold staje teraz (2026-10-25)
 
 Po naprawie `vst_point` program **żyje**: okno WM jest, pętla zdarzeń chodzi

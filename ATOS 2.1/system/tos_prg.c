@@ -2009,7 +2009,7 @@ uint32_t tos_aes_trace_n;
    which AES/VDI operations SysInfo asks for and what we answered.
    Layout per call: [0]=is_aes, [1..6]=contrl[0..5], [7..10]=intin[0..3],
    [11..14]=intout[0..3], [15]=result. */
-uint16_t tos_aes_log[64*32];   /* 16 declared outputs per call */
+uint16_t tos_aes_log[256*32];   /* 16 declared outputs per call */
 uint32_t tos_aes_log_n;
 /* AES version advertised through appl_init.  TOS v4.x reports 0x0340; we keep
    the EmuTOS "modern but not 3D" value.  SysInfo only needs it to be non-zero,
@@ -2056,6 +2056,7 @@ static void tos_msg_redraw(void);   /* needs the window geometry, defined below 
 static uint8_t aes_wg_first;
 /* Diagnostics: how many keys/messages evnt_multi actually handed to the app. */
 uint32_t tos_evkbd_n,tos_evmes_n,tos_evmulti_n;
+uint32_t kdbg_aes_last,kdbg_aes_last_pc;
 
 /* --- minimal AES resource/object support (rsrc_*, form_*, objc_draw) ------ */
 #define AES_OBJ_SIZE 24
@@ -2612,6 +2613,19 @@ static int32_t tos_aes_dispatch(const int16_t *contrl,const int16_t *intin,
                 aes_geom[h-1][3]=(int16_t)intin[4];
             }
             if(intout)intout[0]=(int16_t)h;
+            /* AES po otwarciu okna wysyła WM_REDRAW - bez tego program czeka
+               na zdarzenie, ktore nie nadchodzi, i nie rysuje zawartosci.
+               Komunikat MUSI nieść uchwyt okna, ktore program otworzyl:
+               z uchwytem 0 program filtruje go jako obcy i ignoruje. */
+            {int16_t mm[8];
+             mm[0]=20;                      /* WM_REDRAW */
+             mm[1]=(int16_t)h;              /* handle z wind_open */
+             mm[2]=(int16_t)(h>=1&&h<=8?aes_geom[h-1][0]:0);
+             mm[3]=(int16_t)(h>=1&&h<=8?aes_geom[h-1][1]:0);
+             mm[4]=(int16_t)(h>=1&&h<=8?aes_geom[h-1][2]:640);
+             mm[5]=(int16_t)(h>=1&&h<=8?aes_geom[h-1][3]:400);
+             mm[6]=0;mm[7]=0;
+             tos_msg_post(mm);}
             return 1;
         }
         return 0;
@@ -2868,9 +2882,11 @@ int32_t asf_tos_aesvdi(const int16_t *contrl,const int16_t *intin,const int16_t 
        shared histogram blamed VDI work on AES opcodes.  Keep them apart. */
     /* VDI counts itself in tos_vdi_call(); counting it here too double counted
        every VDI opcode.  The point of the split is that this histogram is AES. */
-    if(is_aes)++tos_aes_opcount[contrl[0]&0xffu];
+    if(is_aes){++tos_aes_opcount[contrl[0]&0xffu];
+        kdbg_aes_last=(uint32_t)(uint16_t)contrl[0];
+        kdbg_aes_last_pc=tos_last_caller_pc;}
     slot=tos_aes_log_n++;
-    if(slot<64u){
+    if(slot<256u){
         uint16_t *e=tos_aes_log+slot*32u;uint8_t k;
         uint16_t n_in=aes_abi_in(contrl,is_aes);
         e[0]=(uint16_t)(is_aes?1u:0u);
@@ -2897,7 +2913,7 @@ int32_t asf_tos_aesvdi(const int16_t *contrl,const int16_t *intin,const int16_t 
        path. */
     tos_mark_present();
     /* Presentation has one clock-based owner: tos_composite_work(). */
-    if(slot<64u){
+    if(slot<256u){
         uint16_t *e=tos_aes_log+slot*32u;uint8_t k;
         uint16_t n_out=aes_abi_out(contrl,is_aes);
         if(intout)for(k=0u;k<16u&&k<n_out;k++)e[16u+k]=(uint16_t)intout[k];
