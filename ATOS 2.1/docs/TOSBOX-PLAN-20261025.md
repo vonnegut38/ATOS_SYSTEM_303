@@ -45,6 +45,28 @@ Zmierzonys szew (nie zgadywany — policzony z `nm -u` na obiektach VDI):
 Pliki: `atos_vdi_glue.c` (shim), `atos_math.c` (pomocnicze 32-bit), `Makefile`
 (build), `start.S` (tylko do sprawdzenia linku).
 
+## Gdzie mieszka port (ustalone, bo to decyduje o wszystkim dalej)
+
+ATOS **aplikacje** są obrazami `ASYSAPP0` ładowanymi pod zmienny adres, więc
+muszą być PC-relative (Makefile: `-mpcrel`, `check_gui_apps` pilnuje, żeby nie
+było absolutnych skoków/wskaźników). **Moduły jądra** (`*.SYS`) też są
+PC-relative — `kernel_module.c` nie ma żadnej relokacji, obraz jest linkowany od
+zera i wykonywany tam, gdzie wyląduje.
+
+EmuTOS jest przeciwieństwem: to kod linkowany pod stały adres, z absolutnymi
+odwołaniami w asemblerze i wspólnych globalnych (Line-A, `contrw`/`intin`).
+Przebudowa VDI/AES na PIC to nie jest „dodanie flagi" — to przepisanie założeń
+EmuTOS-u.
+
+Wniosek: **port mieszka w jądrze ATOS** (stały adres, tak jak cały GEM ma
+docelowo). Koszt: VDI ≈ 55 KB tekstu + 39 KB bss, AES ≈ podobnie, GEMDOS ≈ 30 KB
+— jądro z 235 KB rośnie do ~360–400 KB, co na 4 MB ST-RAM jest bez znaczenia.
+Zysk: zero relokacji, zero PIC-owych pułapek, a powierzchnia okna jest już w
+jądrze (`kernel_wm_app_surface` / bufor TOS).
+
+Alternatywa (osobny obraz z tablicą relokacji, jak `.PRG` — `mk_tosprg` już to
+robi) zostaje w zapasie, gdyby port miał kiedyś wyjść z jądra.
+
 ## Etapy
 
 1. **VDI w oknie ATOS** (~1 sesja). Aplikacja ATOS otwiera okno z powierzchnią
