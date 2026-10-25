@@ -16,8 +16,46 @@ TOS ?= 0
 # Every system object depends on the profile it was built with.  $(wildcard) is
 # empty for objects that do not exist yet - those compile fresh anyway.
 PROFILE_STAMP := build/.profile
+
+# --- TOS-box: EmuTOS VDI compiled into the kernel ------------------------
+# The port lives in the kernel because ATOS apps and *.SYS modules are
+# PC-relative while EmuTOS is linked for a fixed address (see
+# docs/TOSBOX-PLAN-20261025.md).  Sources come from an EmuTOS tree;
+# set EMUTOS_DIR to point at yours.
+EMUTOS_DIR ?= ../work/emutos-build
+TOSBOX_CFLAGS := -m68000 -mshort -Os -ffreestanding -fleading-underscore \
+                 -Wa,--register-prefix-optional -fno-reorder-functions \
+                 --param=min-pagesize=0 -DELF_TOOLCHAIN \
+                 -I$(EMUTOS_DIR)/include -I$(EMUTOS_DIR) -I$(EMUTOS_DIR)/vdi
+TOSBOX_VDI_C := vdi_bezier vdi_col vdi_control vdi_esc vdi_fill vdi_gdp \
+                vdi_input vdi_line vdi_main vdi_marker vdi_misc vdi_mouse \
+                vdi_raster vdi_text vdi_textblit
+TOSBOX_VDI_S := endvdi vdi_asm vdi_blit vdi_tblit
+TOSBOX_OBJS := $(addprefix build/tosbox/,$(addsuffix .o,$(TOSBOX_VDI_C) $(TOSBOX_VDI_S))) \
+               build/tosbox/lineavars.o build/tosbox/font.o \
+               build/tosbox/atos_vdi_glue.o build/tosbox/atos_math.o \
+               build/tosbox/atos_vdi_kernel.o
+build/tosbox/%.o: $(EMUTOS_DIR)/vdi/%.c
+	@mkdir -p $(@D)
+	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
+build/tosbox/%.o: $(EMUTOS_DIR)/vdi/%.S
+	@mkdir -p $(@D)
+	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
+build/tosbox/lineavars.o: $(EMUTOS_DIR)/bios/lineavars.S
+	@mkdir -p $(@D)
+	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
+build/tosbox/font.o: $(EMUTOS_DIR)/bios/font.c
+	@mkdir -p $(@D)
+	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
+build/tosbox/%.o: port/tosbox/%.c
+	@mkdir -p $(@D)
+	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
+
 ifeq ($(TOS),1)
 TOS_OBJS := build/system/tos_vdi.o build/system/tos_gdos.o build/system/tos_prg.o build/system/tos_entry.o build/system/tos_start.o
+# The EmuTOS VDI travels with the TOS build: it is the drawing engine the port
+# will hand the window to.
+TOS_OBJS += $(TOSBOX_OBJS)
 else
 TOS_OBJS :=
 endif

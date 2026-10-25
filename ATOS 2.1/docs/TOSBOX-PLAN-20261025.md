@@ -67,6 +67,25 @@ jądrze (`kernel_wm_app_surface` / bufor TOS).
 Alternatywa (osobny obraz z tablicą relokacji, jak `.PRG` — `mk_tosprg` już to
 robi) zostaje w zapasie, gdyby port miał kiedyś wyjść z jądra.
 
+## Stan integracji z jądrem (2026-10-25, wieczór)
+
+VDI EmuTOS **kompiluje się i linkuje do jądra** (`TOS_OBJS += $(TOSBOX_OBJS)`,
+`build/tosbox/*`): cały build `make TOS=1` przechodzi, a KERNEL.SYS z VDI ma
+280 486 B (text 280 KB, bss 223 KB).  Dowód integracji jest w
+`port/tosbox/atos_vdi_kernel.c` — plik ma własny blok GSX (kontrl/intin/ptsin/
+intout/ptsout, bo w EmuTOS należą one do AES, nie do VDI), własny bufor 640×400
+i funkcję `atos_vdi_selftest()`, która otwiera stację i rysuje.
+
+**Znaleziony problem:** wywołanie `v_opnwk` **tak wcześnie** (w `kernel_main`,
+przed warstwą przerwań i wideo) zawiesza maszynę — `kernel_timer_ticks` zostaje
+0, czyli jądro nie dochodzi do startu timera. Dlatego wywołanie jest wyłączone
+(`system/kernel_main.c` ma to opisane), a VDI i tak wypada z obrazu przez
+`--gc-sections` (KERNEL.SYS wraca do 235 428 B). Port zostaje w buildzie i w
+testach linkowania; **następny krok to otwarcie stacji z ścieżki okna** (po
+inicjalizacji wideo i przerwań) i dopiero tam zdebugowanie tego zawieszenia —
+najpewniej `v_opnwk` czeka na coś, czego w tym momencie nie ma (np. `Vsync`
+albo paletę).
+
 ## Etapy
 
 1. **VDI w oknie ATOS** (~1 sesja). Aplikacja ATOS otwiera okno z powierzchnią
