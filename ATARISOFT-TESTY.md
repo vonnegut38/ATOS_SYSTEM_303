@@ -169,9 +169,10 @@ uchwyt 0 — program filtrował taki komunikat jako obcy i ignorował, więc mim
 pętli zdarzeń nigdy nie malował.
 
 Efekt: Kobold rysuje swój interfejs (dwa panele, box z „FREE/USED", kolumny),
-`faults=0`, `evmes=2`.  Tekst jest zniekształcony („FREEF2123???"), bo VDI-owe
-rysowanie znaków nie zgadza się z fontem, którego program oczekuje — to
-następny temat.
+`faults=0`, `evmes=2`.  Tekst jest CZYTELNY, ale linie nachodzą na siebie: zoom pokazuje
+„FREE: 312 KBYTE" i „USED: 0 KBYTE" z pionowym przeplotem — program liczy
+odstęp linii z metryki fontu (vst_point/vqt_attributes), a warstwa rysuje
+glify 8x16 w innym rytmie.  To następny temat: spójne metryki fontu.
 
 Dodane też: pierścień `tos_aes_log` 64→256 wpisów, liczniki
 `kdbg_aes_last`/`kdbg_aes_last_pc`.
