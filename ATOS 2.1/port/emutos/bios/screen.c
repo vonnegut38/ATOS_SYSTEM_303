@@ -487,6 +487,10 @@ static BOOL get_default_palmode(void)
 /* Initialize the video mode (address will be done later) */
 void screen_init_mode(void)
 {
+#ifdef MACHINE_ATOS
+    atos_screen_init_mode();
+    return;
+#endif
 #if CONF_WITH_ATARI_VIDEO
 #if CONF_WITH_VIDEL
     UWORD boot_resolution = FALCON_DEFAULT_BOOT;
@@ -636,6 +640,10 @@ void screen_init_mode(void)
 /* Initialize the video address (mode is already set) */
 void screen_init_address(void)
 {
+#ifdef MACHINE_ATOS
+    atos_screen_init_address();
+    return;
+#endif
     LONG vram_size;
     UBYTE *screen_start;
 

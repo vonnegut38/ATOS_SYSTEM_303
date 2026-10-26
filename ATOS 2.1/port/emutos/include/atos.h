@@ -37,11 +37,22 @@ typedef struct atos_host {
     WORD (*ikbd_read)(UBYTE *buffer, WORD max);
 } atos_host_t;
 
-/* Set by the ATOS loader before the world entry point is called. */
-extern const atos_host_t *atos_host;
+/*
+ * Where the host puts its table.  A fixed address instead of an entry-point
+ * argument: the world image is loaded by ATOS, and a fixed slot means no
+ * handshake, no ABI negotiation and no "who calls init first" question.  The
+ * address sits in ATOS TT-RAM, outside every world image, and is part of the
+ * loader contract (documented in docs/TOSBOX-PLAN-20261025.md).
+ */
+#define ATOS_HOST_ADDR 0x03F00000UL
+#define atos_host ((const atos_host_t *)(ATOS_HOST_ADDR))
 
-void atos_world_init(const atos_host_t *host);
 void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
+/* Screen init, called from bios/screen.c for MACHINE_ATOS in place of the
+   Shifter/Videl code: geometry, framebuffer base and line width come from the
+   host table above. */
+void atos_screen_init_mode(void);
+void atos_screen_init_address(void);
 /* machine layer (bios/machine.c takes the MACHINE_ATOS branch) */
 void atos_machine_detect(void);
 /* one 50 Hz host tick; called by ATOS Timer C, never by EmuTOS itself */

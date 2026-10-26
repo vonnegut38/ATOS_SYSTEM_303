@@ -86,9 +86,15 @@ Konsekwencje zapisane jako decyzje:
   `atos_tick()` odwzorowuje to, co robi `bios/vectors.S` na sprzęcie, bez MFP:
   `_hz_200 += 4` na tick hosta, `frclock`/`vbclock` co tick, kolejka
   `_vblqueue` raz na klatkę, `etv_timer(20)` 50 Hz. Obraz: **218 600 B**.
-- **Co dalej w tej warstwie**: wejście `atos_world_init(host)` musi ktoś
-  wywołać przed inicjalizacją EmuTOS (loader świata podaje tablicę hosta),
-  potem bajty IKBD do parsera EmuTOS i dysk. Patch: 6 plików
+- **Ekran bez sprzętu (zrobione)**: `screen_init_mode()` i
+  `screen_init_address()` mają gałąź `MACHINE_ATOS` i biorą geometrię oraz
+  `v_bas_ad`/`v_lin_wr` z tablicy hosta. Tablica siedzi pod **stałym adresem
+  `0x03F00000`** (`ATOS_HOST_ADDR` w `include/atos.h`) — żadnego handshake'u
+  ani pytania „kto woła init pierwszy": loader świata wpisuje ją tam przed
+  startem. Obraz: **218 498 B**.
+- **Co dalej w tej warstwie**: bajty IKBD do parsera EmuTOS (`atos_host.ikbd_read`
+  jest już w tablicy, brakuje konsumenta) i dysk (obraz-plik jako C:), a potem
+  loader świata i wątek z własną stroną 0/VBR. Patch: 6 plików
   (`bios/atos.c`, `bios/machine.c`, `bios/screen.c`, `include/atos.h`,
   `include/config.h`, `Makefile`), zweryfikowany na czystym klonie.
 
