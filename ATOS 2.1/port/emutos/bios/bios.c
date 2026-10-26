@@ -117,14 +117,19 @@ void (*vector_5ms)(void);       /* 200 Hz system timer */
 
 static void vecs_init(void)
 {
-#if !CONF_ATARI_HARDWARE
+#if !CONF_ATARI_HARDWARE && !defined(MACHINE_ATOS)
     /* On Atari hardware, the first 2 longs of the address space are physically
      * routed to the start of the ROM (instead of the start of the ST-RAM).
      * On other machines, there is actual RAM at that place.
      * To mimic Atari hardware behaviour, we copy the start of our OS there.
      * This may improve compatibility with some Atari software,
      * which may peek the OS version or reset address from there.
-     * As C forbids from dereferencing the NULL pointer, we use assembly. */
+     * As C forbids from dereferencing the NULL pointer, we use assembly.
+     *
+     * MACHINE_ATOS skips this: the world runs on real Atari hardware, so
+     * addresses 0..7 already behave the way the comment describes (they are
+     * the ROM's first longs).  Writing there raises a bus error - that is how
+     * the first world boot died at PC=0x2dc4. */
     __asm__ volatile
     (
         "move.l  %0,a0\n\t"         /* a0 = ROM */

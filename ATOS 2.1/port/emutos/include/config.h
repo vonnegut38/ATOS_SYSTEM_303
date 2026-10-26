@@ -695,6 +695,12 @@
 # ifndef CONF_STRAM_SIZE
 #  define CONF_STRAM_SIZE (8*1024*1024)
 # endif
+/* No welcome screen while the world is being brought up: it waits for a key
+   selection on hardware we do not emulate yet, and a static "waiting" screen
+   hides every later step of the port. */
+# ifndef ALWAYS_SHOW_INITINFO
+#  define ALWAYS_SHOW_INITINFO 0
+# endif
 #endif
 
 /*

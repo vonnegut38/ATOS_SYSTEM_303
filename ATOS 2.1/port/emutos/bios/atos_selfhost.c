@@ -20,8 +20,9 @@
 
 #ifdef ATOS_SELFTEST
 
-/* ATOS leaves the ET4000 (VOFA) framebuffer at 0xC00000 in mono 640x400, the
-   same surface the persona draws its console into. */
+/* ATOS leaves the ET4000 (VOFA) framebuffer at 0xC00000; the BIOS programs
+   the card to 800x600 mono (stride 100) on this profile, so the world must use
+   the same geometry or every line drifts by 20 bytes. */
 #define SELFTEST_SCREEN ((UBYTE *)0x00C00000UL)
 
 static void selfhost_flush(void)
@@ -43,8 +44,8 @@ static WORD selfhost_ikbd_read(UBYTE *buffer, WORD max)
 
 atos_host_t atos_selfhost_table = {
     ATOS_HOST_VERSION,
-    640,			/* hz_rez */
-    400,			/* vt_rez */
+    800,			/* hz_rez */
+    600,			/* vt_rez */
     1,				/* planes: mono */
     SELFTEST_SCREEN,
     4UL * 1024U * 1024U,	/* ram_bytes: the ST-RAM of the test machine */

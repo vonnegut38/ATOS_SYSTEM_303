@@ -1,3 +1,64 @@
+--- a/bios/atos_selfhost.c
++++ b/bios/atos_selfhost.c
+@@ -0,0 +1,58 @@
++/*
++ * atos_selfhost.c - host table compiled into the image, for tests only
++ *
++ * The real world gets its table from ATOS at ATOS_HOST_ADDR (0x03F00000).  To
++ * test the MACHINE_ATOS build on its own - no ATOS, no loader, no thread - this
++ * file provides a table with the live framebuffer as the screen, built with:
++ *
++ *   make 256 ELF=1 DEF='-DTARGET_PRG -DMACHINE_ATOS -DATOS_SELFTEST \
++ *                      -DATOS_HOST_PTR=atos_selfhost_table'
++ *
++ * Then EmuTOS draws its own desktop through the machine layer that ATOS will
++ * normally provide, and a screenshot proves the layer works.  It is NOT part
++ * of the product build.
++ *
++ * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
++ */
++
++#include "emutos.h"
++#include "atos.h"
++
++#ifdef ATOS_SELFTEST
++
++/* ATOS leaves the ET4000 (VOFA) framebuffer at 0xC00000; the BIOS programs
++   the card to 800x600 mono (stride 100) on this profile, so the world must use
++   the same geometry or every line drifts by 20 bytes. */
++#define SELFTEST_SCREEN ((UBYTE *)0x00C00000UL)
++
++static void selfhost_flush(void)
++{
++}
++
++static void selfhost_set_color(UWORD index, UWORD rgb)
++{
++    (void)index;
++    (void)rgb;			/* the card palette is ATOS's business */
++}
++
++static WORD selfhost_ikbd_read(UBYTE *buffer, WORD max)
++{
++    (void)buffer;
++    (void)max;
++    return 0;			/* no input in the standalone test */
++}
++
++atos_host_t atos_selfhost_table = {
++    ATOS_HOST_VERSION,
++    800,			/* hz_rez */
++    600,			/* vt_rez */
++    1,				/* planes: mono */
++    SELFTEST_SCREEN,
++    4UL * 1024U * 1024U,	/* ram_bytes: the ST-RAM of the test machine */
++    selfhost_flush,
++    selfhost_set_color,
++    selfhost_ikbd_read,
++    0				/* tick: published by the world at init */
++};
++
++#endif /* ATOS_SELFTEST */
 --- a/bios/atos.c
 +++ b/bios/atos.c
 @@ -0,0 +1,149 @@
@@ -150,6 +211,30 @@
 +    /* Input: one poll per frame (20 ms) is the same latency the IKBD has. */
 +    atos_ikbd_poll();
 +}
+--- a/bios/bios.c
++++ b/bios/bios.c
+@@ -117,14 +117,19 @@
+ 
+ static void vecs_init(void)
+ {
+-#if !CONF_ATARI_HARDWARE
++#if !CONF_ATARI_HARDWARE && !defined(MACHINE_ATOS)
+     /* On Atari hardware, the first 2 longs of the address space are physically
+      * routed to the start of the ROM (instead of the start of the ST-RAM).
+      * On other machines, there is actual RAM at that place.
+      * To mimic Atari hardware behaviour, we copy the start of our OS there.
+      * This may improve compatibility with some Atari software,
+      * which may peek the OS version or reset address from there.
+-     * As C forbids from dereferencing the NULL pointer, we use assembly. */
++     * As C forbids from dereferencing the NULL pointer, we use assembly.
++     *
++     * MACHINE_ATOS skips this: the world runs on real Atari hardware, so
++     * addresses 0..7 already behave the way the comment describes (they are
++     * the ROM's first longs).  Writing there raises a bus error - that is how
++     * the first world boot died at PC=0x2dc4. */
+     __asm__ volatile
+     (
+         "move.l  %0,a0\n\t"         /* a0 = ROM */
 --- a/bios/machine.c
 +++ b/bios/machine.c
 @@ -13,6 +13,9 @@
@@ -217,7 +302,7 @@
  #endif
 --- a/include/atos.h
 +++ b/include/atos.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,74 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -269,7 +354,16 @@
 + * loader contract (documented in docs/TOSBOX-PLAN-20261025.md).
 + */
 +#define ATOS_HOST_ADDR 0x03F00000UL
-+#define atos_host ((atos_host_t *)(ATOS_HOST_ADDR))
++/* The address is overridable so a self-contained test build can point at a
++   table compiled into the image (ATOS_SELFTEST, see bios/atos_selfhost.c). */
++/* The object itself (normally the one ATOS puts at ATOS_HOST_ADDR). */
++#ifndef ATOS_HOST_OBJ
++#define ATOS_HOST_OBJ (*(atos_host_t *)(ATOS_HOST_ADDR))
++#endif
++#define atos_host (&ATOS_HOST_OBJ)
++#ifdef ATOS_SELFTEST
++extern atos_host_t atos_selfhost_table;
++#endif
 +
 +void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
 +/* Screen init, called from bios/screen.c for MACHINE_ATOS in place of the
@@ -285,7 +379,7 @@
 +#endif /* ATOS_H */
 --- a/include/config.h
 +++ b/include/config.h
-@@ -624,6 +624,80 @@
+@@ -624,6 +624,86 @@
  #endif
  
  /*
@@ -360,6 +454,12 @@
 +# ifndef CONF_STRAM_SIZE
 +#  define CONF_STRAM_SIZE (8*1024*1024)
 +# endif
++/* No welcome screen while the world is being brought up: it waits for a key
++   selection on hardware we do not emulate yet, and a static "waiting" screen
++   hides every later step of the port. */
++# ifndef ALWAYS_SHOW_INITINFO
++#  define ALWAYS_SHOW_INITINFO 0
++# endif
 +#endif
 +
 +/*
@@ -373,7 +473,7 @@
               parport.c screen.c serport.c sound.c videl.c vt52.c xhdi.c \
               pmmu030.c 68040_pmmu.S \
 -             amiga.c amiga2.S spi_vamp.c \
-+             amiga.c amiga2.S spi_vamp.c atos.c \
++             amiga.c amiga2.S spi_vamp.c atos.c atos_selfhost.c \
               lisa.c lisa2.S \
               delay.c delayasm.S sd.c memory2.c bootparams.c scsi.c nova.c \
               dsp.c dsp2.S \

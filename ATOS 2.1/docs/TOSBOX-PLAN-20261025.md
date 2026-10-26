@@ -110,23 +110,27 @@ Zbudowany świat (`-DTARGET_PRG -DMACHINE_ATOS -DATOS_SELFTEST
 `\SYSTEM\EMUTOS.IMG` z `BIOS.CFG auto_tos=1, boot-device 2, boot-id 128`
 (loader skanuje katalog SYSTEM na urządzeniu startowym — nie BIOS).
 
-Wynik: ATOS startuje (zrzut `docs/screenshots/world-boot-atos21.png`), loader
-RAM-TOS **wchodzi do obrazu świata**, a świat pada po chwili na:
+Pierwszy przebieg: świat padał na `Bus Error writing at address $0, PC=$2dc4`.
 
-```
-Bus Error writing at address $0, PC=$2dc4
-```
+**Przyczyna (znaleziona i naprawiona):** to nie brak strony 0, tylko
+`vecs_init()` w `bios/bios.c`. Przy `!CONF_ATARI_HARDWARE` EmuTOS kopiuje
+8 bajtów nagłówka OS na adres 0, żeby **udawać sprzęt Atari** („pierwsze dwa
+longi są routowane do ROM-u"). Świat chodzi jednak na prawdziwym Atari, gdzie
+0..7 to właśnie ROM — więc zapis kończy się bus errorem. Gałąź dostała
+`&& !defined(MACHINE_ATOS)`.
 
-`0x2dc4` to `movel %a0@+,%a1@+` z `a1 = 0` — wczesna inicjalizacja EmuTOS
-kopiuje 8 bajtów z bazy obrazu (0x2140) **na adres 0**. Czyli świat działa na
-stronie 0 ATOS-a, a ta ścieżka loadera nie daje mu jej jako własnej.
+Po poprawce świat przechodzi inicjalizację: brak bus errorów, maszyna żyje
+(min. 60 s), ekran jest zapełniony wzorem — to stan po inicjalizacji, a nie
+awaria. Kolejne dwie rzeczy do zmierzenia: (a) czy to ekran „czekam na
+urządzenie startowe" (brak dysku w warstwie maszyny), (b) geometria: świat
+rysuje 800×600 mono (bo w tej konfiguracji karta VOFA chodzi w 800×600,
+stride 100), a nie 640×400 — w docelowym modelu to nie ma znaczenia, bo
+kompozytor czyta bufor świata, ale w teście `-DATOS_SELFTEST` musi się
+zgadzać z trybem karty.
 
-To jest dokładnie ten powód, dla którego model wymaga **własnej strony
-0x000–0x800 i VBR** (wątek świata): dopóki obraz chodzi na stronie 0 jądra,
-każde „normalne" TOS-owe dotknięcie strony zerowej (a jest ich w EmuTOS sporo)
-trafia w pamięć ATOS. Następny krok: loader świata, który przed skokiem
-podmienia stronę 0 i VBR — mechanizm `tos_async_park`/`switch` już to robi dla
-persony.
+Wniosek dla modelu bez zmian: strona 0 i VBR muszą należeć do świata, żeby
+EmuTOS mógł robić swoje sztuczki ze stroną zerową — ale pierwszy realny błąd
+był inny i już go nie ma.
 
 ### Kolejność (recenzja §6)
 
