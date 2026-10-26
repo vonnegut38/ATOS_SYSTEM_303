@@ -37,6 +37,9 @@ void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
  */
 void atos_screen_init_mode(void)
 {
+    /* Publish the tick entry so the host can drive the world's clock; before
+       this the host must not call it (the table is still being filled in). */
+    atos_host->tick = atos_tick;
     vblsem = 0;			/* VBL queue enabled; atos_tick() drives it */
     V_REZ_HZ = atos_host->hz_rez;
     V_REZ_VT = atos_host->vt_rez;

@@ -35,6 +35,10 @@ typedef struct atos_host {
     /* Input: raw IKBD bytes, exactly what the ACIA would deliver, so the
        world's own IKBD parser, kbdvec and mousevec all keep working. */
     WORD (*ikbd_read)(UBYTE *buffer, WORD max);
+    /* The world publishes its tick entry here once it is initialized; ATOS
+       calls it from Timer C (50 Hz).  Host -> world direction, the only field
+       the world writes. */
+    void (*tick)(void);
 } atos_host_t;
 
 /*
@@ -45,7 +49,7 @@ typedef struct atos_host {
  * loader contract (documented in docs/TOSBOX-PLAN-20261025.md).
  */
 #define ATOS_HOST_ADDR 0x03F00000UL
-#define atos_host ((const atos_host_t *)(ATOS_HOST_ADDR))
+#define atos_host ((atos_host_t *)(ATOS_HOST_ADDR))
 
 void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
 /* Screen init, called from bios/screen.c for MACHINE_ATOS in place of the
