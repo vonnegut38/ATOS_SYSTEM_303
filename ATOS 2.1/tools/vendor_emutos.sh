@@ -17,8 +17,10 @@ rev=$(sed -n 's/^revision *= *//p' "$here/port/UPSTREAM")
 
 test -f "$src/Makefile" || { echo "not an EmuTOS tree: $src" >&2; exit 1; }
 test -f "$src/aes/gemgraf.c" || { echo "not a complete EmuTOS tree: $src" >&2; exit 1; }
-if test -d "$src/obj"; then
-    echo "warning: $src has obj/ - vendor from a pristine checkout, not a build tree" >&2
+# Upstream tracks obj/readme.txt, so the mere presence of obj/ means nothing.
+# A build tree is one with object files in it - that is what must not be copied.
+if test -n "$(find "$src/obj" -name '*.o' -print -quit 2>/dev/null)"; then
+    echo "warning: $src/obj has object files - vendor from a pristine checkout, not a build tree" >&2
 fi
 if test -n "$rev" && command -v git >/dev/null 2>&1 && test -d "$src/.git"; then
     have=$(git -C "$src" rev-parse HEAD 2>/dev/null || true)
@@ -31,8 +33,9 @@ fi
 rm -rf "$dir"
 mkdir -p "$dir"
 ( cd "$src" && tar -cf - \
-    --exclude=obj --exclude='*.img' --exclude='*.prg' --exclude='*.zip' \
-    --exclude='.git' --exclude='*.o' --exclude='*.elf' . ) | ( cd "$dir" && tar -xf - )
+    --exclude='*.img' --exclude='*.prg' --exclude='*.zip' --exclude='.git' \
+    --exclude='*.o' --exclude='*.d' --exclude='*.a' --exclude='*.elf' \
+    --exclude='*.map' . ) | ( cd "$dir" && tar -xf - )
 
 for p in "$here"/port/patches/*.patch; do
     test -f "$p" || continue

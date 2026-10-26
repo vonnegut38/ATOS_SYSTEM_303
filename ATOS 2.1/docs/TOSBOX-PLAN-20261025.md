@@ -51,6 +51,29 @@ Konsekwencje zapisane jako decyzje:
 - **Fokus wejścia** — zdarzenia trafiają do świata tylko przy aktywnym oknie,
   mysz w współrzędnych powierzchni świata (z uwzględnieniem skalowania).
 
+### Stan punktu 3 (2026-10-26)
+
+- **Vendoring zrobiony**: `port/emutos/` = pełne drzewo EmuTOS w rewizji
+  `e0f0c2333d39a487e73d8b17f62b70a95441cd32` (521 plików, 6,1 MB), skopiowane
+  z **czystego klona** (`git fetch --depth 1` tej rewizji), nie z lokalnego
+  drzewa build. Odtwarzalne: `tools/vendor_emutos.sh <czysty checkout>`
+  (skrypt weryfikuje rewizję, odrzuca build-tree z `*.o`, aplikuje
+  `port/patches/*`). `port/UPSTREAM` opisuje rewizję i listę dozwolonych zmian.
+- **`MACHINE_ATOS` w `include/config.h`**: blok wyłącza Atari-hardware
+  (`CONF_ATARI_HARDWARE=0`, STE/TT/Videl/MFP/DMA, ACSI/SCSI/IDE, blitter, DSP,
+  MMU, SCC/MIDI/FDC, Nova/Alt-RAM) i zostawia BIOS/XBIOS/GEMDOS/VDI/AES/pulpit.
+  `make 256 ELF=1 DEF='-DMACHINE_ATOS'` **przechodzi** i daje obraz
+  `emutos.img` 218 382 B (referencyjny 256k: 260 282 B — różnica to wyłączony
+  sprzęt).
+- **Co jeszcze nie istnieje**: `bios/atos.c` + `include/atos.h` (tablica
+  host-API: ekran, timer/VBL, bajty IKBD, dysk). Bez tego obraz z MACHINE_ATOS
+  nadal *sonduje* sprzęt: `machine_detect()` nie ma gałęzi `MACHINE_ATOS`, więc
+  wpada w `ttram_detect()`/`detect_video()` (odczyt rejestrów). To jest
+  pierwsza rzecz do zrobienia w `bios/atos.c` — własne `machine_detect`/
+  `detect_video`/`screen_get_current_mode_info` ustawiające 640×400×1 i
+  `v_bas_ad` na powierzchnię świata, plus wejście `atos_world_tick()` wołane z
+  Timer C ATOS.
+
 ### Kolejność (recenzja §6)
 
 1. `atos_math.c` + test hostowy — **zrobione** (`tests/test_atos_math.c`,
