@@ -49,7 +49,16 @@ typedef struct atos_host {
  * loader contract (documented in docs/TOSBOX-PLAN-20261025.md).
  */
 #define ATOS_HOST_ADDR 0x03F00000UL
-#define atos_host ((atos_host_t *)(ATOS_HOST_ADDR))
+/* The address is overridable so a self-contained test build can point at a
+   table compiled into the image (ATOS_SELFTEST, see bios/atos_selfhost.c). */
+/* The object itself (normally the one ATOS puts at ATOS_HOST_ADDR). */
+#ifndef ATOS_HOST_OBJ
+#define ATOS_HOST_OBJ (*(atos_host_t *)(ATOS_HOST_ADDR))
+#endif
+#define atos_host (&ATOS_HOST_OBJ)
+#ifdef ATOS_SELFTEST
+extern atos_host_t atos_selfhost_table;
+#endif
 
 void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
 /* Screen init, called from bios/screen.c for MACHINE_ATOS in place of the

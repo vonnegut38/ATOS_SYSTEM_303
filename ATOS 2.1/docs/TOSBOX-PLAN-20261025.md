@@ -103,6 +103,31 @@ Konsekwencje zapisane jako decyzje:
   (`bios/atos.c`, `bios/machine.c`, `bios/screen.c`, `include/atos.h`,
   `include/config.h`, `Makefile`), zweryfikowany na czystym klonie.
 
+### Pierwsze uruchomienie świata (2026-10-26)
+
+Zbudowany świat (`-DTARGET_PRG -DMACHINE_ATOS -DATOS_SELFTEST
+-DATOS_HOST_OBJ=atos_selfhost_table`, 218 716 B) wgrany jako
+`\SYSTEM\EMUTOS.IMG` z `BIOS.CFG auto_tos=1, boot-device 2, boot-id 128`
+(loader skanuje katalog SYSTEM na urządzeniu startowym — nie BIOS).
+
+Wynik: ATOS startuje (zrzut `docs/screenshots/world-boot-atos21.png`), loader
+RAM-TOS **wchodzi do obrazu świata**, a świat pada po chwili na:
+
+```
+Bus Error writing at address $0, PC=$2dc4
+```
+
+`0x2dc4` to `movel %a0@+,%a1@+` z `a1 = 0` — wczesna inicjalizacja EmuTOS
+kopiuje 8 bajtów z bazy obrazu (0x2140) **na adres 0**. Czyli świat działa na
+stronie 0 ATOS-a, a ta ścieżka loadera nie daje mu jej jako własnej.
+
+To jest dokładnie ten powód, dla którego model wymaga **własnej strony
+0x000–0x800 i VBR** (wątek świata): dopóki obraz chodzi na stronie 0 jądra,
+każde „normalne" TOS-owe dotknięcie strony zerowej (a jest ich w EmuTOS sporo)
+trafia w pamięć ATOS. Następny krok: loader świata, który przed skokiem
+podmienia stronę 0 i VBR — mechanizm `tos_async_park`/`switch` już to robi dla
+persony.
+
 ### Kolejność (recenzja §6)
 
 1. `atos_math.c` + test hostowy — **zrobione** (`tests/test_atos_math.c`,
