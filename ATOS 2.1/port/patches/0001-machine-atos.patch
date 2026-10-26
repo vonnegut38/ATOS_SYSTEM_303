@@ -1,6 +1,6 @@
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,149 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -18,6 +18,7 @@
 +#include "tosvars.h"
 +#include "lineavars.h"
 +#include "biosdefs.h"
++#include "ikbd.h"
 +
 +/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
 +   sysvar lives in bios/lineavars.S. */
@@ -72,6 +73,44 @@
 +}
 +
 +/*
++ * atos_ikbd_poll - feed host input bytes into EmuTOS's own IKBD parser
++ *
++ * The host delivers raw IKBD bytes (what the ACIA would have delivered), so the
++ * world keeps its keyboard state machine, kbdvec/mousevec and every program
++ * that hooks them.  Only the transport is different: bytes are polled from the
++ * host table instead of arriving as an ACIA interrupt.
++ *
++ * Packet rules used here are the IKBD ones: 0xF8..0xFB starts a three-byte
++ * relative mouse report (header with buttons, dx, dy), everything else is a
++ * single keyboard scancode (including the 0x80 release bit).
++ */
++static SBYTE atos_mouse[3];
++static UBYTE atos_mouse_left;
++
++static void atos_ikbd_poll(void)
++{
++    UBYTE b;
++
++    if (atos_host->ikbd_read == NULL)
++        return;
++
++    while (atos_host->ikbd_read(&b, 1) == 1) {
++        if (atos_mouse_left != 0) {
++            atos_mouse[3 - atos_mouse_left] = (SBYTE)b;
++            if (--atos_mouse_left == 0)
++                call_mousevec(atos_mouse);
++            continue;
++        }
++        if (b >= 0xf8 && b <= 0xfb) {	/* relative mouse position report */
++            atos_mouse[0] = (SBYTE)b;
++            atos_mouse_left = 2;
++            continue;
++        }
++        kbd_int(b);			/* keyboard scancode */
++    }
++}
++
++/*
 + * atos_tick - one ATOS tick (50 Hz) for the world
 + *
 + * Mirrors what bios/vectors.S does on real hardware, without the MFP:
@@ -107,6 +146,9 @@
 +    /* Program timer: TOS calls it once per frame with the tick length. */
 +    if (etv_timer != NULL)
 +        etv_timer(20);
++
++    /* Input: one poll per frame (20 ms) is the same latency the IKBD has. */
++    atos_ikbd_poll();
 +}
 --- a/bios/machine.c
 +++ b/bios/machine.c

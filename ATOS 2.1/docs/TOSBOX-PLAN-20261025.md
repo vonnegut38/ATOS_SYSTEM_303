@@ -92,9 +92,14 @@ Konsekwencje zapisane jako decyzje:
   `0x03F00000`** (`ATOS_HOST_ADDR` w `include/atos.h`) — żadnego handshake'u
   ani pytania „kto woła init pierwszy": loader świata wpisuje ją tam przed
   startem. Obraz: **218 498 B**.
-- **Co dalej w tej warstwie**: bajty IKBD do parsera EmuTOS (`atos_host.ikbd_read`
-  jest już w tablicy, brakuje konsumenta) i dysk (obraz-plik jako C:), a potem
-  loader świata i wątek z własną stroną 0/VBR. Patch: 6 plików
+- **Wejście (zrobione)**: `atos_ikbd_poll()` w `atos_tick()` pobiera bajty z
+  `atos_host.ikbd_read` i podaje je do **własnego parsera EmuTOS**
+  (`kbd_int()` dla skanów klawiszy, `call_mousevec()` dla pakietów
+  `0xF8..0xFB`), więc działają `kbdvec`/`mousevec`, powtarzanie klawiszy i
+  programy, które się pod nie podpinają. Opóźnienie = jedna klatka (20 ms),
+  tyle co IKBD. Obraz: **218 650 B**.
+- **Co dalej w tej warstwie**: dysk (obraz-plik jako C: świata) i loader +
+  wątek z własną stroną 0/VBR i wywłaszczaniem. Patch: 6 plików
   (`bios/atos.c`, `bios/machine.c`, `bios/screen.c`, `include/atos.h`,
   `include/config.h`, `Makefile`), zweryfikowany na czystym klonie.
 
