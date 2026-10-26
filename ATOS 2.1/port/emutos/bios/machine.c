@@ -13,6 +13,9 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
+#ifdef MACHINE_ATOS
+#include "atos.h"
+#endif
 #include "cookie.h"
 #include "machine.h"
 #include "has.h"
@@ -546,6 +549,11 @@ static ULONG check_busses(void)
  */
 void machine_detect(void)
 {
+#ifdef MACHINE_ATOS
+    /* No Atari chips to probe: the host provides screen and memory size. */
+    atos_machine_detect();
+    return;
+#endif
 #if CONF_WITH_ARANYM
     aranym_machine_detect();
 #endif

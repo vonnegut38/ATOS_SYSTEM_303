@@ -27,6 +27,7 @@ typedef struct atos_host {
     UWORD vt_rez;               /* 400 */
     UWORD planes;               /* 1 = mono, 4 = ST low ... */
     UBYTE *screen;              /* framebuffer base = v_bas_ad */
+    ULONG ram_bytes;            /* memory the world may use (GEMDOS pool) */
     /* Called after the world wrote to the framebuffer. */
     void (*flush)(void);
     /* Palette writes (XBIOS Setcolor/Setpalette) go to the window. */
@@ -41,5 +42,9 @@ extern const atos_host_t *atos_host;
 
 void atos_world_init(const atos_host_t *host);
 void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
+/* machine layer (bios/machine.c takes the MACHINE_ATOS branch) */
+void atos_machine_detect(void);
+/* one 50 Hz host tick; called by ATOS Timer C, never by EmuTOS itself */
+void atos_tick(void);
 
 #endif /* ATOS_H */

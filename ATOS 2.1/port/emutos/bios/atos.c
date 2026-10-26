@@ -13,6 +13,11 @@
 #include "atos.h"
 #include "tosvars.h"
 #include "lineavars.h"
+#include "biosdefs.h"
+
+/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
+   sysvar lives in bios/lineavars.S. */
+extern volatile LONG vbclock;
 
 const atos_host_t *atos_host = NULL;
 
@@ -57,4 +62,58 @@ void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
     *planes = atos_host->planes;
     *hz_rez = atos_host->hz_rez;
     *vt_rez = atos_host->vt_rez;
+}
+
+/*
+ * atos_machine_detect - replace the hardware probing of machine_detect()
+ *
+ * There is no hardware to detect: the host tells us the memory size and the
+ * screen.  EmuTOS's own detection would read Shifter/TT-RAM registers that
+ * belong to ATOS, so it must not run at all.
+ */
+void atos_machine_detect(void)
+{
+    if (atos_host == NULL)
+        return;
+    /* The world's RAM is one contiguous block handed over by ATOS.  GEMDOS
+       takes its pool from phystop; TT-RAM stays off (ramvalid = 0). */
+    phystop = (UBYTE *)(ULONG)(atos_host->ram_bytes);
+    ramvalid = 0;
+}
+
+/*
+ * atos_tick - one ATOS tick (50 Hz) for the world
+ *
+ * Mirrors what bios/vectors.S does on real hardware, without the MFP:
+ *   _hz_200 counts 200 Hz units (4 per host tick),
+ *   _frclock/_vbclock count frames (50 Hz),
+ *   etv_timer runs at 50 Hz and receives the tick length in ms (20),
+ *   the _vblqueue handlers run once per frame.
+ * The host calls this from its Timer C; nothing here touches ATOS hardware.
+ */
+void atos_tick(void)
+{
+    int i;
+
+    hz_200 += 4;
+
+    if (vblsem < 0)
+        return;
+
+    ++frclock;
+    ++vbclock;
+
+    /* VBL queue: array of function pointers, NULL terminated. */
+    if (vblqueue != NULL) {
+        for (i = 0; i < 8; ++i) {
+            PFVOID fn = vblqueue[i];
+            if (fn == NULL)
+                break;
+            ((void (*)(void))fn)();
+        }
+    }
+
+    /* Program timer: TOS calls it once per frame with the tick length. */
+    if (etv_timer != NULL)
+        etv_timer(20);
 }

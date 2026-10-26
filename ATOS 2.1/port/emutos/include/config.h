@@ -690,6 +690,11 @@
 # ifndef CONF_WITH_ALT_RAM
 #  define CONF_WITH_ALT_RAM 0
 # endif
+/* No memory probing: the host decides how much RAM the world gets.  memory.S
+   uses this instead of walking the address space and writing to it. */
+# ifndef CONF_STRAM_SIZE
+#  define CONF_STRAM_SIZE (8*1024*1024)
+# endif
 #endif
 
 /*

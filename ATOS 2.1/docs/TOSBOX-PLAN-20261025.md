@@ -80,10 +80,17 @@ Konsekwencje zapisane jako decyzje:
   `bios/atos.c`, `bios/screen.c`, `include/atos.h`, `include/config.h`,
   `Makefile`). Zweryfikowane: czysty klon + `patch -p1` daje **dokładnie**
   drzewo `port/emutos` (diff pusty), czyli vendoring jest odtwarzalny.
+- **Timer i detekcja sprzętu (zrobione)**: `atos_machine_detect()` jest wołane
+  z `machine_detect()` zamiast sondowania (żadnych odczytów rejestrów), a RAM
+  świata jest stałą `CONF_STRAM_SIZE` (memory.S nie chodzi po adresach).
+  `atos_tick()` odwzorowuje to, co robi `bios/vectors.S` na sprzęcie, bez MFP:
+  `_hz_200 += 4` na tick hosta, `frclock`/`vbclock` co tick, kolejka
+  `_vblqueue` raz na klatkę, `etv_timer(20)` 50 Hz. Obraz: **218 600 B**.
 - **Co dalej w tej warstwie**: wejście `atos_world_init(host)` musi ktoś
-  wywołać przed inicjalizacją EmuTOS (loader świata podaje wskaźnik tablicy),
-  `machine_detect()`/`ttram_detect()` trzeba ominąć dla `MACHINE_ATOS`,
-  dochodzą timer/VBL (`atos_world_tick()`) i bajty IKBD, a potem dysk.
+  wywołać przed inicjalizacją EmuTOS (loader świata podaje tablicę hosta),
+  potem bajty IKBD do parsera EmuTOS i dysk. Patch: 6 plików
+  (`bios/atos.c`, `bios/machine.c`, `bios/screen.c`, `include/atos.h`,
+  `include/config.h`, `Makefile`), zweryfikowany na czystym klonie.
 
 ### Kolejność (recenzja §6)
 

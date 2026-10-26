@@ -1,6 +1,6 @@
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,119 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -16,6 +16,11 @@
 +#include "atos.h"
 +#include "tosvars.h"
 +#include "lineavars.h"
++#include "biosdefs.h"
++
++/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
++   sysvar lives in bios/lineavars.S. */
++extern volatile LONG vbclock;
 +
 +const atos_host_t *atos_host = NULL;
 +
@@ -61,6 +66,84 @@
 +    *hz_rez = atos_host->hz_rez;
 +    *vt_rez = atos_host->vt_rez;
 +}
++
++/*
++ * atos_machine_detect - replace the hardware probing of machine_detect()
++ *
++ * There is no hardware to detect: the host tells us the memory size and the
++ * screen.  EmuTOS's own detection would read Shifter/TT-RAM registers that
++ * belong to ATOS, so it must not run at all.
++ */
++void atos_machine_detect(void)
++{
++    if (atos_host == NULL)
++        return;
++    /* The world's RAM is one contiguous block handed over by ATOS.  GEMDOS
++       takes its pool from phystop; TT-RAM stays off (ramvalid = 0). */
++    phystop = (UBYTE *)(ULONG)(atos_host->ram_bytes);
++    ramvalid = 0;
++}
++
++/*
++ * atos_tick - one ATOS tick (50 Hz) for the world
++ *
++ * Mirrors what bios/vectors.S does on real hardware, without the MFP:
++ *   _hz_200 counts 200 Hz units (4 per host tick),
++ *   _frclock/_vbclock count frames (50 Hz),
++ *   etv_timer runs at 50 Hz and receives the tick length in ms (20),
++ *   the _vblqueue handlers run once per frame.
++ * The host calls this from its Timer C; nothing here touches ATOS hardware.
++ */
++void atos_tick(void)
++{
++    int i;
++
++    hz_200 += 4;
++
++    if (vblsem < 0)
++        return;
++
++    ++frclock;
++    ++vbclock;
++
++    /* VBL queue: array of function pointers, NULL terminated. */
++    if (vblqueue != NULL) {
++        for (i = 0; i < 8; ++i) {
++            PFVOID fn = vblqueue[i];
++            if (fn == NULL)
++                break;
++            ((void (*)(void))fn)();
++        }
++    }
++
++    /* Program timer: TOS calls it once per frame with the tick length. */
++    if (etv_timer != NULL)
++        etv_timer(20);
++}
+--- a/bios/machine.c
++++ b/bios/machine.c
+@@ -13,6 +13,9 @@
+ /* #define ENABLE_KDEBUG */
+ 
+ #include "emutos.h"
++#ifdef MACHINE_ATOS
++#include "atos.h"
++#endif
+ #include "cookie.h"
+ #include "machine.h"
+ #include "has.h"
+@@ -546,6 +549,11 @@
+  */
+ void machine_detect(void)
+ {
++#ifdef MACHINE_ATOS
++    /* No Atari chips to probe: the host provides screen and memory size. */
++    atos_machine_detect();
++    return;
++#endif
+ #if CONF_WITH_ARANYM
+     aranym_machine_detect();
+ #endif
 --- a/bios/screen.c
 +++ b/bios/screen.c
 @@ -16,6 +16,7 @@
@@ -82,7 +165,7 @@
  #endif
 --- a/include/atos.h
 +++ b/include/atos.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,50 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -112,6 +195,7 @@
 +    UWORD vt_rez;               /* 400 */
 +    UWORD planes;               /* 1 = mono, 4 = ST low ... */
 +    UBYTE *screen;              /* framebuffer base = v_bas_ad */
++    ULONG ram_bytes;            /* memory the world may use (GEMDOS pool) */
 +    /* Called after the world wrote to the framebuffer. */
 +    void (*flush)(void);
 +    /* Palette writes (XBIOS Setcolor/Setpalette) go to the window. */
@@ -126,11 +210,15 @@
 +
 +void atos_world_init(const atos_host_t *host);
 +void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
++/* machine layer (bios/machine.c takes the MACHINE_ATOS branch) */
++void atos_machine_detect(void);
++/* one 50 Hz host tick; called by ATOS Timer C, never by EmuTOS itself */
++void atos_tick(void);
 +
 +#endif /* ATOS_H */
 --- a/include/config.h
 +++ b/include/config.h
-@@ -624,6 +624,75 @@
+@@ -624,6 +624,80 @@
  #endif
  
  /*
@@ -199,6 +287,11 @@
 +# endif
 +# ifndef CONF_WITH_ALT_RAM
 +#  define CONF_WITH_ALT_RAM 0
++# endif
++/* No memory probing: the host decides how much RAM the world gets.  memory.S
++   uses this instead of walking the address space and writing to it. */
++# ifndef CONF_STRAM_SIZE
++#  define CONF_STRAM_SIZE (8*1024*1024)
 +# endif
 +#endif
 +
