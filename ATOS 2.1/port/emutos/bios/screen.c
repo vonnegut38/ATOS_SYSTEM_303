@@ -16,6 +16,7 @@
 /*#define ENABLE_KDEBUG*/
 
 #include "emutos.h"
+#include "atos.h"
 #include "machine.h"
 #include "has.h"
 #include "screen.h"
@@ -818,6 +819,8 @@ void screen_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
     *planes = 1;
     *hz_rez = 720;
     *vt_rez = 364;
+#elif defined(MACHINE_ATOS)
+    atos_get_current_mode_info(planes, hz_rez, vt_rez);
 #else
     atari_get_current_mode_info(planes, hz_rez, vt_rez);
 #endif

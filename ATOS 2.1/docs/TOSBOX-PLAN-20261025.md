@@ -65,14 +65,25 @@ Konsekwencje zapisane jako decyzje:
   `make 256 ELF=1 DEF='-DMACHINE_ATOS'` **przechodzi** i daje obraz
   `emutos.img` 218 382 B (referencyjny 256k: 260 282 B — różnica to wyłączony
   sprzęt).
-- **Co jeszcze nie istnieje**: `bios/atos.c` + `include/atos.h` (tablica
-  host-API: ekran, timer/VBL, bajty IKBD, dysk). Bez tego obraz z MACHINE_ATOS
-  nadal *sonduje* sprzęt: `machine_detect()` nie ma gałęzi `MACHINE_ATOS`, więc
-  wpada w `ttram_detect()`/`detect_video()` (odczyt rejestrów). To jest
-  pierwsza rzecz do zrobienia w `bios/atos.c` — własne `machine_detect`/
-  `detect_video`/`screen_get_current_mode_info` ustawiające 640×400×1 i
-  `v_bas_ad` na powierzchnię świata, plus wejście `atos_world_tick()` wołane z
-  Timer C ATOS.
+- **`bios/atos.c` + `include/atos.h` (zrobione, etap 1 warstwy maszyny)**:
+  tablica host-API (`atos_host_t`, wersjonowana, tylko `UWORD`/`UBYTE`/wskaźniki
+  — zero `int`, bo ABI inne), `atos_world_init()` ustawiające `v_bas_ad`,
+  `V_REZ_HZ/VT`, `v_planes`, `v_lin_wr` i `sshiftmod`, oraz
+  `atos_get_current_mode_info()` wybierane w `bios/screen.c` przez
+  `#elif defined(MACHINE_ATOS)` (ten sam wzorzec co Lisa/Amiga). `physbase()`
+  i `logbase()` już mają gałąź „bez sprzętu" → `v_bas_ad`, więc nic więcej nie
+  trzeba udawać.
+- **Obraz świata buduje się**: `make 256 ELF=1 DEF='-DMACHINE_ATOS'` →
+  `emutos.img` **218 484 B**; w mapie są `_atos_world_init`,
+  `_atos_get_current_mode_info`, `_atos_host`.
+- **Zmiany jako patch**: `port/patches/0001-machine-atos.patch` (5 plików:
+  `bios/atos.c`, `bios/screen.c`, `include/atos.h`, `include/config.h`,
+  `Makefile`). Zweryfikowane: czysty klon + `patch -p1` daje **dokładnie**
+  drzewo `port/emutos` (diff pusty), czyli vendoring jest odtwarzalny.
+- **Co dalej w tej warstwie**: wejście `atos_world_init(host)` musi ktoś
+  wywołać przed inicjalizacją EmuTOS (loader świata podaje wskaźnik tablicy),
+  `machine_detect()`/`ttram_detect()` trzeba ominąć dla `MACHINE_ATOS`,
+  dochodzą timer/VBL (`atos_world_tick()`) i bajty IKBD, a potem dysk.
 
 ### Kolejność (recenzja §6)
 

@@ -1,0 +1,219 @@
+--- a/bios/atos.c
++++ b/bios/atos.c
+@@ -0,0 +1,60 @@
++/*
++ * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
++ *
++ * This is the lowest layer of EmuTOS: the only place that talks to the host.
++ * It replaces bios/screen.c+bios/mfp.c+bios/ikbd.c+... for the world build.
++ * Stage 1 covers the screen (mode info, framebuffer base, palette) and the
++ * entry point; timer/VBL and IKBD bytes come next.
++ *
++ * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
++ */
++
++#include "emutos.h"
++#include "atos.h"
++#include "tosvars.h"
++#include "lineavars.h"
++
++const atos_host_t *atos_host = NULL;
++
++/* EmuTOS keeps the screen geometry in these (bios/lineavars.S, tosvars.ld). */
++void atos_world_init(const atos_host_t *host)
++{
++    atos_host = host;
++
++    if (host == NULL) {
++        /* No host: a safe mono default so a mis-built image still boots far
++           enough to say something instead of dereferencing NULL. */
++        v_bas_ad = (UBYTE *)0;	/* nothing to draw on */
++        V_REZ_HZ = 640;
++        V_REZ_VT = 400;
++        v_planes = 1;
++        sshiftmod = 2;		/* ST high */
++        return;
++    }
++
++    v_bas_ad = host->screen;
++    V_REZ_HZ = host->hz_rez;
++    V_REZ_VT = host->vt_rez;
++    v_planes = host->planes;
++    /* 8 pixels per byte per plane: ATOS hands the world ST-style planar or
++       mono memory, never chunky. */
++    v_lin_wr = (UWORD)((host->hz_rez / 8u) * host->planes);
++    sshiftmod = (host->planes >= 4u) ? 0 : 2;
++}
++
++/* Called by screen_get_current_mode_info() in bios/screen.c for MACHINE_ATOS.
++   This is what lineainit() uses to derive v_planes/V_REZ_HZ/V_REZ_VT and the
++   VDI's line width; before it returns sensible numbers every VDI call draws
++   into a zero-width screen. */
++void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
++{
++    if (atos_host == NULL) {
++        *planes = 1;
++        *hz_rez = 640;
++        *vt_rez = 400;
++        return;
++    }
++    *planes = atos_host->planes;
++    *hz_rez = atos_host->hz_rez;
++    *vt_rez = atos_host->vt_rez;
++}
+--- a/bios/screen.c
++++ b/bios/screen.c
+@@ -16,6 +16,7 @@
+ /*#define ENABLE_KDEBUG*/
+ 
+ #include "emutos.h"
++#include "atos.h"
+ #include "machine.h"
+ #include "has.h"
+ #include "screen.h"
+@@ -818,6 +819,8 @@
+     *planes = 1;
+     *hz_rez = 720;
+     *vt_rez = 364;
++#elif defined(MACHINE_ATOS)
++    atos_get_current_mode_info(planes, hz_rez, vt_rez);
+ #else
+     atari_get_current_mode_info(planes, hz_rez, vt_rez);
+ #endif
+--- a/include/atos.h
++++ b/include/atos.h
+@@ -0,0 +1,45 @@
++/*
++ * atos.h - host interface of the ATOS "TOS world"
++ *
++ * The world is EmuTOS built with MACHINE_ATOS: no Shifter, no MFP, no IKBD, no
++ * DMA.  Everything below VDI/AES/GEMDOS asks the ATOS host through this table
++ * instead of touching hardware.  The table is the ONLY coupling between the
++ * two: ATOS links the world image separately (EmuTOS is built -mshort, the
++ * kernel is not), so the interface uses fixed-width types only and is
++ * versioned - never a plain `int`, never a struct layout that depends on the
++ * compiler's idea of int.
++ *
++ * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
++ */
++#ifndef ATOS_H
++#define ATOS_H
++
++#include "emutos.h"
++
++#define ATOS_HOST_VERSION 1
++
++typedef struct atos_host {
++    UWORD version;              /* ATOS_HOST_VERSION */
++    /* The world's screen: ATOS-allocated memory, the world never programs a
++       video chip.  Geometry is fixed at world start; resizing the ATOS window
++       is a compositor scale, not a mode change. */
++    UWORD hz_rez;               /* 640 for the mono world */
++    UWORD vt_rez;               /* 400 */
++    UWORD planes;               /* 1 = mono, 4 = ST low ... */
++    UBYTE *screen;              /* framebuffer base = v_bas_ad */
++    /* Called after the world wrote to the framebuffer. */
++    void (*flush)(void);
++    /* Palette writes (XBIOS Setcolor/Setpalette) go to the window. */
++    void (*set_color)(UWORD index, UWORD rgb);
++    /* Input: raw IKBD bytes, exactly what the ACIA would deliver, so the
++       world's own IKBD parser, kbdvec and mousevec all keep working. */
++    WORD (*ikbd_read)(UBYTE *buffer, WORD max);
++} atos_host_t;
++
++/* Set by the ATOS loader before the world entry point is called. */
++extern const atos_host_t *atos_host;
++
++void atos_world_init(const atos_host_t *host);
++void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
++
++#endif /* ATOS_H */
+--- a/include/config.h
++++ b/include/config.h
+@@ -624,6 +624,75 @@
+ #endif
+ 
+ /*
++ * Defaults for the ATOS machine (TOS-box world: EmuTOS runs as a thread inside
++ * ATOS and gets its "hardware" from the host, so all Atari chips are disabled).
++ *
++ * What stays: BIOS/XBIOS dispatch, GEMDOS, VDI, AES, the desktop.  What goes:
++ * Shifter/Videl, MFP, IKBD, DMA, ACSI/IDE/SCSI, DSP, blitter, TT/Falcon
++ * extensions.  bios/atos.c provides the replacements through the host API
++ * table in include/atos.h - screen, timer/VBL, IKBD bytes and disk.
++ */
++#ifdef MACHINE_ATOS
++# ifndef CONF_ATARI_HARDWARE
++#  define CONF_ATARI_HARDWARE 0
++# endif
++# ifndef CONF_WITH_STE_SHIFTER
++#  define CONF_WITH_STE_SHIFTER 0
++# endif
++# ifndef CONF_WITH_TT_SHIFTER
++#  define CONF_WITH_TT_SHIFTER 0
++# endif
++# ifndef CONF_WITH_VIDEL
++#  define CONF_WITH_VIDEL 0
++# endif
++# ifndef CONF_WITH_TT_MFP
++#  define CONF_WITH_TT_MFP 0
++# endif
++# ifndef CONF_WITH_ACSI
++#  define CONF_WITH_ACSI 0
++# endif
++# ifndef CONF_WITH_SCSI
++#  define CONF_WITH_SCSI 0
++# endif
++# ifndef CONF_WITH_IDE
++#  define CONF_WITH_IDE 0
++# endif
++# ifndef CONF_WITH_BLITTER
++#  define CONF_WITH_BLITTER 0
++# endif
++# ifndef CONF_WITH_DSP
++#  define CONF_WITH_DSP 0
++# endif
++# ifndef CONF_WITH_ST_MMU
++#  define CONF_WITH_ST_MMU 0
++# endif
++# ifndef CONF_WITH_TT_MMU
++#  define CONF_WITH_TT_MMU 0
++# endif
++# ifndef CONF_WITH_68030_PMMU
++#  define CONF_WITH_68030_PMMU 0
++# endif
++# ifndef CONF_WITH_68040_PMMU
++#  define CONF_WITH_68040_PMMU 0
++# endif
++# ifndef CONF_WITH_SCC
++#  define CONF_WITH_SCC 0
++# endif
++# ifndef CONF_WITH_MIDI
++#  define CONF_WITH_MIDI 0
++# endif
++# ifndef CONF_WITH_FDC
++#  define CONF_WITH_FDC 0
++# endif
++# ifndef CONF_WITH_NOVA
++#  define CONF_WITH_NOVA 0
++# endif
++# ifndef CONF_WITH_ALT_RAM
++#  define CONF_WITH_ALT_RAM 0
++# endif
++#endif
++
++/*
+  * Defaults for the M548x machine
+  */
+ #ifdef MACHINE_M548X
+--- a/Makefile
++++ b/Makefile
+@@ -305,7 +305,7 @@
+              mfp.c midi.c mouse.c natfeat.S natfeats.c nvram.c panicasm.S \
+              parport.c screen.c serport.c sound.c videl.c vt52.c xhdi.c \
+              pmmu030.c 68040_pmmu.S \
+-             amiga.c amiga2.S spi_vamp.c \
++             amiga.c amiga2.S spi_vamp.c atos.c \
+              lisa.c lisa2.S \
+              delay.c delayasm.S sd.c memory2.c bootparams.c scsi.c nova.c \
+              dsp.c dsp2.S \
