@@ -1,8 +1,9 @@
 /* TOSTICK.PRG - do the guest's timer hooks actually get called?
  *
- * Real TOS calls, 200 times a second, whatever program installed at
- * etv_timer (vector 0x100), and 50 times a second every handler in the
- * _vblqueue list (0x456).  ATOS stored the vectors (Setexc works) and ran the
+ * Real TOS calls whatever program installed at etv_timer (vector 0x100), and
+ * every handler in the _vblqueue list (0x456), 50 times a second each
+ * (Tickcal = 20 ms): the hardware timer is 200 Hz, but both of these run on
+ * every fourth tick.  ATOS stored the vectors (Setexc works) and ran the
  * queue, but:
  *   - the handler range check accepted only addresses below 0xC00000, so a
  *     handler in the program's own TPA (0x04000000+) was silently skipped;

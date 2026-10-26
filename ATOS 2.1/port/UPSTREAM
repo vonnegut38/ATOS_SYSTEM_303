@@ -1,0 +1,21 @@
+# EmuTOS sources used by the TOS-box port.
+#
+# The port is a source-level port: EmuTOS is built with MACHINE_ATOS, not
+# patched at the binary level, so the whole upstream tree has to be vendored
+# (recenzja §2.3: a selected subset breaks the moment AES/BDOS arrive).
+#
+# Where the revision comes from: the tree in work/emutos-build (built with
+# `make 256 ELF=1` by our m68k-elf toolchain) reports this hash in its file
+# headers and in system/emutos_vdi_mono.c.  That tree is a BUILD tree: it has
+# obj/, images and objects from mixed targets, so it must NOT be the vendoring
+# source - vendor from a pristine checkout instead.
+revision = e0f0c2333d39a487e73d8b17f62b70a95441cd32
+version  = 1.4.0
+
+# What the port may change (everything else must stay identical to upstream and
+# the CI check verifies it):
+#   - include/config.h ....... MACHINE_ATOS selection block
+#   - bios/atos.c ........... new file: screen, timer/VBL, IKBD bytes, disk
+#   - bios/atos_s.S ......... new file if the machine needs asm
+#   - Makefile .............. the MACHINE_ATOS build rule / DEF
+#   - any other change ...... a numbered patch in port/patches/

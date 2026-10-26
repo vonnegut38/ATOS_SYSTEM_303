@@ -17,45 +17,14 @@ TOS ?= 0
 # empty for objects that do not exist yet - those compile fresh anyway.
 PROFILE_STAMP := build/.profile
 
-# --- TOS-box: EmuTOS VDI compiled into the kernel ------------------------
-# The port lives in the kernel because ATOS apps and *.SYS modules are
-# PC-relative while EmuTOS is linked for a fixed address (see
-# docs/TOSBOX-PLAN-20261025.md).  Sources come from an EmuTOS tree;
-# set EMUTOS_DIR to point at yours.
-EMUTOS_DIR ?= ../work/emutos-build
-TOSBOX_CFLAGS := -m68000 -mshort -Os -ffreestanding -fleading-underscore \
-                 -Wa,--register-prefix-optional -fno-reorder-functions \
-                 --param=min-pagesize=0 -DELF_TOOLCHAIN \
-                 -I$(EMUTOS_DIR)/include -I$(EMUTOS_DIR) -I$(EMUTOS_DIR)/vdi
-TOSBOX_VDI_C := vdi_bezier vdi_col vdi_control vdi_esc vdi_fill vdi_gdp \
-                vdi_input vdi_line vdi_main vdi_marker vdi_misc vdi_mouse \
-                vdi_raster vdi_text vdi_textblit
-TOSBOX_VDI_S := endvdi vdi_asm vdi_blit vdi_tblit
-TOSBOX_OBJS := $(addprefix build/tosbox/,$(addsuffix .o,$(TOSBOX_VDI_C) $(TOSBOX_VDI_S))) \
-               build/tosbox/lineavars.o build/tosbox/font.o \
-               build/tosbox/atos_vdi_glue.o build/tosbox/atos_math.o \
-               build/tosbox/atos_vdi_kernel.o
-build/tosbox/%.o: $(EMUTOS_DIR)/vdi/%.c
-	@mkdir -p $(@D)
-	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
-build/tosbox/%.o: $(EMUTOS_DIR)/vdi/%.S
-	@mkdir -p $(@D)
-	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
-build/tosbox/lineavars.o: $(EMUTOS_DIR)/bios/lineavars.S
-	@mkdir -p $(@D)
-	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
-build/tosbox/font.o: $(EMUTOS_DIR)/bios/font.c
-	@mkdir -p $(@D)
-	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
-build/tosbox/%.o: port/tosbox/%.c
-	@mkdir -p $(@D)
-	$(CC) $(TOSBOX_CFLAGS) -c $< -o $@
-
 ifeq ($(TOS),1)
 TOS_OBJS := build/system/tos_vdi.o build/system/tos_gdos.o build/system/tos_prg.o build/system/tos_entry.o build/system/tos_start.o
-# The EmuTOS VDI travels with the TOS build: it is the drawing engine the port
-# will hand the window to.
-TOS_OBJS += $(TOSBOX_OBJS)
+# NOTE: the TOS-box port is NOT linked into the kernel any more.  EmuTOS is
+# built with -mshort/-fleading-underscore (a different ABI than the kernel) and
+# runs as a separate image in its own thread - see docs/TOSBOX-PLAN-20261025.md
+# and TOSBOX-RECENZJA-20261025.md §2.2.  port/tosbox/ still builds the VDI
+# against the ATOS shim to measure the seam, but nothing of it lands in
+# KERNEL.SYS.
 else
 TOS_OBJS :=
 endif
@@ -1075,8 +1044,18 @@ build/%.o: %.S
 # Text/session/storage host tests.  They used to exist as standalone targets but
 # were never run by "check", so regressions (session menu, TYPE, FAT writes)
 # slipped through.  Keep this list limited to fast deterministic host tests.
-check: check-settings check-arkanoid-render check-gui-frame check-hires-clock check-game check-st-raster check-tos-ext check-machine check-lang check-config check-exception check-irq check-video-driver check-video-backends check-video check-cpu-ops check-desktop-module check-mod-clock check-app-abi check-sessions check-terminal check-console check-mono-font check-gui-damage check-trash check-fat-write check-block-cache check-graphics check-wm-core check-wm-blit check-gui-apps check-psg check-audio check-mod
+check: check-tosbox-math check-settings check-arkanoid-render check-gui-frame check-hires-clock check-game check-st-raster check-tos-ext check-machine check-lang check-config check-exception check-irq check-video-driver check-video-backends check-video check-cpu-ops check-desktop-module check-mod-clock check-app-abi check-sessions check-terminal check-console check-mono-font check-gui-damage check-trash check-fat-write check-block-cache check-graphics check-wm-core check-wm-blit check-gui-apps check-psg check-audio check-mod
 	python3 -m unittest discover -s tests -v
+
+# TOS-box math helpers: EmuTOS (built with -mshort) calls ___mulsi3/___divsi3,
+# which stock m68k-elf libgcc does not export.  Their first version truncated
+# 16-bit partial products and shifted the divider the wrong way, so every VDI
+# measurement on the 68000 was garbage.  This is a host differential test.
+.PHONY: check-tosbox-math
+check-tosbox-math:
+	@mkdir -p build/tests
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror tests/test_atos_math.c -o build/tests/test_atos_math
+	build/tests/test_atos_math
 
 # Audio core: capability word, single owner, time-driven effect queue and the
 # guarantee that releasing the owner silences every channel.

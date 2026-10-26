@@ -418,11 +418,19 @@ asf_tos_just_rte:
    Timer C interrupt on top of itself. */
     .globl asf_tos_call_guest
 asf_tos_call_guest:
+    /* void asf_tos_call_guest(void *fn, uint32_t arg)
+       TOS passes the tick length to etv_timer's handler as a WORD on the
+       stack (bios/vectors.S: move.w _timer_ms,-(sp); jsr (a0); addq #2,sp),
+       and VDI's tick_int(int u) reads exactly that.  Without it the handler
+       read whatever happened to be on the stack. */
     move.l 4(%sp),%a0           /* guest handler */
+    move.l 8(%sp),%d1           /* argument (tick length in ms) */
     movem.l %d0-%d7/%a0-%a6,-(%sp)
     move.w %sr,-(%sp)
     move.w #0x2600,%sr
+    move.w %d1,-(%sp)           /* the WORD TOS puts there */
     jsr (%a0)
+    addq.l #2,%sp
     move.w (%sp)+,%sr
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     rts

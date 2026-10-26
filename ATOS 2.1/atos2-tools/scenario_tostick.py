@@ -9,9 +9,11 @@ counters the program publishes at 0x860:
     0x874 _hz_200 ticks elapsed                  0x878 run counter
     0x87C DONE 0x900D (or 0xBAAD timeout)        0x880 restore result
 
-Expected: 400 ticks of _hz_200 (2 s), ~400 etv_timer calls (200 Hz) and
-~100 VBL calls (50 Hz).  Both handlers live in the program's own TPA, which
-the old <0xC00000 range check rejected.
+Expected: 400 units of _hz_200 (= 2 s, 400 1/200 s ticks), etv_timer ~100
+calls and the VBL queue ~100 calls: TOS runs BOTH at 50 Hz (Tickcal = 20 ms),
+while the first implementation called etv_timer four times per tick (200 Hz)
+and made every program timer four times too fast.  Both handlers live in the
+program's own TPA, which the old <0xC00000 range check rejected.
 """
 import os, sys, time
 
@@ -117,11 +119,13 @@ try:
           0x04000000 <= handler < 0x05000000, "handler=%08X" % handler)
     check("_hz_200 elapsed ~400", 250 <= elapsed <= 700, "elapsed=%d" % elapsed)
     # 200 Hz vs 50 Hz: etv should be ~4x vbl, and both close to the tick count.
-    check("etv_timer called (~200 Hz)", etv >= elapsed // 2 and etv <= elapsed * 2,
+    # TOS: etv_timer and the VBL queue both run at 50 Hz = one call per 4 units
+    # of _hz_200, so ~elapsed/4 each (100 for a 400-unit wait).
+    check("etv_timer called (~50 Hz)", elapsed // 8 <= etv <= elapsed // 2,
           "etv=%d elapsed=%d" % (etv, elapsed))
-    check("VBL queue called (~50 Hz)", vbl >= elapsed // 12 and vbl <= elapsed // 2,
+    check("VBL queue called (~50 Hz)", elapsed // 8 <= vbl <= elapsed // 2,
           "vbl=%d elapsed=%d" % (vbl, elapsed))
-    check("etv/VBL ratio ~4", vbl > 0 and 2.0 <= (etv / vbl) <= 8.0,
+    check("etv/VBL ratio ~1", vbl > 0 and 0.5 <= (etv / vbl) <= 2.0,
           "ratio=%.2f" % (etv / vbl if vbl else 0))
     check("Setexc returned a restorable old handler", oldv != 0 and restored is not None,
           "old=%08X restored=%s" % (oldv, restored))

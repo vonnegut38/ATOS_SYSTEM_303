@@ -1,6 +1,73 @@
 # TOS w oknie — port EmuTOS do ATOS (plan, 2026-10-25)
 
-## Decyzja: port, nie gość
+## 0. MODEL OBOWIĄZUJĄCY (po recenzji 2026-10-25)
+
+**„Świat TOS" = EmuTOS zbudowany ze źródeł z `MACHINE_ATOS`, bez kodu sprzętu,
+uruchomiony jako osobny wątek ATOS z własną stroną 0x000–0x800 i własnym VBR.**
+
+Powód: EmuTOS woła się sam przez trapy **wszędzie** — VDI przez #13/#14 i #1
+(`Mxalloc` w `v_opnvwk`), AES i BDOS przez wszystkie cztery. Programy TOS też
+muszą trafiać trapami w EmuTOS, a nie w personę. Nadpisywanie bindów
+(`biosbind.h`/`xbiosbind.h`) leczy tylko objaw: przy AES/BDOS trzeba by
+podmienić praktycznie każdą funkcję systemową, a i tak potrzebny jest kontekst,
+w którym wektory i strona 0x000–0x800 należą do EmuTOS.
+
+W świecie trapy działają natywnie i **żadnych bindów się nie nadpisuje**.
+Podmieniana jest tylko najniższa warstwa: ekran, timer/VBL, IKBD (bajty
+pakietów), dysk. Obawa „EmuTOS przejmie Timer C, ACIA i RAMDAC" dotyczyła
+gotowej binarki — w buildzie ze źródeł tego kodu po prostu nie ma.
+
+Konsekwencje zapisane jako decyzje:
+
+1. **Osobny obraz, nie jądro.** EmuTOS jest budowany `-mshort`
+   (`int` = 16 bitów) i `-fleading-underscore`; jądro ma 32-bitowe `int`. Każdy
+   wspólny nagłówek ze strukturą z `int` cicho zmienia układ. Osobny obraz to
+   wyklucza. EmuTOS nie jest PIC, ale to nie problem: tablica relokacji
+   (`mk_tosprg`, format GEMDOS — loader `.PRG` ATOS już ją umie) albo link pod
+   stały adres w zarezerwowanym bloku TT-RAM. Punkt wyjścia: target RAM-TOS
+   EmuTOS (`make prg`), który już raz wystartował pod ATOS (V10-STATUS).
+2. **Vendoring całego drzewa EmuTOS** w pinowanej rewizji (nie wybranych
+   plików): zmiany ATOS tylko jako nowe pliki (`bios/atos*.c`, sekcja
+   `MACHINE_ATOS` w `config.h`, reguła w Makefile) + krótka seria patchy.
+3. **Tablice GSX należą do AES EmuTOS** (nie do VDI i nie do jądra). Jedna
+   instancja lineavars/VDI ⇒ jeden świat naraz; VBL rysujący kursor myszy może
+   biec tylko wtedy, gdy świat jest bieżącym kontekstem.
+4. **Persona zamrożona funkcjonalnie** (bez nowych opcodów) — ale wyścig w
+   `tos_composite_now()` naprawić, bo okno i kompozycja będą wspólne.
+
+### Czego plan wcześniej nie obejmował, a decyduje o powodzeniu
+
+- **Wywłaszczanie świata z Timer C** — dziś gość oddaje CPU tylko w trapach.
+- **Dysk: ryzyko uszkodzenia FAT** — BDOS EmuTOS i `kfat_*` na tej samej
+  partycji do zapisu = dwa cache = zniszczony system plików. Na start napęd
+  świata = plik-obraz (sektory przez `hdv_rw`), docelowo napęd „hostowy"
+  (przechwycenie `Fopen/Fread/Fsfirst…` dla litery i obsługa przez `kfat_*`,
+  jak emulacja dysku GEMDOS w Hatari).
+- **Rejestry Shiftera** — programy piszą paletę (0xFF8240) i bazę ekranu
+  (0xFF8201/03) wprost. Przy wyświetlaniu przez ET4000 Shifter jest wolny, więc
+  kompozytor może co klatkę czytać jego rejestry i pokazywać je w oknie.
+- **Rozdzielczość świata** wybierana przy starcie; zmiana rozmiaru okna ATOS to
+  skalowanie w kompozytorze, nie zmiana trybu świata.
+- **Fokus wejścia** — zdarzenia trafiają do świata tylko przy aktywnym oknie,
+  mysz w współrzędnych powierzchni świata (z uwzględnieniem skalowania).
+
+### Kolejność (recenzja §6)
+
+1. `atos_math.c` + test hostowy — **zrobione** (`tests/test_atos_math.c`,
+   `make check-tosbox-math`, 200 000 losowych par; pierwsza wersja dzieliła
+   100/7 = 7 i mnożyła 640·400 = 59392).
+2. Decyzja o modelu i osobnym obrazie — **zapisana tutaj**; ścieżka „VDI w
+   jądrze" usunięta z buildu (żadnych symboli `tosbox` w KERNEL.SYS).
+3. Vendoring EmuTOS + `MACHINE_ATOS` (config.h + `bios/atos.c`: ekran, timer,
+   VBL; reszta sprzętu wyłączona), build obrazu RAM-TOS.
+4. Wątek świata na mechanizmie async: strona 0/VBR + **wywłaszczanie z Timer C**.
+5. Kryterium etapu: **pulpit EmuTOS w oknie ATOS**, mysz i klawiatura (pakiety
+   IKBD). Programy TOS uruchamia się dopiero z tego pulpitu.
+6. Dysk: obraz-plik jako C: świata, potem napęd hostowy.
+7. SysInfo/Kobold/Papyrus z pulpitu EmuTOS w oknie, bez zmian w AES/VDI/BDOS.
+8. Kolor (ST-Low/Mid) i odczyt rejestrów Shiftera w kompozytorze.
+
+## (historyczne) Dlaczego port, a nie gość
 
 Poprzednia propozycja („TOS-box": EmuTOS jako gość async w oknie) po audycie kodu
 okazała się niewykonalna tanio: gość chodzi w trybie nadzorcy, jądro nie ma MMU,
@@ -45,7 +112,7 @@ Zmierzonys szew (nie zgadywany — policzony z `nm -u` na obiektach VDI):
 Pliki: `atos_vdi_glue.c` (shim), `atos_math.c` (pomocnicze 32-bit), `Makefile`
 (build), `start.S` (tylko do sprawdzenia linku).
 
-## Gdzie mieszka port (ustalone, bo to decyduje o wszystkim dalej)
+## (NIEAKTUALNE — patrz §0) Gdzie mieszka port
 
 ATOS **aplikacje** są obrazami `ASYSAPP0` ładowanymi pod zmienny adres, więc
 muszą być PC-relative (Makefile: `-mpcrel`, `check_gui_apps` pilnuje, żeby nie
@@ -67,7 +134,7 @@ jądrze (`kernel_wm_app_surface` / bufor TOS).
 Alternatywa (osobny obraz z tablicą relokacji, jak `.PRG` — `mk_tosprg` już to
 robi) zostaje w zapasie, gdyby port miał kiedyś wyjść z jądra.
 
-## Stan integracji z jądrem (2026-10-25, wieczór)
+## (NIEAKTUALNE — ścieżka usunięta) Stan integracji z jądrem
 
 VDI EmuTOS **kompiluje się i linkuje do jądra** (`TOS_OBJS += $(TOSBOX_OBJS)`,
 `build/tosbox/*`): cały build `make TOS=1` przechodzi, a KERNEL.SYS z VDI ma

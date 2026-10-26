@@ -422,16 +422,6 @@ void kernel_main(const boot_handoff_t *h)
         ksurface_init(gfx->width,gfx->height);
         if(!surface_ok)h->console_puts("SURFACE SELF-TEST FAILED\n");}
     (void)kmem_self_test();
-#if CONFIG_TOS
-    /* TOS-box stage 1 (port/tosbox/): the EmuTOS VDI is compiled and linked
-       into the kernel, but the boot-time self-test is DISABLED: calling
-       v_opnwk() this early hangs the machine before the timer even starts
-       (kernel_timer_ticks stays 0).  The port therefore stays in the build
-       (proven by `make` + the standalone link check in port/tosbox) and the
-       next step is to open the workstation from the window path, after the
-       video and interrupt layers are up, and debug that hang there.
-       Do not re-enable this call without a working v_opnwk. */
-#endif
     kgfx_set_palette(0,0x0000u);
     kgfx_set_palette(1,0x0fffu);
     kconsole_init(1,h->console_clear,h->console_puts,h->console_put_u32);

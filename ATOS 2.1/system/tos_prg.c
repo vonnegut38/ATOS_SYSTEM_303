@@ -67,7 +67,15 @@ extern void kvideo_flush(void);
 extern uint16_t kvideo_mode_height(void);
 extern void kernel_wm_app_dirty(uint8_t *surface,int32_t l,int32_t t,int32_t r,int32_t b);
 extern uint32_t asf_tos_supexec(void *fn,uint32_t arg3);
-extern void asf_tos_call_guest(void *fn);
+extern void asf_tos_call_guest(void *fn,uint32_t arg);
+/* Deferred ticks: callbacks may only run while the guest context is current. */
+static uint8_t tos_tick_debt;
+/* Defined further down; tos_clock_tick() needs them to decide whether the
+   guest context is current (it also runs from the ISR while the guest is
+   parked, where 0x400/0x456 belong to the native page-0 instead). */
+static uint8_t tos_active;
+static uint8_t tos_async_state;
+extern volatile uint8_t tos_async_in_guest;
 extern void asf_tos_default_etv(void);
 extern void asf_tos_linea(void);
 extern void asf_tos_fault2(void);
@@ -220,22 +228,29 @@ static void tos_clock_tick(void)
        ISR path while the IPL is lowered around asf_tos_call_guest. */
     {
         static uint8_t in_callbacks;
-        if(ticks&&!in_callbacks){
-            /* One Timer C tick is 1/50 s and advances tos_mfp_ticks by 4 (its
-               unit is 1/200 s).  So per tick: etv_timer owes FOUR calls (200 Hz)
-               and one VBL pass (50 Hz).  `ticks` is the number of missed Timer C
-               interrupts since the previous call, bounded so a stall cannot
-               turn one delta into a call storm. */
-            unsigned t=ticks>4u?4u:ticks,j;
+        /* Guest callbacks belong to the GUEST context.  tos_clock_tick() also
+           runs from the Timer C ISR while an async guest is parked, and then the
+           vectors at 0x400/0x456 are read from the NATIVE page-0 with the native
+           VBR: calling a guest handler there runs it in the wrong context.  So:
+           fire only when the guest owns the machine, otherwise remember the
+           debt and pay it at the next tick that lands in guest context. */
+        if(ticks&&!in_callbacks&&tos_active&&
+           (!tos_async_state||tos_async_in_guest)){
+            /* TOS timer model: the hardware timer ticks at 200 Hz, etv_timer
+               and the VBL queue run at 50 Hz (Tickcal = 20 ms).  In ATOS one
+               Timer C interrupt IS that 20 ms tick (tos_mfp_ticks advances 4
+               units of 1/200 s), so both owe exactly ONE call per tick.  The
+               first version called etv_timer four times per tick, which made
+               every program timer, evnt_timer and VDI tick_int run 4x fast. */
+            unsigned t=(unsigned)ticks+tos_tick_debt,j;
+            if(t>8u)t=8u;                      /* bounded: a stall is not a storm */
+            tos_tick_debt=0u;
             in_callbacks=1u;
             for(j=0;j<t;++j){
-                unsigned r;
-                for(r=0;r<4u;++r){
-                    uint32_t h=rd32((const uint8_t *)(uintptr_t)0x400u);
-                    if(h&&(h&1u)==0&&tos_code_plausible(h)&&
-                       h!=(uint32_t)(uintptr_t)asf_tos_just_rte)
-                        asf_tos_call_guest((void *)(uintptr_t)h);
-                }
+                uint32_t h=rd32((const uint8_t *)(uintptr_t)0x400u);
+                if(h&&(h&1u)==0&&tos_code_plausible(h)&&
+                   h!=(uint32_t)(uintptr_t)asf_tos_just_rte)
+                    asf_tos_call_guest((void *)(uintptr_t)h,20u);   /* tick = 20 ms */
                 /* Kolejka VBL: _vblqueue (0x456) wskazuje tablice adresow
                    zakonczona 0.  Handler w trybie nadzorcy, raz na tick (50 Hz).
                    Pointer queue tez moze lezec w TPA programu - stary warunek
@@ -244,13 +259,16 @@ static void tos_clock_tick(void)
                  if(tos_code_plausible(q)){
                     unsigned k;
                     for(k=0;k<8u;++k){
-                        uint32_t h=rd32((const uint8_t *)(uintptr_t)(q+4u*k));
-                        if(!h||(h&1u)||!tos_code_plausible(h))break;
-                        asf_tos_call_guest((void *)(uintptr_t)h);
+                        uint32_t h2=rd32((const uint8_t *)(uintptr_t)(q+4u*k));
+                        if(!h2||(h2&1u)||!tos_code_plausible(h2))break;
+                        asf_tos_call_guest((void *)(uintptr_t)h2,0u);
                     }
                  }}
             }
             in_callbacks=0u;
+        }else if(ticks&&tos_active){
+            unsigned d=(unsigned)tos_tick_debt+(unsigned)ticks;
+            tos_tick_debt=(uint8_t)(d>8u?8u:d);
         }
     }
     __asm__ volatile("move.w %0,%%sr"::"d"(saved_sr):"memory");
