@@ -12,14 +12,17 @@
         .globl  world_jump
 world_jump:
         move.l  4(%sp),%a0              /* entry point */
-        move.l  8(%sp),%a1              /* supervisor stack for the world */
-        /* Level 6 must be allowed: the world's own VBL/Timer handlers are what
-           drive its clock, and on real hardware a `stop #0x2000` inside EmuTOS
-           is woken by them.  Masking everything (0x2700) leaves it asleep
-           forever - measured, not guessed. */
+        /*
+         * No stack switch here.  `movea.l %a1,%sp` was where the exception
+         * appeared (the jsr after it was never executed - measured with a trace
+         * breakpoint), and the world sets its own stack in its second
+         * instruction (`lea _stktop,sp`), so switching here buys nothing and
+         * costs a fault path.
+         *
+         * Level 6 must stay open: the world's VBL/Timer handlers drive its
+         * clock and wake its `stop #0x2000`.
+         */
         move.w  #0x2000,%sr
-        movea.l %a1,%sp
-        movea.l %a0,%a0
         jsr     (%a0)                   /* never returns */
 1:      bra.s   1b
 

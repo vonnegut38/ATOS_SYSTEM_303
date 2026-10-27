@@ -318,3 +318,39 @@ i samo `jsr`.
 **Następny krok:** sprawdzić w debuggerze stan tuż przed `jsr` (A0/A1, SR, SP)
 i typ wyjątku (adres błędu w ramce), a potem — jeśli to address error —
 poprawić argumenty `world_jump`.
+
+
+## 13. Wyjątek na samym `jsr` do TT-RAM (2026-10-27)
+
+Po usunięciu przełączania stosu (świat i tak ustawia własny `lea _stktop,sp`)
+ramka pułapki pokazuje:
+
+```
+SP=0x3FED04   SR=0x2000   PC=0x000550A4
+```
+
+a `world_jump` to teraz:
+
+```
+5509c: move.l 4(sp),a0        ; entry = 0x03000830
+550a0: move.w #0x2000,sr
+550a4: jsr (a0)               ; ← TU powstaje wyjątek
+550a6: bras 550a6
+```
+
+Czyli **`jsr` pod adres 0x03000830 (TT-RAM, parzysty) kończy się wyjątkiem**,
+a kod świata nie wykonuje się w ogóle (breadcrumbs zera, `boot_stage=0`).
+
+**Dwie hipotezy do rozstrzygnięcia (kolejna sesja):**
+
+1. **TT-RAM nie jest wykonywalny** w stanie, w jakim maszynę zostawia ATOS
+   (BIOS mógł włączyć PMMU dla ścieżki bootu ROM — `boot/mmu_boot.c`).
+   Test: kazać pułapce leżeć pod adresem w TT i wywołać wyjątek — jeśli
+   wykonywanie z TT też faultuje, hipoteza potwierdzona.
+2. Sam mechanizm `jsr` jest w porządku, a problem jest w stanie stosu/kontekstu
+   w chwili skoku. Test: `jsr` do adresu w **kodzie jądra** (`world_trap`)
+   zamiast do świata — jeśli zadziała, mechanizm jest dobry.
+
+**Wniosek na teraz:** przejęcie maszyny dochodzi do ostatniej instrukcji
+(`jsr`), a świat nie wykonuje ani jednej instrukcji. Wszystko przed skokiem
+(loader, tablica, strona 0, wektory) jest sprawdzone i działa.
