@@ -154,11 +154,21 @@ pomija `internal_inquire` i sondowanie pojemności — bierze `atos_disk_info()`
 i od razu robi `atari_partition()`, więc cały skan AHDI i BPB zostaje EmuTOS-a.
 Build: `emutos.img` **220 808 B**.
 
-Do zrobienia: dysk dla testu `-DATOS_SELFTEST`. Tablica samo-hosta nie ma
-skąd czytać sektorów, więc potrzebny obraz AHDI+FAT12 zsyntetyzowany w kodzie
-(albo `.incbin` małego obrazka) — dopiero wtedy EmuTOS zamontuje C: i pokaże
-pulpit. Docelowo sektory czyta ATOS z pliku-obrazu, więc selftest to tylko
-stanowisko.
+Dysk dla selftestu: `bios/atos_selfdisk.c` **syntetyzuje** obraz w locie
+(sektor 0 = root AHDI z partycją BGM od sektora 2, dalej 720 KB FAT12: BPB,
+2×FAT, pusty katalog główny — bez AUTO). Zero binarnych blobów w repo, a cały
+skan partycji i FAT zostaje kodem EmuTOS. `emutos.img` **221 408 B**.
+
+**Stan po tym kroku:** świat startuje, ustawia `_memtop`/`_v_bas_ad`, montuje
+dysk (GEMDOS nie zgłasza błędu) i **zatrzymuje się w pętli oczekiwania na
+`_hz_200`** — procesor stoi na `cmp.l 0x4BA,d2 / bgt`, `_hz_200 = 0`. To jest
+dokładnie brak zegara: w selftest nikt nie woła `atos_tick()`, bo normalnie
+robi to ATOS z Timer C. Ekran jest pusty, bo świat czeka, zamiast rysować.
+
+Wniosek: warstwa maszyny jest kompletna poza **źródłem ticka**. W systemie
+docelowym daje je ATOS (Timer C → `tick()` z tablicy hosta); w selftest trzeba
+albo programować MFP Timer C (jak robi ATOS), albo wprost wołać `atos_tick`
+z pętli testowej.
 
 ### Kolejność (recenzja §6)
 

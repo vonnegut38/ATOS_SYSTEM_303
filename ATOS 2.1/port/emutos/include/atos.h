@@ -84,5 +84,10 @@ WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
    it, and report its geometry.  Called from bus_init()/disk_init_one(). */
 void atos_disk_init(void);
 LONG atos_disk_info(ULONG *blocks, ULONG *blocksize);
+#ifdef ATOS_SELFTEST
+/* Synthetic read-only disk for the standalone test (bios/atos_selfdisk.c). */
+WORD atos_selfdisk_read_sectors(ULONG lba, UWORD count, UBYTE *buffer);
+WORD atos_selfdisk_write_sectors(ULONG lba, UWORD count, UBYTE *buffer);
+#endif
 
 #endif /* ATOS_H */

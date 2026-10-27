@@ -18,6 +18,7 @@
 #include "emutos.h"
 #include "atos.h"
 
+
 #ifdef ATOS_SELFTEST
 
 /* ATOS leaves the ET4000 (VOFA) framebuffer at 0xC00000; the BIOS programs
@@ -52,7 +53,10 @@ atos_host_t atos_selfhost_table = {
     selfhost_flush,
     selfhost_set_color,
     selfhost_ikbd_read,
-    0				/* tick: published by the world at init */
+    0,				/* tick: published by the world at init */
+    atos_selfdisk_read_sectors,
+    atos_selfdisk_write_sectors,
+    1442UL			/* disk_sectors: 2 + 720 KB volume */
 };
 
 #endif /* ATOS_SELFTEST */
