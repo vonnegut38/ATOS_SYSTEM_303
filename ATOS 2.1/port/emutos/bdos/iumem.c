@@ -32,6 +32,21 @@ long ccfreeit;
 /*
  *  ffit - find first fit for requested memory in ospool
  */
+#ifdef ATOS_ROMWRITE_GUARD
+extern volatile ULONG atos_guard[8];
+extern volatile ULONG atos_ring[48];
+extern volatile ULONG atos_ring_n;
+#define FFIT_LOG(amt, ret) do { \
+    ULONG _i = atos_ring_n++ % 16u; \
+    atos_ring[_i*3+0] = (ULONG)(amt); \
+    atos_ring[_i*3+1] = (ULONG)(ret); \
+    atos_ring[_i*3+2] = (ret) ? (ULONG)((MD *)(ret))->m_start : 0ul; \
+    atos_guard[2] = (ULONG)(amt); \
+    atos_guard[5] = (ULONG)(ret); } while (0)
+#else
+#define FFIT_LOG(amt, ret) do { } while (0)
+#endif
+
 MD *ffit(long amount, MPB *mp)
 {
     MD *p, *q, *p1;     /* free list is composed of MD's */
@@ -70,6 +85,7 @@ MD *ffit(long amount, MPB *mp)
                 maxval = q->m_length;
 
         KDEBUG(("BDOS ffit: maxval=%ld\n",maxval));
+        FFIT_LOG(amount, (MD *)maxval);
         return (MD *)maxval;
     }
 
@@ -134,6 +150,7 @@ MD *ffit(long amount, MPB *mp)
     q->m_own = run;
 
     KDEBUG(("BDOS ffit: start=%p, length=%ld\n",q->m_start,q->m_length));
+    FFIT_LOG(amount, q);
     return q;
 }
 

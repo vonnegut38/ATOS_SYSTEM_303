@@ -173,10 +173,24 @@ Stany pośrednie są poprawne: `membot` = 0x10A2C, `memtop` = `phystop` =
 0x3FFFFF, a łańcuch MD w chwili pomiaru to **jeden blok**:
 `start=0x10A38, len=0x3EF5C7, own=0`, `m_link = NULL`.
 
-**Następny krok**: sprawdzić inicjalizację wolnej listy (`pmd` / `MPB.mp_mfl`,
-`minit`/`maddtop`) — wygląda na to, że lista jest pusta albo `pmd` nie jest
-tym, czym `ffit()` się spodziewa, i dlatego zapytanie „-1" (rozmiar) trafia
-z powrotem jako wskaźnik.
+**Wolna lista jest dobra** — `getmpb()` ustawia `mp_mfl = &themd` z
+`m_start = membot`, a pierścień wywołań alokatora (`atos_ring`, 16 wpisów)
+pokazuje w świecie tylko dwie alokacje i obie poprawne:
+
+```
+amount=0000000c  MD=0000048e  m_start=00010b00   <- 12 B, poprawnie
+amount=ffffffff  (zapytanie o rozmiar)            <- zwraca 0x3ef4f3
+```
+
+Czyli **basepage 0x00E00030 nie pochodzi z `alloc_tpa()`/`ffit()`** — alokator
+nie został w tym miejscu wywołany. Wskaźnik wchodzi do `init_pd_fields()`
+inną drogą: przez gałąź `Pexec`, która bierze `p = (PD *)tail` (wskaźnik od
+wywołującego).
+
+**Następny krok**: przechwycić wejście `xexec()`/`Pexec` (argumenty `mode`,
+`path`, `tail`) i sprawdzić, kto podaje `0x00E00030`. Pierścień `atos_ring`
+jest już w repo (pod `-DATOS_ROMWRITE_GUARD`), więc wystarczy dopisać tam
+kolejny rekord.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 

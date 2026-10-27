@@ -1,3 +1,43 @@
+--- a/bdos/iumem.c
++++ b/bdos/iumem.c
+@@ -32,6 +32,21 @@
+ /*
+  *  ffit - find first fit for requested memory in ospool
+  */
++#ifdef ATOS_ROMWRITE_GUARD
++extern volatile ULONG atos_guard[8];
++extern volatile ULONG atos_ring[48];
++extern volatile ULONG atos_ring_n;
++#define FFIT_LOG(amt, ret) do { \
++    ULONG _i = atos_ring_n++ % 16u; \
++    atos_ring[_i*3+0] = (ULONG)(amt); \
++    atos_ring[_i*3+1] = (ULONG)(ret); \
++    atos_ring[_i*3+2] = (ret) ? (ULONG)((MD *)(ret))->m_start : 0ul; \
++    atos_guard[2] = (ULONG)(amt); \
++    atos_guard[5] = (ULONG)(ret); } while (0)
++#else
++#define FFIT_LOG(amt, ret) do { } while (0)
++#endif
++
+ MD *ffit(long amount, MPB *mp)
+ {
+     MD *p, *q, *p1;     /* free list is composed of MD's */
+@@ -70,6 +85,7 @@
+                 maxval = q->m_length;
+ 
+         KDEBUG(("BDOS ffit: maxval=%ld\n",maxval));
++        FFIT_LOG(amount, (MD *)maxval);
+         return (MD *)maxval;
+     }
+ 
+@@ -134,6 +150,7 @@
+     q->m_own = run;
+ 
+     KDEBUG(("BDOS ffit: start=%p, length=%ld\n",q->m_start,q->m_length));
++    FFIT_LOG(amount, q);
+     return q;
+ }
+ 
 --- a/bios/atos_selfdisk.c
 +++ b/bios/atos_selfdisk.c
 @@ -0,0 +1,126 @@
@@ -277,7 +317,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,285 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -394,7 +434,10 @@
 +
 +#ifdef ATOS_ROMWRITE_GUARD
 +/* Diagnostic counterpart of the guard in util/memset.S: dest, caller, size. */
-+volatile ULONG atos_guard[4];
++volatile ULONG atos_guard[8];
++/* Ring buffer of allocator calls: amount, descriptor, m_start (16 entries). */
++volatile ULONG atos_ring[48];
++volatile ULONG atos_ring_n;
 +#endif
 +
 +#ifdef ATOS_SELFTEST

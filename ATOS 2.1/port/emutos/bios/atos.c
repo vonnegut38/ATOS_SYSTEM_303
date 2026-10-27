@@ -114,7 +114,10 @@ void atos_machine_detect(void)
 
 #ifdef ATOS_ROMWRITE_GUARD
 /* Diagnostic counterpart of the guard in util/memset.S: dest, caller, size. */
-volatile ULONG atos_guard[4];
+volatile ULONG atos_guard[8];
+/* Ring buffer of allocator calls: amount, descriptor, m_start (16 entries). */
+volatile ULONG atos_ring[48];
+volatile ULONG atos_ring_n;
 #endif
 
 #ifdef ATOS_SELFTEST
