@@ -106,7 +106,7 @@ static void build_sector(ULONG lba, UBYTE *buf)
     }
 }
 
-WORD atos_selfdisk_read_sectors(ULONG lba, UWORD count, UBYTE *buffer)
+LONG atos_selfdisk_read_sectors(ULONG lba, ULONG count, UBYTE *buffer)
 {
     while (count--) {
         if (lba >= IMAGE_SECTORS)
@@ -117,7 +117,7 @@ WORD atos_selfdisk_read_sectors(ULONG lba, UWORD count, UBYTE *buffer)
     return E_OK;
 }
 
-WORD atos_selfdisk_write_sectors(ULONG lba, UWORD count, UBYTE *buffer)
+LONG atos_selfdisk_write_sectors(ULONG lba, ULONG count, UBYTE *buffer)
 {
     (void)lba; (void)count; (void)buffer;
     return EWRPRO;				/* read-only test volume */

@@ -8,6 +8,7 @@
 _atos_selftick_isr:
         movem.l %d0-%d1/%a0-%a1,-(%sp)
         bclr    #5,0xfffffa11           /* clear the timer C in-service bit */
-        jsr     _atos_tick
+        jsr     _atos_tick_isr
+        jsr     _atos_ticks_consume
         movem.l (%sp)+,%d0-%d1/%a0-%a1
         rte

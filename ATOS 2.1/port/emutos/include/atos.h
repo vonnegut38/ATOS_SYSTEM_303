@@ -5,9 +5,13 @@
  * DMA.  Everything below VDI/AES/GEMDOS asks the ATOS host through this table
  * instead of touching hardware.  The table is the ONLY coupling between the
  * two: ATOS links the world image separately (EmuTOS is built -mshort, the
- * kernel is not), so the interface uses fixed-width types only and is
- * versioned - never a plain `int`, never a struct layout that depends on the
- * compiler's idea of int.
+ * kernel is not).
+ *
+ * ABI RULE, and the reason it is written down here: every function in this
+ * table takes and returns ULONG/LONG/pointers only.  A WORD/UWORD argument
+ * would be pushed as 2 bytes by the -mshort world and read as 4 by the kernel
+ * ABI, so `count` and `buffer` would be fetched from shifted stack slots.  No
+ * `int`, no `short`, no enum in this table - ever.
  *
  * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
  */
@@ -16,50 +20,71 @@
 
 #include "emutos.h"
 
-#define ATOS_HOST_VERSION 1
+#define ATOS_HOST_VERSION 2
 
 typedef struct atos_host {
-    UWORD version;              /* ATOS_HOST_VERSION */
-    /* The world's screen: ATOS-allocated memory, the world never programs a
-       video chip.  Geometry is fixed at world start; resizing the ATOS window
-       is a compositor scale, not a mode change. */
-    UWORD hz_rez;               /* 640 for the mono world */
-    UWORD vt_rez;               /* 400 */
-    UWORD planes;               /* 1 = mono, 4 = ST low ... */
+    ULONG version;              /* ATOS_HOST_VERSION */
+
+    /* ---- screen (host -> world) ---------------------------------------- */
+    /* ATOS-owned memory; the world never programs a video chip.  Geometry is
+       fixed when the world starts; resizing the ATOS window is a compositor
+       scale, not a mode change. */
+    ULONG hz_rez;               /* 640 for the mono world */
+    ULONG vt_rez;               /* 400 */
+    ULONG planes;               /* 1 = mono, 4 = ST low ... */
     UBYTE *screen;              /* framebuffer base = v_bas_ad */
-    ULONG ram_bytes;            /* memory the world may use (GEMDOS pool) */
-    /* Called after the world wrote to the framebuffer. */
-    void (*flush)(void);
-    /* Palette writes (XBIOS Setcolor/Setpalette) go to the window. */
-    void (*set_color)(UWORD index, UWORD rgb);
+
+    /* ---- memory map (host -> world) ------------------------------------ */
+    /* The world does not own the machine's RAM: ATOS hands it two blocks.
+       st_base is the ST-RAM block EmuTOS may use as "ST-RAM" (screen, DMA
+       buffers, Mxalloc(...,0)); tt_base is the alt-RAM block that holds the
+       world image and its TT pool.  Either size may be 0 (no such block). */
+    ULONG st_base;
+    ULONG st_size;
+    ULONG tt_base;
+    ULONG tt_size;
+
+    /* ---- output (world -> host) ---------------------------------------- */
+    void (*flush)(void);        /* framebuffer changed */
+    void (*set_color)(ULONG index, ULONG rgb);   /* palette -> window */
     /* Input: raw IKBD bytes, exactly what the ACIA would deliver, so the
-       world's own IKBD parser, kbdvec and mousevec all keep working. */
-    WORD (*ikbd_read)(UBYTE *buffer, WORD max);
-    /* The world publishes its tick entry here once it is initialized; ATOS
-       calls it from Timer C (50 Hz).  Host -> world direction, the only field
-       the world writes. */
-    void (*tick)(void);
-    /* Sector I/O for the world's C: drive.  The world never touches ACSI/IDE:
-       ATOS reads and writes the sectors of a disk image (or a real volume) and
-       the world's BDOS sees an ordinary block device.  count is in 512-byte
-       sectors, the buffer must hold count*512 bytes; both return 0 on success
-       or a GEMDOS error (EREADF/EWRPRO/EINVFN). */
-    WORD (*read_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
-    WORD (*write_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
-    ULONG disk_sectors;         /* size of the world's disk in 512-byte sectors */
+       world's own IKBD parser, kbdvec and mousevec keep working.  Returns the
+       number of bytes stored (0 = nothing pending). */
+    LONG (*ikbd_read)(UBYTE *buffer, ULONG max);
+
+    /* Sector I/O for the world's C: drive.  count is in 512-byte sectors, the
+       buffer must hold count*512 bytes.  Returns 0 or a GEMDOS error
+       (EREADF/EWRPRO/EINVFN). */
+    LONG (*read_sectors)(ULONG lba, ULONG count, UBYTE *buffer);
+    LONG (*write_sectors)(ULONG lba, ULONG count, UBYTE *buffer);
+    ULONG disk_sectors;
+
+    /* ---- clock: host -> world ------------------------------------------ */
+    /* ATOS never calls into the world from its own interrupt context.  Its
+       Timer C ISR only increments pending_ticks (an atomic long add); the
+       world consumes them in its own context, so the VBL queue and etv_timer
+       never run while the world is parked and page 0 belongs to ATOS. */
+    ULONG pending_ticks;        /* +1 per host tick (50 Hz) */
+
+    /* ---- diagnostics: world -> host ------------------------------------ */
+    /* One memory read tells you whether the desktop is alive or stuck. */
+    ULONG boot_stage;           /* 0=reset 1=machine layer 2=bios 3=gemdos 4=aes 5=desktop */
+    ULONG ticks_taken;          /* ticks the world actually consumed */
+    ULONG vdi_calls;            /* VDI dispatches */
+    ULONG vdi_opcode;           /* last VDI opcode */
+    ULONG aes_calls;            /* AES dispatches */
 } atos_host_t;
 
 /*
  * Where the host puts its table.  A fixed address instead of an entry-point
  * argument: the world image is loaded by ATOS, and a fixed slot means no
- * handshake, no ABI negotiation and no "who calls init first" question.  The
- * address sits in ATOS TT-RAM, outside every world image, and is part of the
- * loader contract (documented in docs/TOSBOX-PLAN-20261025.md).
+ * handshake and no "who calls init first" question.  The address sits in ATOS
+ * TT-RAM, outside every world image, and is part of the loader contract
+ * (docs/TOSBOX-PLAN-20261025.md).
  */
 #define ATOS_HOST_ADDR 0x03F00000UL
-/* The address is overridable so a self-contained test build can point at a
-   table compiled into the image (ATOS_SELFTEST, see bios/atos_selfhost.c). */
-/* The object itself (normally the one ATOS puts at ATOS_HOST_ADDR). */
+/* Overridable so a self-contained test build can point at a table compiled
+   into the image (ATOS_SELFTEST, see bios/atos_selfhost.c). */
 #ifndef ATOS_HOST_OBJ
 #define ATOS_HOST_OBJ (*(atos_host_t *)(ATOS_HOST_ADDR))
 #endif
@@ -76,20 +101,25 @@ void atos_screen_init_mode(void);
 void atos_screen_init_address(void);
 /* machine layer (bios/machine.c takes the MACHINE_ATOS branch) */
 void atos_machine_detect(void);
-/* one 50 Hz host tick; called by ATOS Timer C, never by EmuTOS itself */
-void atos_tick(void);
+/* Tick plumbing.  atos_tick_isr() is what a host interrupt handler may call:
+   it only counts.  atos_ticks_consume() runs the world's VBL/etv work and must
+   be called in the world's own context (with page 0 and VBR belonging to the
+   world), with a bound on catch-up. */
+void atos_tick_isr(void);
+void atos_ticks_consume(void);
 /* sector I/O hook for the world's block layer (disk.c) */
-WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
+LONG atos_rw(ULONG rw, ULONG sector, ULONG count, UBYTE *buffer);
 /* Mark the world's disk unit (ACSI 0 = unit 2) so EmuTOS's partition scan sees
    it, and report its geometry.  Called from bus_init()/disk_init_one(). */
 void atos_disk_init(void);
 LONG atos_disk_info(ULONG *blocks, ULONG *blocksize);
 #ifdef ATOS_SELFTEST
-/* Test-only: MFP-driven tick source and the synthetic read-only disk. */
+/* Test-only: tick source, Shifter setup and the synthetic read-only disk. */
 void atos_selfhost_start_tick(void);
+void atos_selfhost_init(void);
 void atos_selftick_isr(void);
-WORD atos_selfdisk_read_sectors(ULONG lba, UWORD count, UBYTE *buffer);
-WORD atos_selfdisk_write_sectors(ULONG lba, UWORD count, UBYTE *buffer);
+LONG atos_selfdisk_read_sectors(ULONG lba, ULONG count, UBYTE *buffer);
+LONG atos_selfdisk_write_sectors(ULONG lba, ULONG count, UBYTE *buffer);
 #endif
 
 #endif /* ATOS_H */
