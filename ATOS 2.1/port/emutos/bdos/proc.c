@@ -495,6 +495,16 @@ static UBYTE *alloc_tpa(ULONG flags,LONG needed,LONG *avail)
     if (st_ram_available) {
         *avail = st_ram_size;
         md = ffit(st_ram_size, &pmd);
+        /*
+         * ffit() may refuse the request even though the size query said it
+         * fits: it rounds the amount up to the allocation alignment, so a
+         * request for the exact maximum can round past the block.  Without
+         * this check the NULL is dereferenced and Pexec gets a random address
+         * as the new basepage (that is how the world ended up clearing 256
+         * bytes inside the ROM and panicking).
+         */
+        if (md == NULL)
+            return NULL;
         return md->m_start;
     }
 

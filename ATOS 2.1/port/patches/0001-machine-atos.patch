@@ -49,6 +49,25 @@
      return q;
  }
  
+--- a/bdos/proc.c
++++ b/bdos/proc.c
+@@ -495,6 +495,16 @@
+     if (st_ram_available) {
+         *avail = st_ram_size;
+         md = ffit(st_ram_size, &pmd);
++        /*
++         * ffit() may refuse the request even though the size query said it
++         * fits: it rounds the amount up to the allocation alignment, so a
++         * request for the exact maximum can round past the block.  Without
++         * this check the NULL is dereferenced and Pexec gets a random address
++         * as the new basepage (that is how the world ended up clearing 256
++         * bytes inside the ROM and panicking).
++         */
++        if (md == NULL)
++            return NULL;
+         return md->m_start;
+     }
+ 
 --- a/bios/atos_selfdisk.c
 +++ b/bios/atos_selfdisk.c
 @@ -0,0 +1,126 @@
@@ -328,7 +347,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,296 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -428,13 +447,15 @@
 +    atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
 +    atos_selfhost_init();		/* fill the table before anything reads it */
 +#endif
-+    /* phystop is the LAST valid ST-RAM byte, not the first one past it: the
-+       ROM start code takes it as the initial stack pointer and reads from it
-+       immediately.  With 4 MB and phystop = 0x400000 that read lands outside
-+       RAM and the boot dies on a bus error. */
-+    phystop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size - 1u);
++    /* phystop is the EXCLUSIVE end of ST-RAM - that is EmuTOS's convention
++       (with CONF_STRAM_SIZE, memory.S puts the constant straight into
++       _phystop) and it matters: getmpb() derives the TPA length as
++       memtop - membot, and ffit() rounds a request up to 2/4 bytes.  An odd
++       length makes the "largest block" request round past the block, ffit()
++       returns NULL and alloc_tpa() dereferences it. */
++    phystop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size);
 +    if (atos_host->tt_size != 0) {
-+        ramtop = (UBYTE *)(ULONG)(atos_host->tt_base + atos_host->tt_size - 1u);
++        ramtop = (UBYTE *)(ULONG)(atos_host->tt_base + atos_host->tt_size);
 +        ramvalid = RAMVALID_MAGIC;
 +    } else {
 +        ramtop = NULL;

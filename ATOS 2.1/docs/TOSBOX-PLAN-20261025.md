@@ -166,11 +166,26 @@ i bez sprawdzenia woła `return md->m_start;`. Odczyt spod `m_start` w NULL
 (offset 4) zwraca śmieć — akurat `0x00E00030`. Pexec bierze to jako basepage,
 `init_pd_fields()` czyści 256 B pod adresem w ROM-ie → bus error → panika.
 
-**Dwa kroki naprawy:**
-1. `alloc_tpa()` musi sprawdzać `md == NULL` (zwrócić NULL → `ENSMEM`).
-2. Znaleźć, czemu `ffit()` zwraca NULL na żądanie równe największemu wolnemu
-   blokowi — to jest właściwy błąd, a NULL-check go tylko ujawni jako
-   „brak pamięci" zamiast paniki.
+**Przyczyna `NULL` i naprawa (2026-10-27):**
+
+`ffit()` zaokrągla żądanie w górę do alignmentu (`amount = (amount +
+malloc_align) & ~malloc_align`), a `alloc_tpa()` żąda dokładnie
+`ffit(-1)` = największego wolnego bloku. Jeśli długość bloku jest
+**nieparzysta**, zaokrąglenie wychodzi o 2 bajty ponad blok → `ffit()`
+zwraca NULL → `alloc_tpa()` dereferencjonuje NULL.
+
+Nieparzysta długość brała się z mojego `phystop = st_base + st_size - 1`.
+EmuTOS trzyma `phystop` jako **koniec rozłączny** (przy `CONF_STRAM_SIZE`
+`memory.S` wpisuje stałą wprost do `_phystop`), a `getmpb()` liczy
+`m_length = memtop - membot`. Poprawki:
+
+1. `phystop = st_base + st_size` (rozłączny koniec), to samo dla `ramtop`,
+2. `alloc_tpa()` sprawdza `md == NULL` i zwraca NULL zamiast dereferencji
+   (defensywnie — żeby taki błąd był „brak pamięci", nie paniką).
+
+**Wynik:** świat wchodzi na pulpit. Bufor ekranu: **0,4642 bieli** przy
+0,4786 w referencji, różnica **9 098 px (3,55 %)** — czyli pulpit EmuTOS
+narysowany na naszym ekranie. Zrzuty: `atos2-tools/shots/rom/world-desk.*`.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 

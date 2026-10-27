@@ -97,13 +97,15 @@ void atos_machine_detect(void)
     atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
     atos_selfhost_init();		/* fill the table before anything reads it */
 #endif
-    /* phystop is the LAST valid ST-RAM byte, not the first one past it: the
-       ROM start code takes it as the initial stack pointer and reads from it
-       immediately.  With 4 MB and phystop = 0x400000 that read lands outside
-       RAM and the boot dies on a bus error. */
-    phystop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size - 1u);
+    /* phystop is the EXCLUSIVE end of ST-RAM - that is EmuTOS's convention
+       (with CONF_STRAM_SIZE, memory.S puts the constant straight into
+       _phystop) and it matters: getmpb() derives the TPA length as
+       memtop - membot, and ffit() rounds a request up to 2/4 bytes.  An odd
+       length makes the "largest block" request round past the block, ffit()
+       returns NULL and alloc_tpa() dereferences it. */
+    phystop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size);
     if (atos_host->tt_size != 0) {
-        ramtop = (UBYTE *)(ULONG)(atos_host->tt_base + atos_host->tt_size - 1u);
+        ramtop = (UBYTE *)(ULONG)(atos_host->tt_base + atos_host->tt_size);
         ramvalid = RAMVALID_MAGIC;
     } else {
         ramtop = NULL;
