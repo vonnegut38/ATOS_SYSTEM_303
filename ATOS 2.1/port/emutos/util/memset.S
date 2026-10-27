@@ -59,6 +59,17 @@ _memset:
 // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
 // and we do not read the stack args any more.
 memset:
+#ifdef ATOS_MEMSET_TRACE
+        /* Record the last 8 memset() calls (dest, caller, size) in RAM.  No
+           skipping and no stack changes: the code below runs exactly as
+           before, so whatever faults faults for the real reason, and the ring
+           shows the calls that led to it. */
+        move.l   a0,_memset_ring+0
+        move.l   4(sp),d1
+        move.l   d1,_memset_ring+4
+        move.l   d0,_memset_ring+8
+        addq.l   #1,_memset_ring_n
+#endif
 #ifdef ATOS_ROMWRITE_GUARD
         /* Diagnostic (find a memset that would write into ROM): record the
            call and skip it instead of faulting, so the boot can continue and

@@ -149,6 +149,29 @@ nie EmuTOS-a.
 Poprawka: `move.l (sp)+,d7` przed `rts` w `guard_bad`. Po niej pomiary
 alokatora i `Pexec` trzeba powtórzyć — dopiero wtedy będą coś znaczyć.
 
+### 2026-10-27: przyczyna paniki świata (nieintruzyjny ślad)
+
+Po naprawie strażnika (stos!) pomiary są spójne. Ślad `memset` (zapis
+ostatniego wywołania do RAM, **bez** pomijania zapisu i bez zmian stosu) i ślad
+`ffit` pokazują:
+
+```
+ostatni ffit (wejście): amount=0x003EF49B  mp=&pmd  mp_mfl=0x496C  (4. wywołanie)
+ostatni ffit (wyjście): MD=0x00000000  m_start=0x00000000      <- ffit zwrócił NULL
+ostatni memset         : dest=0x00E00030  caller=0x00E12E16  size=0x100
+```
+
+Czyli: `alloc_tpa()` robi `md = ffit(st_ram_size, &pmd)`, dostaje **NULL**
+i bez sprawdzenia woła `return md->m_start;`. Odczyt spod `m_start` w NULL
+(offset 4) zwraca śmieć — akurat `0x00E00030`. Pexec bierze to jako basepage,
+`init_pd_fields()` czyści 256 B pod adresem w ROM-ie → bus error → panika.
+
+**Dwa kroki naprawy:**
+1. `alloc_tpa()` musi sprawdzać `md == NULL` (zwrócić NULL → `ENSMEM`).
+2. Znaleźć, czemu `ffit()` zwraca NULL na żądanie równe największemu wolnemu
+   blokowi — to jest właściwy błąd, a NULL-check go tylko ujawni jako
+   „brak pamięci" zamiast paniki.
+
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
 Recenzja (`TOSBOX-WNIOSKI-20261027.md`, porównanie zrzutów piksel po pikselu)

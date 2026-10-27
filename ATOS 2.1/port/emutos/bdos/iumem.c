@@ -49,6 +49,15 @@ extern volatile ULONG atos_ring_n;
 
 MD *ffit(long amount, MPB *mp)
 {
+#ifdef ATOS_MEMSET_TRACE
+    {
+        extern volatile ULONG ffit_trace[4];
+        ffit_trace[0] = (ULONG)amount;
+        ffit_trace[1] = (ULONG)mp;
+        ffit_trace[2] = (mp && (ULONG)mp < 0x00400000ul) ? (ULONG)mp->mp_mfl : 0xdeadbeeful;
+        ffit_trace[3] = ffit_trace[3] + 1ul;
+    }
+#endif
     MD *p, *q, *p1;     /* free list is composed of MD's */
     LONG maxval;
 

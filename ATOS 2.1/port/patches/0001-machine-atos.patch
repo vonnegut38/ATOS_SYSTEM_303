@@ -1,6 +1,6 @@
 --- a/bdos/iumem.c
 +++ b/bdos/iumem.c
-@@ -32,6 +32,21 @@
+@@ -32,8 +32,32 @@
  /*
   *  ffit - find first fit for requested memory in ospool
   */
@@ -21,8 +21,19 @@
 +
  MD *ffit(long amount, MPB *mp)
  {
++#ifdef ATOS_MEMSET_TRACE
++    {
++        extern volatile ULONG ffit_trace[4];
++        ffit_trace[0] = (ULONG)amount;
++        ffit_trace[1] = (ULONG)mp;
++        ffit_trace[2] = (mp && (ULONG)mp < 0x00400000ul) ? (ULONG)mp->mp_mfl : 0xdeadbeeful;
++        ffit_trace[3] = ffit_trace[3] + 1ul;
++    }
++#endif
      MD *p, *q, *p1;     /* free list is composed of MD's */
-@@ -70,6 +85,7 @@
+     LONG maxval;
+ 
+@@ -70,6 +94,7 @@
                  maxval = q->m_length;
  
          KDEBUG(("BDOS ffit: maxval=%ld\n",maxval));
@@ -30,7 +41,7 @@
          return (MD *)maxval;
      }
  
-@@ -134,6 +150,7 @@
+@@ -134,6 +159,7 @@
      q->m_own = run;
  
      KDEBUG(("BDOS ffit: start=%p, length=%ld\n",q->m_start,q->m_length));
@@ -317,7 +328,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,294 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -431,6 +442,15 @@
 +    }
 +    atos_host->boot_stage = 1;
 +}
++
++#ifdef ATOS_MEMSET_TRACE
++/* memset trace, see util/memset.S (dest, caller, size of the last 8 calls). */
++volatile ULONG memset_ring[8*9];
++volatile ULONG memset_ring_n;
++/* Last ffit() call: amount, mp, mp->mp_mfl (if mp looks valid), counter. */
++volatile ULONG ffit_trace[4];
++volatile ULONG ffit_ret[2];	/* last successful return: MD*, MD->m_start */
++#endif
 +
 +#ifdef ATOS_ROMWRITE_GUARD
 +/* Diagnostic counterpart of the guard in util/memset.S: dest, caller, size. */
@@ -974,10 +994,21 @@
               dsp.c dsp2.S \
 --- a/util/memset.S
 +++ b/util/memset.S
-@@ -59,6 +59,26 @@
+@@ -59,6 +59,37 @@
  // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
  // and we do not read the stack args any more.
  memset:
++#ifdef ATOS_MEMSET_TRACE
++        /* Record the last 8 memset() calls (dest, caller, size) in RAM.  No
++           skipping and no stack changes: the code below runs exactly as
++           before, so whatever faults faults for the real reason, and the ring
++           shows the calls that led to it. */
++        move.l   a0,_memset_ring+0
++        move.l   4(sp),d1
++        move.l   d1,_memset_ring+4
++        move.l   d0,_memset_ring+8
++        addq.l   #1,_memset_ring_n
++#endif
 +#ifdef ATOS_ROMWRITE_GUARD
 +        /* Diagnostic (find a memset that would write into ROM): record the
 +           call and skip it instead of faulting, so the boot can continue and

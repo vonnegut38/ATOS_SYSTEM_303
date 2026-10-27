@@ -112,6 +112,15 @@ void atos_machine_detect(void)
     atos_host->boot_stage = 1;
 }
 
+#ifdef ATOS_MEMSET_TRACE
+/* memset trace, see util/memset.S (dest, caller, size of the last 8 calls). */
+volatile ULONG memset_ring[8*9];
+volatile ULONG memset_ring_n;
+/* Last ffit() call: amount, mp, mp->mp_mfl (if mp looks valid), counter. */
+volatile ULONG ffit_trace[4];
+volatile ULONG ffit_ret[2];	/* last successful return: MD*, MD->m_start */
+#endif
+
 #ifdef ATOS_ROMWRITE_GUARD
 /* Diagnostic counterpart of the guard in util/memset.S: dest, caller, size. */
 volatile ULONG atos_guard[8];
