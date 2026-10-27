@@ -187,6 +187,23 @@ staje), ale świat **pada natychmiast** — bufor ekranu pozostaje pusty,
 emulator nie odpowiada na `screenshot`. Czyli skok działa, ale pierwsze
 instrukcje świata nie przechodzą.
 
-**Następny krok:** breakpoint na `0x03000830` i przejście krok po kroku przez
-`_main`/`_boot` — sprawdzić, czego świat oczekuje od maszyny po przejęciu
-(MFP, VBR, strona 0, `_stktop`), i porównać z tym, co dostaje.
+**Kolejne pomiary i poprawki:**
+
+1. breakpoint na `0x03000830` **trafia** — świat zaczyna wykonywać swój kod
+   (`bra.w` do `0x0300084E`), czyli skok i przejęcie działają;
+2. poprawka: `SR=0x2000` zamiast `0x2700` przy skoku — z zamaskowanymi
+   przerwaniami maszyna `stop`-owała na zawsze;
+3. obraz świata musi być **RAM-TOS** (`-DTARGET_PRG`), nie ROM: build ROM
+   lądował w pętli BIOS-u (`PC=0x00E00208`);
+4. poprawka: **strona 0 przed skokiem** dostaje pułapkę (wszystkie wektory →
+   `bra.s *` pod `0x3F00`), bo dotąd błąd w pierwszych instrukcjach świata
+   obsługiwał handler ATOS-a i znikał w pętli BIOS-u.
+
+**Stan po tych poprawkach:** świat nadal nie dochodzi do swojej warstwy
+maszyny (`boot_stage = 0`), a CPU zatrzymuje się w `stop #0x2700` wewnątrz
+obrazu jądra (`PC=0x0002067C`, `USP=0x0117C8F4`). Czyli maszyna jest
+zatrzymana, a nie „cicho psuta".
+
+**Następny krok:** przejście krok po kroku pierwszych ~40 instrukcji świata
+(technika breakpointu na `0x03000830` jest sprawdzona) i porównanie tego, co
+świat dostaje, z tym, czego oczekuje.

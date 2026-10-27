@@ -154,6 +154,23 @@ int world_enter(void)
     for (i = 0; i < sizeof atos_page0; ++i)
         atos_page0[i] = p0[i];
 
+    /*
+     * Page 0 still holds ATOS's exception vectors.  Until the world installs
+     * its own (vecs_init runs later), any fault in the first instructions is
+     * handled by an ATOS handler that jumps into the BIOS ROM error loop -
+     * measured: PC ended at 0x00E00208 and the world never reached its machine
+     * layer.  Pointing every vector at a self-loop makes the failure visible
+     * in the debugger instead of hiding it in the BIOS.
+     */
+    {
+        uint32_t *vec = (uint32_t *)0;
+        /* 0x3F00 sits in the world's reserved low area, below its .low_stram
+           and above the BIOS's variables: a safe place for a trap stub. */
+        *((volatile uint16_t *)(uintptr_t)0x3F00u) = 0x60FEu;	/* bra.s * */
+        for (i = 0; i < 0x100u; ++i)
+            vec[i] = 0x3F00u;
+    }
+
     world_jump((void *)(uintptr_t)g_world_entry,
                (void *)(uintptr_t)(WORLD_TEXT_ADDR + g_world_image_size - 16u));
     return 0;				/* not reached */
