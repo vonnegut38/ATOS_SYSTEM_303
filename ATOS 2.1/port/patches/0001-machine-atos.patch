@@ -924,3 +924,28 @@
               lisa.c lisa2.S \
               delay.c delayasm.S sd.c memory2.c bootparams.c scsi.c nova.c \
               dsp.c dsp2.S \
+--- a/util/memset.S
++++ b/util/memset.S
+@@ -59,6 +59,22 @@
+ // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
+ // and we do not read the stack args any more.
+ memset:
++#ifdef ATOS_ROMWRITE_GUARD
++        /* Diagnostic (find a memset that would write into ROM): record the
++           call and skip it instead of faulting, so the boot can continue and
++           the caller is known.  Off in product builds. */
++        cmpa.l   #0xe00000,a0
++        bcc.s    guard_bad
++        cmp.l    #0x01000000,d0
++        bls.s    guard_end
++guard_bad:
++        move.l   a0,_atos_guard+0      /* destination */
++        move.l   4(sp),_atos_guard+4   /* return address = the caller */
++        move.l   d0,_atos_guard+8      /* size */
++        move.l   a0,d0
++        rts
++guard_end:
++#endif
+         move.l   a0,d1
+         btst     #0,d1
+         jeq      even

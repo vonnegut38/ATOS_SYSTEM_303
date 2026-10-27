@@ -137,10 +137,25 @@ czekanie na klawisz) i ramki `_dopanic`, a `_dopanic` sam próbuje pisać pod
 ten sam adres. `v_bas_ad` i baza Shiftera zgadzają się (`0x3F8000`), więc to
 nie ścieżka ekranu.
 
-**Następny krok**: znaleźć wywołanie `memset` z adresem w ROM-ie. Ramka
-`proc_stk` ma tylko 16 słów (68000 zapisuje SR/PC/adres/rozkaz), więc trzeba
-albo breakpointu ustawionego *przed* startem (emulacja dochodzi tam w <1 s),
-albo warunku na `A0 >= $e00000` w `_memset`.
+**Przyczyna znaleziona** — strażnik w `util/memset.S` (pod
+`-DATOS_ROMWRITE_GUARD`) zapisuje wywołanie i pomija zapis:
+
+```
+dest   = 0x00E00030   <- ROM, tuż za nagłówkiem OS
+caller = 0x00E12DEC   <- obj/proc.o (bdos/proc.c)
+size   = 0x00000100   <- 256 = sizeof(PD)
+```
+
+`caller` to `init_pd_fields()` z `bdos/proc.c`: `bzero(p, sizeof(PD))` — czyli
+**Pexec tworzy basepage procesu pod adresem w ROM-ie**. Źródłem jest
+`alloc_tpa()` (proc.c:220) — zwrócił `0x00E00030`.
+
+`membot` liczy się z `__end_os_stram` = `0x101DC` (RAM, poprawnie), więc winny
+jest krok wcześniej: `alloc_tpa`/`_pbot` albo `p_hitpa`. To jest teraz jedyny
+podejrzany — i to on trzyma świat na kolanach.
+
+**Następny krok**: przeczytać `_pbot` (0x43E) i `p_hitpa` w działającym świecie,
+potem ślad `alloc_tpa` do źródła adresu.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
