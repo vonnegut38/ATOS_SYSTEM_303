@@ -198,6 +198,31 @@ Czyli w tej konfiguracji świat jest **bardziej funkcjonalny niż goła
 referencja**. Porównanie 1:1 wymaga tej samej konfiguracji dysków po obu
 stronach — do zrobienia, gdy referencja dostanie ten sam obraz dysku.
 
+### 2026-10-27: loader świata w jądrze — pierwsza połowa działa
+
+`system/world.c` + hook w `system/kernel_main.c` (jądro, nie BIOS!). Pomiary
+z żywego ATOS-a (TF536, 64 MB TT-RAM, obraz `SYSTEM/WORLD.IMG`):
+
+```
+stage        = 3                  <- tabela + obraz gotowe
+image size   = 261278 B
+entry        = 0x00E00030         <- z nagłówka obrazu (offset 4)
+0x03000000   = 60 2e 02 06 00 e0 00 30   <- obraz NAPRAWDĘ leży w TT-RAM
+0x03F00000   = version 2, tt_size 0x3FC9E  <- tablica hosta wypełniona
+```
+
+Czyli ATOS potrafi: wypełnić tablicę hosta pod stałym adresem i wczytać obraz
+świata do TT-RAM przez własny czytnik FAT (`kfat_load_path`).
+
+**Co jeszcze nie jest zrobione — i wymaga decyzji, nie kodu:**
+- obraz jest zbudowany jako **ROM** (entry `0xE00030`). Do wątku potrzebny jest
+  obraz, którego kod i dane leżą w TT-RAM, a sysvary i strona 0 w niskim RAM
+  (świat ma własną stronę 0). To jest otwarta **mapa pamięci świata**
+  (recenzja §3.4) — najpierw projekt, potem linker,
+- skok: strona 0 + VBR + przełączanie kontekstu,
+- wywłaszczanie z Timer C (`pending_ticks` już po stronie świata),
+- prezentacja bufora w oknie WM.
+
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
 Recenzja (`TOSBOX-WNIOSKI-20261027.md`, porównanie zrzutów piksel po pikselu)

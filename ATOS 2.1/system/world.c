@@ -26,6 +26,7 @@
 /* acsi_read_sector() and friends live in include/system.h; the kernel build
    already has -Iinclude. */
 #include "system.h"
+#include "kernel_fat.h"
 
 /* Fixed addresses of the contract. */
 #define WORLD_TABLE_ADDR   0x03F00000u
@@ -111,14 +112,37 @@ static void world_table_build(void)
  */
 int world_load(const char *name)
 {
-    (void)name;
+    static const char default_name[] = "\\SYSTEM\\WORLD.IMG";
+    const char *path = name ? name : default_name;
+    world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
+    uint32_t size = 0;
+    enum fat_file_state st;
+
     g_world_entry = 0;
     g_world_image_size = 0;
     g_world_load_stage = 0;
     world_table_build();
-    /* The sector copy itself needs the FAT reader from loader/tos.c, which
-       speaks to a whole catalog entry (acsi_id, clusters, ...).  Until that is
-       wired this returns "not ready" instead of pretending to have loaded. */
-    g_world_load_stage = 2;
+
+    /* The kernel already speaks FAT (kfat_load_path); the loader only has to
+       name a destination.  The image is copied verbatim - interpreting it is
+       the world's business. */
+    st = kfat_load_path(path, (void *)(uintptr_t)WORLD_IMAGE_ADDR,
+                        WORLD_IMAGE_MAX, &size);
+    if (st != FAT_FILE_FOUND || size < 8u) {
+        g_world_load_stage = 2;		/* table ready, image missing */
+        return -1;
+    }
+
+    g_world_image_size = size;
+    t->tt_size = size;
+    /* Atari RAM image header: BRA + version + entry point as a big-endian
+       long at offset 4.  The loader does not validate the machine code - it
+       only records where to jump. */
+    {
+        const uint8_t *hdr = (const uint8_t *)(uintptr_t)WORLD_IMAGE_ADDR;
+        g_world_entry = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
+                        ((uint32_t)hdr[6] << 8) | (uint32_t)hdr[7];
+    }
+    g_world_load_stage = 3;
     return 0;
 }

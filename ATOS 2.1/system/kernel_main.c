@@ -5,6 +5,7 @@
 #include "kernel_module.h"
 #include "kernel_block.h"
 #include "kernel_fat.h"
+#include "world.h"
 #include "kernel_partition.h"
 #include "kernel_vfs.h"
 #include "kernel_proc.h"
@@ -651,6 +652,12 @@ void kernel_main(const boot_handoff_t *h)
           boot_show(96u,"LOADING DESKTOP.APP");
           int32_t desktop_rc=kernel_spawn_user_async("\\SYSTEM\\APP\\DESKTOP.APP","","\\",&kernel_desktop_pid);
           if(desktop_rc<0){kernel_desktop_pid=0u;kernel_desktop_report(desktop_rc,1);}}
+         /* Prepare the TOS world: fill its host table and copy the image into
+            TT-RAM.  Starting it (own page 0, VBR, preemption) is the next
+            step; this only proves the loader can reach both.  Skipped when the
+            machine has no TT-RAM to put the image in. */
+         if(runtime_handoff.tt_ram_bytes>=8u*1024u*1024u)
+             (void)world_load(0);
          fb=kgfx_framebuffer(&pitch,&bpp);
 #if CONFIG_TOS
          if(fb){tos_vdi_set_surface(fb,pitch);lm_wr32((void *)(uintptr_t)0x44Eu,(uint32_t)(uintptr_t)fb);}
