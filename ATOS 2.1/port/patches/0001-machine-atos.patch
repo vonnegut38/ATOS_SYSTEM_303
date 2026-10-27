@@ -974,7 +974,7 @@
               dsp.c dsp2.S \
 --- a/util/memset.S
 +++ b/util/memset.S
-@@ -59,6 +59,22 @@
+@@ -59,6 +59,26 @@
  // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
  // and we do not read the stack args any more.
  memset:
@@ -991,6 +991,10 @@
 +        move.l   4(sp),_atos_guard+4   /* return address = the caller */
 +        move.l   d0,_atos_guard+8      /* size */
 +        move.l   a0,d0
++        /* the saved d7 must be popped: both callers push it before reaching
++           this label, and an unbalanced stack shifts every later call's
++           arguments by one long (that bug cost a whole debugging round). */
++        move.l   (sp)+,d7
 +        rts
 +guard_end:
 +#endif

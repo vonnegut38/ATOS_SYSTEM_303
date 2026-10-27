@@ -137,76 +137,17 @@ czekanie na klawisz) i ramki `_dopanic`, a `_dopanic` sam próbuje pisać pod
 ten sam adres. `v_bas_ad` i baza Shiftera zgadzają się (`0x3F8000`), więc to
 nie ścieżka ekranu.
 
-**Przyczyna znaleziona** — strażnik w `util/memset.S` (pod
-`-DATOS_ROMWRITE_GUARD`) zapisuje wywołanie i pomija zapis:
+**UWAGA: wcześniejsze wnioski z tego rozdziału były artefaktem instrumentacji.**
 
-```
-dest   = 0x00E00030   <- ROM, tuż za nagłówkiem OS
-caller = 0x00E12DEC   <- obj/proc.o (bdos/proc.c)
-size   = 0x00000100   <- 256 = sizeof(PD)
-```
+Strażnik w `util/memset.S` robił `rts` z etykiety `memset`, nie zdejmując
+odłożonego `d7` — a oba wejścia (`_memset` i `_bzero_nobuiltin`) odkładają
+`d7` przed skokiem. Skutek: **stos przesunięty o 4 bajty**, więc każde kolejne
+wywołanie czytało argumenty o jeden long dalej. Stąd brały się „basepage
+0x00E00030", „mp = rozmiar" i panika w `_ffit` — to były objawy mojego błędu,
+nie EmuTOS-a.
 
-`caller` to `init_pd_fields()` z `bdos/proc.c`: `bzero(p, sizeof(PD))` — czyli
-**Pexec tworzy basepage procesu pod adresem w ROM-ie**. Źródłem jest
-`alloc_tpa()` (proc.c:220) — zwrócił `0x00E00030`.
-
-`membot` liczy się z `__end_os_stram` = `0x101DC` (RAM, poprawnie), więc winny
-jest krok wcześniej: `alloc_tpa`/`_pbot` albo `p_hitpa`. To jest teraz jedyny
-podejrzany — i to on trzyma świat na kolanach.
-
-**Ślad doprowadzony do alokatora** (instrumentacja `proc.c`, build
-diagnostyczny):
-
-```
-dest(memset)   00E00030
-p(basepage)    00E00030   <- init_pd_fields dostaje ten wskaźnik
-caller(init)   00E130B4
-md(ffit)       003EF5B7   <- "deskryptor" zwrócony przez ffit
-md->m_start    00E00030
-```
-
-`0x003EF5B7` to **rozmiar** największego wolnego bloku (4 126 391 B), a nie
-wskaźnik do deskryptora. Czyli `ffit()` zwraca wartość, którą `alloc_tpa()`
-traktuje jako `MD *`, i `md->m_start` czyta śmieci (0xE00030 = wejście ROM).
-
-Stany pośrednie są poprawne: `membot` = 0x10A2C, `memtop` = `phystop` =
-0x3FFFFF, a łańcuch MD w chwili pomiaru to **jeden blok**:
-`start=0x10A38, len=0x3EF5C7, own=0`, `m_link = NULL`.
-
-**Wolna lista jest dobra** — `getmpb()` ustawia `mp_mfl = &themd` z
-`m_start = membot`, a pierścień wywołań alokatora (`atos_ring`, 16 wpisów)
-pokazuje w świecie tylko dwie alokacje i obie poprawne:
-
-```
-amount=0000000c  MD=0000048e  m_start=00010b00   <- 12 B, poprawnie
-amount=ffffffff  (zapytanie o rozmiar)            <- zwraca 0x3ef4f3
-```
-
-Czyli **basepage 0x00E00030 nie pochodzi z `alloc_tpa()`/`ffit()`** — alokator
-nie został w tym miejscu wywołany. Wskaźnik wchodzi do `init_pd_fields()`
-inną drogą: przez gałąź `Pexec`, która bierze `p = (PD *)tail` (wskaźnik od
-wywołującego).
-
-**Pomiar 2026-10-27 (po dodaniu pierścienia Pexec):**
-
-```
-pmd: mp_mfl=00004A18 (link=0, start=0x10C10, len=0x3EF3EF)  <- lista wolna OK
-     mp_mal=0000048E                                        <- 1 blok 12 B
-has_alt_ram=0, pmdalt=0 (pusty)                             <- TT-RAM nie istnieje
-run=0x4244 (poprawny PD),  _hz_200=2641 (zegar chodzi)
-xexec: 1 wywołanie, mode=7, tail=0x0F80
-PC paniki: 0x00E125EC = _ffit + 0x6E   <- panika jest WEWNĄTRZ ffit
-```
-
-Czyli lista wolna jest zdrowa, a `ffit()` i tak pada — co znaczy, że psuje się
-*dopiero w wywołaniu, które faultuje*, a moje pierścienie logują tylko
-**powroty** (`FFIT_LOG` na `return`), więc faultujące wywołanie nie zostawia
-śladu.
-
-**Następny krok**: logować **wejście** `ffit()` (`mp`, `amount`) do pierścienia
-wpisywanego przed pierwszym odczytem `mp->mp_mfl`. Wtedy faultujące wywołanie
-będzie widoczne wraz z argumentami — i będzie wiadomo, czy `mp` jest złe,
-czy link w łańcuchu.
+Poprawka: `move.l (sp)+,d7` przed `rts` w `guard_bad`. Po niej pomiary
+alokatora i `Pexec` trzeba powtórzyć — dopiero wtedy będą coś znaczyć.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 

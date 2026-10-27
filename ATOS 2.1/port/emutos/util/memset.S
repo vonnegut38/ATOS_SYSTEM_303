@@ -72,6 +72,10 @@ guard_bad:
         move.l   4(sp),_atos_guard+4   /* return address = the caller */
         move.l   d0,_atos_guard+8      /* size */
         move.l   a0,d0
+        /* the saved d7 must be popped: both callers push it before reaching
+           this label, and an unbalanced stack shifts every later call's
+           arguments by one long (that bug cost a whole debugging round). */
+        move.l   (sp)+,d7
         rts
 guard_end:
 #endif
