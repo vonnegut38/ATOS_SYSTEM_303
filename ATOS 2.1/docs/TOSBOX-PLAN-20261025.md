@@ -103,6 +103,40 @@ Konsekwencje zapisane jako decyzje:
   (`bios/atos.c`, `bios/machine.c`, `bios/screen.c`, `include/atos.h`,
   `include/config.h`, `Makefile`), zweryfikowany na czystym klonie.
 
+### Recenzja 2026-10-27: poprawki i nowe stanowisko
+
+Recenzja (`TOSBOX-WNIOSKI-20261027.md`, porównanie zrzutów piksel po pikselu)
+wykazała, że „dowód obrazkowy" i „Timer C nie dochodzi" były błędami mojego
+testu, nie sprzętu. Wdrożone:
+
+- **ABI tablicy hosta v2**: wyłącznie `ULONG`/`LONG`/wskaźniki. Świat jest
+  `-mshort`, więc `UWORD`-owy argument leci na stos jako 2 bajty, a jądro
+  czyta 4 — `read_sectors` brałby `count`/`buffer` z przesuniętych miejsc.
+- **Ticki**: `atos_tick_isr()` tylko liczy `pending_ticks`; `atos_ticks_consume()`
+  robi VBL/etv/IKBD w kontekście świata, z limitem 50 i semaforem `vblsem`
+  (dekrement/przywrocenie jak w `bios/vectors.S`).
+- **Mapa pamięci**: `st_base/st_size`, `tt_base/tt_size`. `phystop` =
+  **ostatni** bajt bloku ST (wcześniej „pierwszy za", więc ROM start brał
+  `0x400000` jako initial SSP i czytał poza RAM → bus error).
+- **Nowe stanowisko**: obraz **256k ROM**, zwykły ST mono, bez TF536 i VOFA;
+  ekran = bufor w ST-RAM (`0x3F8000`), Shifter wskazuje na niego, więc zrzut
+  pokazuje dokładnie świat. Timer C z `IERB|=0x20` **i** `IMRB|=0x20`
+  (brak IERB tłumaczy `IPRB/ISRB=0`), preskaler /200, `TCDR=246`, nibble
+  Timera D nietknięte. Tablica samo-hosta w `.bss` (RAM, nie `const` w ROM).
+- **Narzędzia**: `atos2-tools/scenario_world_rom.py` (zrzut + `savebin` +
+  liczniki z tablicy), `fb2png.py` (1bpp→PNG), `cmp_fb.py` (porównanie
+  liczbowe: piksele różne, udział bieli).
+
+**Baseline (referencja, niezmodyfikowany EmuTOS 256k, ta sama konfiguracja):**
+pulpit wchodzi — `docs/screenshots/ref-emutos-desktop-st-mono.png`,
+udział bieli **0,4786**, 0 różnic wobec siebie.
+
+**Świat w tej samej konfiguracji:** udział bieli **0,0000**, 122 526 px różnicy
+(47,86 %) — czyli nic nie narysował. W logu: `Bus Error writing at address
+$e0012e, PC=$e0bf8a` = `_memset+0x58` — coś czyści pamięć pod adresem w ROM-ie.
+To następny konkretny błąd do znalezienia; konfiguracja jest dobra, bo
+referencja w niej wchodzi.
+
 ### Pierwsze uruchomienie świata (2026-10-26)
 
 Zbudowany świat (`-DTARGET_PRG -DMACHINE_ATOS -DATOS_SELFTEST
