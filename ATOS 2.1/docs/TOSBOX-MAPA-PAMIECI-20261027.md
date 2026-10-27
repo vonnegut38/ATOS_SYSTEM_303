@@ -85,6 +85,37 @@ dwie sekcje wyjściowe z różnymi `>region` i zachowanym `ASSERT` na
 4. **Co ze stanem świata przy braku TT-RAM** — odmowa startu (jak dziś)
    czy degradacja do trybu pełnoekranowego?
 
+## 6a. Stan wdrożenia (2026-10-27)
+
+Zrobione i sprawdzone:
+
+1. **Linker dwuczęściowy** (`-DMACHINE_ATOS_THREAD` w `emutos.ld`): nowy region
+   `worldtt : ORIGIN = 0x03000000` i aliasy `REGION_READ_ONLY`/`_READ_WRITE`
+   wskazują na TT. Mapy pokazują dokładnie to, co zakłada projekt:
+
+   | sekcja | adres |
+   |---|---|
+   | `.first_stram` (sysvary) | `0x00000000` |
+   | `.low_stram` | `0x00000800` (do `0x1940`) |
+   | `.stack` | `0x03000000` |
+   | `.text` | `0x03000800` |
+   | `.bss` | `0x0304049E` |
+
+   `__low_stram_end = 0x1940` (mieści się w limicie 32 KB), `__end_os_stram =
+   0x1940` (czyli `membot` świata).
+
+2. **Loader w jądrze** (`system/world.c`): ładuje plik przez `kfat_load_path`
+   do TT-RAM, zeruje okno niskiego BSS (`0x800–0x8000`), czyta `entry`
+   z nagłówka i wypełnia tablicę hosta. Zmierzone w żywym ATOS-ie:
+   `stage=3`, `entry=0x03000830`, tablica: `version=2`, ekran 32 000 B,
+   `tt_base=0x03000800`.
+
+**Do domknięcia:** dokładny offset payloadu. Obraz z `make 256` ma nagłówek
+ROM (BRA + wersja + dane + kod od offsetu `0x30`), a loader zakłada 8-bajtowy
+nagłówek PRG. Trzeba albo zbudować obraz celem `TARGET_PRG`, albo odczytać
+offset z nagłówka — to jedna iteracja, ale wymaga decyzji, który format jest
+formatem świata.
+
 ## 7. Kolejność wdrożenia
 
 1. Zdecydować punkty z §6.

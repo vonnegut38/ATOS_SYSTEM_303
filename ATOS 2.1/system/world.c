@@ -28,10 +28,15 @@
 #include "system.h"
 #include "kernel_fat.h"
 
+
 /* Fixed addresses of the contract. */
 #define WORLD_TABLE_ADDR   0x03F00000u
 #define WORLD_IMAGE_ADDR   0x03000000u
 #define WORLD_IMAGE_MAX    (4u * 1024u * 1024u)
+/* Link base of the world's TT part (`.text` in the MACHINE_ATOS_THREAD link).
+   The image is a PRG-style blob: 8-byte header (BRA, version, entry) followed
+   by the payload that belongs exactly here. */
+#define WORLD_TEXT_ADDR    0x03000800u
 
 /* Screen buffer the world draws into.  In the final design this is a WM
    surface; here it is a static buffer so the loader can be tested alone. */
@@ -133,15 +138,39 @@ int world_load(const char *name)
         return -1;
     }
 
-    g_world_image_size = size;
-    t->tt_size = size;
-    /* Atari RAM image header: BRA + version + entry point as a big-endian
-       long at offset 4.  The loader does not validate the machine code - it
-       only records where to jump. */
+    /*
+     * The image is a PRG-style blob: 8-byte header (BRA, version, entry, base)
+     * followed by the payload, which belongs at `base` - for the thread build
+     * that is 0x03000800 in TT-RAM (see docs/TOSBOX-MAPA-PAMIECI-20261027.md).
+     * The file is staged at WORLD_IMAGE_ADDR and then moved to its base, so the
+     * header itself never lands in the linked code.
+     */
     {
         const uint8_t *hdr = (const uint8_t *)(uintptr_t)WORLD_IMAGE_ADDR;
-        g_world_entry = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
-                        ((uint32_t)hdr[6] << 8) | (uint32_t)hdr[7];
+        uint32_t entry = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
+                         ((uint32_t)hdr[6] << 8) | (uint32_t)hdr[7];
+        uint32_t base = WORLD_TEXT_ADDR;
+        uint32_t payload = size - 8u;
+
+        g_world_image_size = payload;
+        g_world_entry = entry;
+        if (base == 0u || base + payload > WORLD_IMAGE_ADDR + WORLD_IMAGE_MAX)
+            return -1;			/* not a thread image */
+        t->tt_base = base;
+        t->tt_size = payload;
+        {
+            uint8_t *dst = (uint8_t *)(uintptr_t)base;
+            const uint8_t *src = hdr + 8;
+            uint32_t n = payload;
+            while (n--)
+                *dst++ = *src++;
+        }
+        /* The low part of the world (sysvars below 0x800 are page 0, the rest
+           is .low_stram BSS) is not in the file: zero the BSS window the linker
+           guarantees to stay below 32 KB.  ATOS keeps nothing there - see the
+           memory map document. */
+        { extern void *memset(void *, int, unsigned long);
+          memset((void *)(uintptr_t)0x800u, 0, 0x8000u - 0x800u); }
     }
     g_world_load_stage = 3;
     return 0;

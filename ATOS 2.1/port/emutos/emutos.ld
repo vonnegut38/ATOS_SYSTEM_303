@@ -50,6 +50,14 @@ MEMORY
 #if CONF_WITH_STATIC_ALT_RAM
     altram : ORIGIN = STATIC_ALT_RAM_ADDRESS, LENGTH = 1M
 #endif
+#ifdef MACHINE_ATOS_THREAD
+    /* The world runs as an ATOS thread: its code and variable space live in
+       TT-RAM (the kernel owns the low 550 KB), while the fixed-address parts
+       (sysvars below 0x800, .low_stram below 0x8000, __end_os_stram) must stay
+       in low ST-RAM because TOS software and EmuTOS itself use absolute
+       addresses there.  See docs/TOSBOX-MAPA-PAMIECI-20261027.md. */
+    worldtt : ORIGIN = 0x03000000, LENGTH = 16M
+#endif
 }
 
 /* Region used as read/write memory */
@@ -60,12 +68,18 @@ REGION_ALIAS("REGION_RAM", stram)
 #endif
 
 /* Regions used by EmuTOS sections */
-#if EMUTOS_LIVES_IN_RAM
+#ifdef MACHINE_ATOS_THREAD
+/* The world is an ATOS thread: code and variables in TT-RAM, the fixed
+   absolute parts (sysvars, .low_stram, __end_os_stram) in low ST-RAM. */
+REGION_ALIAS("REGION_READ_ONLY", worldtt)
+REGION_ALIAS("REGION_READ_WRITE", worldtt)
+#elif EMUTOS_LIVES_IN_RAM
 REGION_ALIAS("REGION_READ_ONLY", REGION_RAM)
+REGION_ALIAS("REGION_READ_WRITE", REGION_RAM)
 #else
 REGION_ALIAS("REGION_READ_ONLY", rom)
-#endif
 REGION_ALIAS("REGION_READ_WRITE", REGION_RAM)
+#endif
 
 SECTIONS
 {
