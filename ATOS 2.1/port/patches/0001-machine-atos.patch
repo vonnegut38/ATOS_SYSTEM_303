@@ -61,7 +61,7 @@
 +#endif /* ATOS_SELFTEST */
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,205 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -81,6 +81,7 @@
 +#include "biosdefs.h"
 +#include "ikbd.h"
 +#include "gemerror.h"
++#include "disk.h"
 +
 +/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
 +   sysvar lives in bios/lineavars.S. */
@@ -198,6 +199,35 @@
 +}
 +
 +/*
++ * atos_disk_init - the world's disk is unit 2 (ACSI 0)
++ *
++ * EmuTOS numbers physical units per bus: 0-1 floppies, 2-9 ACSI, 10-17 SCSI,
++ * 18-25 IDE.  With CONF_WITH_ACSI=0 the bus code is gone, so the ATOS build
++ * reuses the ACSI numbering for the host disk and marks the unit here; the
++ * partition scan then reads sector 0 through atos_rw() like any other disk.
++ */
++void atos_disk_init(void)
++{
++    if (atos_host->disk_sectors == 0)
++        return;			/* no disk: the world boots without C: */
++    units[2].valid = 1;
++    units[2].size = atos_host->disk_sectors;
++    units[2].psshift = 9;	/* 512-byte sectors */
++    units[2].last_access = 0;
++    units[2].features = 0;
++    units[2].status = 0;
++}
++
++LONG atos_disk_info(ULONG *blocks, ULONG *blocksize)
++{
++    if (atos_host->disk_sectors == 0)
++        return EINVFN;
++    *blocks = atos_host->disk_sectors;
++    *blocksize = 512;
++    return E_OK;
++}
++
++/*
 + * atos_tick - one ATOS tick (50 Hz) for the world
 + *
 + * Mirrors what bios/vectors.S does on real hardware, without the MFP:
@@ -261,6 +291,82 @@
      __asm__ volatile
      (
          "move.l  %0,a0\n\t"         /* a0 = ROM */
+--- a/bios/disk.c
++++ b/bios/disk.c
+@@ -13,6 +13,9 @@
+ /*#define ENABLE_KDEBUG*/
+ 
+ #include "emutos.h"
++#ifdef MACHINE_ATOS
++#include "atos.h"
++#endif
+ #include "gemerror.h"
+ #include "disk.h"
+ #include "asm.h"
+@@ -114,6 +117,9 @@
+ #if CONF_WITH_ACSI
+     0, 1, 2, 3, 4, 5, 6, 7,             /* ACSI */
+ #endif
++#ifdef MACHINE_ATOS
++    0,                                  /* ACSI 0: the host disk of the world */
++#endif
+ #if CONF_WITH_SDMMC
+     24, 25, 26, 27, 28, 29, 30, 31      /* SD/MMC */
+ #endif
+@@ -223,6 +229,20 @@
+             return;
+         }
+ 
++#ifdef MACHINE_ATOS
++        /* The host already told us everything: no INQUIRE, no capacity probe.
++           atari_partition() below still runs, over atos_rw(). */
++        if (atos_disk_info(&blocks, &blocksize) != E_OK)
++            return;
++        device_flags = 0;
++        punit->valid = 1;
++        punit->size = blocks;
++        punit->psshift = 9;
++        punit->last_access = 0;
++        punit->status = 0;
++        atari_partition(unit, devices_available);
++        return;
++#endif
+         /* only use internal driver for disks that respond to INQUIRE */
+         rc = internal_inquire(unit, NULL, &device_flags, productname, sizeof productname);
+         if (rc) {
+@@ -395,6 +415,10 @@
+     MAYBE_UNUSED(reldev);
+ 
+     /* hardware access to device */
++#ifdef MACHINE_ATOS
++    if (bus == ACSI_BUS)
++        return MEDIANOCHANGE;	/* the host disk never changes media */
++#endif
+     switch(bus) {
+ #if CONF_WITH_ACSI
+     case ACSI_BUS:
+@@ -1128,6 +1152,10 @@
+     reldev = major - bus * DEVICES_PER_BUS;
+ 
+     /* hardware access to device */
++#ifdef MACHINE_ATOS
++    if (bus == ACSI_BUS)
++        return atos_disk_info(blocks, blocksize);
++#endif
+     switch(bus) {
+ #if CONF_WITH_ACSI
+     case ACSI_BUS:
+@@ -1200,6 +1228,10 @@
+     rw &= ~RW_NOBYTESWAP;
+ 
+     /* hardware access to device */
++#ifdef MACHINE_ATOS
++    if (bus == ACSI_BUS)
++        return atos_rw(rw, sector, count, buf);
++#endif
+     switch(bus) {
+ #if CONF_WITH_ACSI
+     case ACSI_BUS:
 --- a/bios/machine.c
 +++ b/bios/machine.c
 @@ -13,6 +13,9 @@
@@ -328,7 +434,7 @@
  #endif
 --- a/include/atos.h
 +++ b/include/atos.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,88 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -377,6 +483,7 @@
 +       or a GEMDOS error (EREADF/EWRPRO/EINVFN). */
 +    WORD (*read_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
 +    WORD (*write_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
++    ULONG disk_sectors;         /* size of the world's disk in 512-byte sectors */
 +} atos_host_t;
 +
 +/*
@@ -410,6 +517,10 @@
 +void atos_tick(void);
 +/* sector I/O hook for the world's block layer (disk.c) */
 +WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
++/* Mark the world's disk unit (ACSI 0 = unit 2) so EmuTOS's partition scan sees
++   it, and report its geometry.  Called from bus_init()/disk_init_one(). */
++void atos_disk_init(void);
++LONG atos_disk_info(ULONG *blocks, ULONG *blocksize);
 +
 +#endif /* ATOS_H */
 --- a/include/config.h

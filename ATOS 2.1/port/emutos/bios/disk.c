@@ -13,6 +13,9 @@
 /*#define ENABLE_KDEBUG*/
 
 #include "emutos.h"
+#ifdef MACHINE_ATOS
+#include "atos.h"
+#endif
 #include "gemerror.h"
 #include "disk.h"
 #include "asm.h"
@@ -113,6 +116,9 @@ static const int majors[] =
 #endif
 #if CONF_WITH_ACSI
     0, 1, 2, 3, 4, 5, 6, 7,             /* ACSI */
+#endif
+#ifdef MACHINE_ATOS
+    0,                                  /* ACSI 0: the host disk of the world */
 #endif
 #if CONF_WITH_SDMMC
     24, 25, 26, 27, 28, 29, 30, 31      /* SD/MMC */
@@ -223,6 +229,20 @@ static void disk_init_one(UWORD unit,LONG *devices_available)
             return;
         }
 
+#ifdef MACHINE_ATOS
+        /* The host already told us everything: no INQUIRE, no capacity probe.
+           atari_partition() below still runs, over atos_rw(). */
+        if (atos_disk_info(&blocks, &blocksize) != E_OK)
+            return;
+        device_flags = 0;
+        punit->valid = 1;
+        punit->size = blocks;
+        punit->psshift = 9;
+        punit->last_access = 0;
+        punit->status = 0;
+        atari_partition(unit, devices_available);
+        return;
+#endif
         /* only use internal driver for disks that respond to INQUIRE */
         rc = internal_inquire(unit, NULL, &device_flags, productname, sizeof productname);
         if (rc) {
@@ -395,6 +415,10 @@ LONG disk_mediach(UWORD unit)
     MAYBE_UNUSED(reldev);
 
     /* hardware access to device */
+#ifdef MACHINE_ATOS
+    if (bus == ACSI_BUS)
+        return MEDIANOCHANGE;	/* the host disk never changes media */
+#endif
     switch(bus) {
 #if CONF_WITH_ACSI
     case ACSI_BUS:
@@ -1128,6 +1152,10 @@ LONG disk_get_capacity(UWORD unit, ULONG *blocks, ULONG *blocksize)
     reldev = major - bus * DEVICES_PER_BUS;
 
     /* hardware access to device */
+#ifdef MACHINE_ATOS
+    if (bus == ACSI_BUS)
+        return atos_disk_info(blocks, blocksize);
+#endif
     switch(bus) {
 #if CONF_WITH_ACSI
     case ACSI_BUS:
@@ -1200,6 +1228,10 @@ LONG disk_rw(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
     rw &= ~RW_NOBYTESWAP;
 
     /* hardware access to device */
+#ifdef MACHINE_ATOS
+    if (bus == ACSI_BUS)
+        return atos_rw(rw, sector, count, buf);
+#endif
     switch(bus) {
 #if CONF_WITH_ACSI
     case ACSI_BUS:

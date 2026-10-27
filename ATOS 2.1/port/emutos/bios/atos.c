@@ -17,6 +17,7 @@
 #include "biosdefs.h"
 #include "ikbd.h"
 #include "gemerror.h"
+#include "disk.h"
 
 /* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
    sysvar lives in bios/lineavars.S. */
@@ -131,6 +132,35 @@ WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer)
         return atos_host->write_sectors(sector, count, buffer);
     }
     return EINVFN;
+}
+
+/*
+ * atos_disk_init - the world's disk is unit 2 (ACSI 0)
+ *
+ * EmuTOS numbers physical units per bus: 0-1 floppies, 2-9 ACSI, 10-17 SCSI,
+ * 18-25 IDE.  With CONF_WITH_ACSI=0 the bus code is gone, so the ATOS build
+ * reuses the ACSI numbering for the host disk and marks the unit here; the
+ * partition scan then reads sector 0 through atos_rw() like any other disk.
+ */
+void atos_disk_init(void)
+{
+    if (atos_host->disk_sectors == 0)
+        return;			/* no disk: the world boots without C: */
+    units[2].valid = 1;
+    units[2].size = atos_host->disk_sectors;
+    units[2].psshift = 9;	/* 512-byte sectors */
+    units[2].last_access = 0;
+    units[2].features = 0;
+    units[2].status = 0;
+}
+
+LONG atos_disk_info(ULONG *blocks, ULONG *blocksize)
+{
+    if (atos_host->disk_sectors == 0)
+        return EINVFN;
+    *blocks = atos_host->disk_sectors;
+    *blocksize = 512;
+    return E_OK;
 }
 
 /*

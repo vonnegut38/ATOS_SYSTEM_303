@@ -144,12 +144,21 @@ był inny i już go nie ma.
 Czyli EmuTOS przeszedł inicjalizację na naszym „sprzęcie" i zatrzymuje się
 dokładnie tam, gdzie kończy się warstwa maszyny: nie ma z czego wystartować.
 
-**Dysk — API dodane, podłączenie jeszcze nie:** `atos_host_t` ma
-`read_sectors`/`write_sectors` (512 B, `count` sektorów, buf), a `bios/atos.c`
-ma `atos_rw(rw, sector, count, buf)` zwracające kody GEMDOS. Podłączenie do
-EmuTOS: `bios/disk.c:1177` (`disk_rw()`, `switch(bus)`) + enumeracja jednostki
-w `blkdev_hdv_init()` i tablica `units[]` (dla `MACHINE_ATOS` najlepiej
-pożyczyć numerację ACSI 2–9, bo `CONF_WITH_ACSI=0`).
+**Dysk — podłączony (2026-10-26):** `atos_host_t` ma `read_sectors`/
+`write_sectors` (512 B, `count` sektorów) + `disk_sectors`, a `bios/atos.c`
+`atos_rw()`, `atos_disk_init()` i `atos_disk_info()`. W `bios/disk.c` świat
+pożycza numerację ACSI: `majors[]` dostaje `0`, `bus_init()` woła
+`atos_disk_init()` (jednostka 2 = ACSI 0), `disk_rw`/`disk_get_capacity`/
+`disk_mediach` mają gałąź `MACHINE_ATOS`, a `disk_init_one()` dla świata
+pomija `internal_inquire` i sondowanie pojemności — bierze `atos_disk_info()`
+i od razu robi `atari_partition()`, więc cały skan AHDI i BPB zostaje EmuTOS-a.
+Build: `emutos.img` **220 808 B**.
+
+Do zrobienia: dysk dla testu `-DATOS_SELFTEST`. Tablica samo-hosta nie ma
+skąd czytać sektorów, więc potrzebny obraz AHDI+FAT12 zsyntetyzowany w kodzie
+(albo `.incbin` małego obrazka) — dopiero wtedy EmuTOS zamontuje C: i pokaże
+pulpit. Docelowo sektory czyta ATOS z pliku-obrazu, więc selftest to tylko
+stanowisko.
 
 ### Kolejność (recenzja §6)
 

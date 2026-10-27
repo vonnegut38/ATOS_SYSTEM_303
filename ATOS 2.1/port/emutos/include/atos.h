@@ -46,6 +46,7 @@ typedef struct atos_host {
        or a GEMDOS error (EREADF/EWRPRO/EINVFN). */
     WORD (*read_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
     WORD (*write_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
+    ULONG disk_sectors;         /* size of the world's disk in 512-byte sectors */
 } atos_host_t;
 
 /*
@@ -79,5 +80,9 @@ void atos_machine_detect(void);
 void atos_tick(void);
 /* sector I/O hook for the world's block layer (disk.c) */
 WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
+/* Mark the world's disk unit (ACSI 0 = unit 2) so EmuTOS's partition scan sees
+   it, and report its geometry.  Called from bus_init()/disk_init_one(). */
+void atos_disk_init(void);
+LONG atos_disk_info(ULONG *blocks, ULONG *blocksize);
 
 #endif /* ATOS_H */
