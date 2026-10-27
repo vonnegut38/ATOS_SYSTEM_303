@@ -171,3 +171,22 @@ Zmierzone:
 4. Skok: strona 0 + VBR + stos, powrót przez ten sam mechanizm co persona.
 5. Timer C: `pending_ticks` → konsumpcja w wątku.
 6. Okno: `host->screen` = powierzchnia okna WM, `flush()` = odświeżenie okna.
+
+
+## 8. Skok do świata — stan (2026-10-27)
+
+`world_enter()` (`system/world.c` + `system/world_jump.S`) jest podpięte pod
+znacznik pliku `\SYSTEM\WORLD.GO`, żeby nie psuć normalnego bootu ATOS-a:
+
+- kopiuje stronę 0 ATOS-a (2 KB) do `atos_page0`,
+- ustawia `SR=0x2700`, stos = szczyt obrazu świata w TT,
+- skacze na `entry` (0x03000830).
+
+**Pomiar:** przejęcie **następuje** (ATOS przestaje odpowiadać, `hz_200`
+staje), ale świat **pada natychmiast** — bufor ekranu pozostaje pusty,
+emulator nie odpowiada na `screenshot`. Czyli skok działa, ale pierwsze
+instrukcje świata nie przechodzą.
+
+**Następny krok:** breakpoint na `0x03000830` i przejście krok po kroku przez
+`_main`/`_boot` — sprawdzić, czego świat oczekuje od maszyny po przejęciu
+(MFP, VBR, strona 0, `_stktop`), i porównać z tym, co dostaje.

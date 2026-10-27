@@ -660,7 +660,15 @@ void kernel_main(const boot_handoff_t *h)
             Without TT-RAM the world is refused (its image cannot live in the
             ST pool), so there is nothing to prepare. */
          g_world_tt_bytes=runtime_handoff.tt_ram_bytes;
-         (void)world_load(0);		/* refuses internally without TT-RAM */
+         /* Refuses internally without TT-RAM.  Jumping into the world means
+            the kernel is gone, so it only happens when the user asks for it
+            with a marker file: install \SYSTEM\WORLD.GO to try it. */
+         if(world_load(0)==0)
+         {
+             uint32_t go_size=0;uint8_t go_attr=0;
+             if(kfat_stat_path("\\SYSTEM\\WORLD.GO",&go_size,&go_attr)==FAT_FILE_FOUND)
+                 (void)world_enter();
+         }
          fb=kgfx_framebuffer(&pitch,&bpp);
 #if CONFIG_TOS
          if(fb){tos_vdi_set_surface(fb,pitch);lm_wr32((void *)(uintptr_t)0x44Eu,(uint32_t)(uintptr_t)fb);}

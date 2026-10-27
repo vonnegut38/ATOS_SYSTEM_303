@@ -131,6 +131,34 @@ static void world_table_build(void)
  * file that holds the payload, `entry` is where its first instruction is.
  * The kernel only copies sectors - it does not interpret the image.
  */
+/* ATOS page 0, saved while the world owns it (2 KB: vectors + TOS sysvars). */
+static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
+
+extern void world_jump(void *entry, void *stack);
+
+/*
+ * world_enter - hand the machine over to the world.
+ *
+ * Page 0 is copied aside first: the world installs its own vectors and sysvars
+ * there and there is no way back yet.  The stack is the top of the world's TT
+ * image, which the link guarantees to be inside its own block.
+ */
+int world_enter(void)
+{
+    uint32_t i;
+    uint8_t *p0 = (uint8_t *)0;
+
+    if (g_world_load_stage != 3u || g_world_entry == 0u)
+        return -1;			/* nothing loaded: refuse to jump */
+
+    for (i = 0; i < sizeof atos_page0; ++i)
+        atos_page0[i] = p0[i];
+
+    world_jump((void *)(uintptr_t)g_world_entry,
+               (void *)(uintptr_t)(WORLD_TEXT_ADDR + g_world_image_size - 16u));
+    return 0;				/* not reached */
+}
+
 int world_load(const char *name)
 {
     static const char default_name[] = "\\SYSTEM\\WORLD.IMG";
