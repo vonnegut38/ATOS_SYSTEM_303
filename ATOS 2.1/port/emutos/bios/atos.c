@@ -44,6 +44,12 @@ void atos_screen_init_mode(void)
        this the host must not call it (the table is still being filled in). */
     atos_host->tick = atos_tick;
     vblsem = 0;			/* VBL queue enabled; atos_tick() drives it */
+#ifdef ATOS_SELFTEST
+    /* Start the test tick HERE, not in machine_detect(): bios_init() calls
+       mfp_init() after machine detection, and that disables the MFP
+       interrupts we just enabled.  screen_init_mode() runs after it. */
+    atos_selfhost_start_tick();
+#endif
     V_REZ_HZ = atos_host->hz_rez;
     V_REZ_VT = atos_host->vt_rez;
     v_planes = atos_host->planes;
@@ -67,6 +73,7 @@ void atos_screen_init_address(void)
  */
 void atos_machine_detect(void)
 {
+
     phystop = (UBYTE *)(ULONG)atos_host->ram_bytes;
     ramvalid = 0;
 }

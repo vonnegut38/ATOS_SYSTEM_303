@@ -165,10 +165,20 @@ dysk (GEMDOS nie zgłasza błędu) i **zatrzymuje się w pętli oczekiwania na
 dokładnie brak zegara: w selftest nikt nie woła `atos_tick()`, bo normalnie
 robi to ATOS z Timer C. Ekran jest pusty, bo świat czeka, zamiast rysować.
 
-Wniosek: warstwa maszyny jest kompletna poza **źródłem ticka**. W systemie
-docelowym daje je ATOS (Timer C → `tick()` z tablicy hosta); w selftest trzeba
-albo programować MFP Timer C (jak robi ATOS), albo wprost wołać `atos_tick`
-z pętli testowej.
+Wniosek: warstwa maszyny jest kompletna poza **źródłem ticka**.
+
+Próba z MFP Timer C (`bios/atos_selftick.S`, start z `atos_screen_init_mode`,
+bo `mfp_init()` w `bios_init()` wyłącza przerwania MFP-a): rejestry wychodzą
+poprawnie — VR=0x40, IMRB=0x20 (timer C), TCDCR=0x70 (preskaler /200),
+TCDR=61 (~201 Hz), IPRB/ISRB=0, wektor 0x114 → nasz ISR, VBR=0, SR=0x2000 —
+ale `_hz_200` stoi na 0, a świat siedzi w `stop #0x2000` (normalne idle
+EmuTOS). Czyli w tej konfiguracji (TF536 + VOFA) przerwanie Timer C nie
+dochodzi do CPU.
+
+To ograniczenie **stanowiska testowego**, nie modelu: w systemie docelowym
+ATOS ma własny Timer C i wola `tick()` z tablicy hosta — dokładnie tę drogę
+należy teraz podłączyć (i to jest produkt), zamiast dalej walczyć z MFP-em
+w samo-hoście.
 
 ### Kolejność (recenzja §6)
 

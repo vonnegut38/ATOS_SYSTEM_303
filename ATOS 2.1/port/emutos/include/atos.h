@@ -85,7 +85,9 @@ WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
 void atos_disk_init(void);
 LONG atos_disk_info(ULONG *blocks, ULONG *blocksize);
 #ifdef ATOS_SELFTEST
-/* Synthetic read-only disk for the standalone test (bios/atos_selfdisk.c). */
+/* Test-only: MFP-driven tick source and the synthetic read-only disk. */
+void atos_selfhost_start_tick(void);
+void atos_selftick_isr(void);
 WORD atos_selfdisk_read_sectors(ULONG lba, UWORD count, UBYTE *buffer);
 WORD atos_selfdisk_write_sectors(ULONG lba, UWORD count, UBYTE *buffer);
 #endif

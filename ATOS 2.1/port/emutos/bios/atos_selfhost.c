@@ -43,6 +43,19 @@ static WORD selfhost_ikbd_read(UBYTE *buffer, WORD max)
     return 0;			/* no input in the standalone test */
 }
 
+/* Test-only: drive the world's tick from the real MFP Timer C, the way ATOS
+   does it from its own Timer C handler.  Without it the world blocks in its
+   first delay loop (it compares _hz_200 against a deadline). */
+void atos_selfhost_start_tick(void)
+{
+    *(volatile ULONG *)(ULONG)0x114 = (ULONG)(ULONG)atos_selftick_isr; /* vector 0x45 */
+    *(volatile UBYTE *)(ULONG)0xfffffa17 = 0x40;     /* MFP vector base */
+    *(volatile UBYTE *)(ULONG)0xfffffa15 |= 0x20;    /* IMRB: enable timer C */
+    *(volatile UBYTE *)(ULONG)0xfffffa1d = 0x70;     /* TCDCR: timer C prescaler /200 */
+    *(volatile UBYTE *)(ULONG)0xfffffa23 = 61;       /* TCDR: 12288/61 ~ 200 Hz */
+    __asm__ __volatile__("move.w #0x2300,%%sr" ::: "memory");  /* let level 6 in */
+}
+
 atos_host_t atos_selfhost_table = {
     ATOS_HOST_VERSION,
     800,			/* hz_rez */
