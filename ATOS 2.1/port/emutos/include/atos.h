@@ -119,6 +119,10 @@ void atos_selfhost_start_tick(void);
 void atos_selfhost_init(void);
 extern volatile ULONG atos_marks[8];
 void atos_mark(ULONG slot, ULONG value);
+/* Panic text capture (bios/kprint.c dopanic) for the standalone test. */
+extern char atos_panic_buf[512];
+struct atos_va;                    /* va_list stays out of this header */
+void atos_panic_capture(const char *fmt, void *ap);
 void atos_selftick_isr(void);
 LONG atos_selfdisk_read_sectors(ULONG lba, ULONG count, UBYTE *buffer);
 LONG atos_selfdisk_write_sectors(ULONG lba, ULONG count, UBYTE *buffer);

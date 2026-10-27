@@ -12,6 +12,9 @@
  */
 
 #include "emutos.h"
+#ifdef ATOS_SELFTEST
+#include "atos.h"
+#endif
 #include "bios.h"
 #include "biosext.h"
 #include <stdarg.h>
@@ -323,7 +326,13 @@ void dopanic(const char *fmt, ...)
 
         va_list ap;
         va_start(ap, fmt);
+#ifdef ATOS_SELFTEST
+        /* Test-only: capture the panic text in RAM, so it can be read with a
+           memory dump instead of OCR over a dithered panic screen. */
+        atos_panic_capture(fmt, ap);
+#else
         vkcprintf(fmt, ap);
+#endif
         va_end(ap);
 
         pc = s->pc;

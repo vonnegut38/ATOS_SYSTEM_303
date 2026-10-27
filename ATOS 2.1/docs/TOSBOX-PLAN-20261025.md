@@ -124,10 +124,23 @@ ekranie. Potem jednak **panikuje**: stos pokazuje `_dopanic`, ekran to plansza
 paniki (tło z ditheringiem + komunikat), próba zapisu do ROM `0xE0012E`
 z `PC=$E141CA` (wnętrze `_dopanic`).
 
-**Następny krok**: odczytać komunikat paniki. Dekodowanie bufora czcionką
-8×8/8×16 z ROM-u dało szum, bo tło paniki jest ditheringowane — trzeba
-odfiltrować wzór tła albo znaleźć wywołanie `panic()` z argumentem
-(brak zapisywania komunikatu w RAM — `panicasm.S` go nie przechowuje).
+**Panika zdekodowana z ramki `proc_stk` (0x3CC):**
+
+```
+SR=2304  PC=00E141CA            <- wewnątrz _memset (+0x58)
+addr=00E0012E  opcode=48E0      <- zapis do ROM (movem)
+```
+
+Czyli: bus error wewnątrz `memset`, który pisze pod `0xE0012E` (obszar
+nagłówka OS w ROM-ie). Stos w chwili paniki pokazuje `_bconin2` (konsola,
+czekanie na klawisz) i ramki `_dopanic`, a `_dopanic` sam próbuje pisać pod
+ten sam adres. `v_bas_ad` i baza Shiftera zgadzają się (`0x3F8000`), więc to
+nie ścieżka ekranu.
+
+**Następny krok**: znaleźć wywołanie `memset` z adresem w ROM-ie. Ramka
+`proc_stk` ma tylko 16 słów (68000 zapisuje SR/PC/adres/rozkaz), więc trzeba
+albo breakpointu ustawionego *przed* startem (emulacja dochodzi tam w <1 s),
+albo warunku na `A0 >= $e00000` w `_memset`.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 

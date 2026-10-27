@@ -277,7 +277,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,277 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -297,6 +297,8 @@
 +#include "ikbd.h"
 +#include "disk.h"
 +#include "gemerror.h"
++#include <stdarg.h>
++#include "doprintf.h"
 +
 +/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
 +   sysvar lives in bios/lineavars.S. */
@@ -389,6 +391,30 @@
 +    }
 +    atos_host->boot_stage = 1;
 +}
++
++#ifdef ATOS_SELFTEST
++/* Capture buffer for the panic message: dopanic() formats into it under
++   ATOS_SELFTEST so the reason can be read from a memory dump. */
++char atos_panic_buf[512];
++static ULONG atos_panic_len;
++
++static void atos_panic_out(int c)
++{
++    if (atos_panic_len < sizeof atos_panic_buf - 1u)
++        atos_panic_buf[atos_panic_len++] = (char)c;
++    atos_panic_buf[atos_panic_len] = '\0';
++}
++
++void atos_panic_capture(const char *fmt, void *ap_arg)
++{
++    va_list ap = (va_list)ap_arg;
++
++    atos_panic_len = 0;
++    atos_panic_buf[0] = '\0';
++    doprintf(atos_panic_out, fmt, ap);
++    kcprintf("%s", atos_panic_buf);	/* still show it, like the original */
++}
++#endif
 +
 +/*
 + * atos_rw - sector I/O through the host
@@ -629,6 +655,32 @@
      switch(bus) {
  #if CONF_WITH_ACSI
      case ACSI_BUS:
+--- a/bios/kprint.c
++++ b/bios/kprint.c
+@@ -12,6 +12,9 @@
+  */
+ 
+ #include "emutos.h"
++#ifdef ATOS_SELFTEST
++#include "atos.h"
++#endif
+ #include "bios.h"
+ #include "biosext.h"
+ #include <stdarg.h>
+@@ -323,7 +326,13 @@
+ 
+         va_list ap;
+         va_start(ap, fmt);
++#ifdef ATOS_SELFTEST
++        /* Test-only: capture the panic text in RAM, so it can be read with a
++           memory dump instead of OCR over a dithered panic screen. */
++        atos_panic_capture(fmt, ap);
++#else
+         vkcprintf(fmt, ap);
++#endif
+         va_end(ap);
+ 
+         pc = s->pc;
 --- a/bios/machine.c
 +++ b/bios/machine.c
 @@ -13,6 +13,9 @@
@@ -696,7 +748,7 @@
  #endif
 --- a/include/atos.h
 +++ b/include/atos.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,131 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -818,6 +870,10 @@
 +void atos_selfhost_init(void);
 +extern volatile ULONG atos_marks[8];
 +void atos_mark(ULONG slot, ULONG value);
++/* Panic text capture (bios/kprint.c dopanic) for the standalone test. */
++extern char atos_panic_buf[512];
++struct atos_va;                    /* va_list stays out of this header */
++void atos_panic_capture(const char *fmt, void *ap);
 +void atos_selftick_isr(void);
 +LONG atos_selfdisk_read_sectors(ULONG lba, ULONG count, UBYTE *buffer);
 +LONG atos_selfdisk_write_sectors(ULONG lba, ULONG count, UBYTE *buffer);

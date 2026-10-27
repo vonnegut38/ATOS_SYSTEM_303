@@ -17,6 +17,8 @@
 #include "ikbd.h"
 #include "disk.h"
 #include "gemerror.h"
+#include <stdarg.h>
+#include "doprintf.h"
 
 /* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
    sysvar lives in bios/lineavars.S. */
@@ -109,6 +111,30 @@ void atos_machine_detect(void)
     }
     atos_host->boot_stage = 1;
 }
+
+#ifdef ATOS_SELFTEST
+/* Capture buffer for the panic message: dopanic() formats into it under
+   ATOS_SELFTEST so the reason can be read from a memory dump. */
+char atos_panic_buf[512];
+static ULONG atos_panic_len;
+
+static void atos_panic_out(int c)
+{
+    if (atos_panic_len < sizeof atos_panic_buf - 1u)
+        atos_panic_buf[atos_panic_len++] = (char)c;
+    atos_panic_buf[atos_panic_len] = '\0';
+}
+
+void atos_panic_capture(const char *fmt, void *ap_arg)
+{
+    va_list ap = (va_list)ap_arg;
+
+    atos_panic_len = 0;
+    atos_panic_buf[0] = '\0';
+    doprintf(atos_panic_out, fmt, ap);
+    kcprintf("%s", atos_panic_buf);	/* still show it, like the original */
+}
+#endif
 
 /*
  * atos_rw - sector I/O through the host
