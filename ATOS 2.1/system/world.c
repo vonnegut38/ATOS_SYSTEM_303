@@ -37,6 +37,9 @@
    The image is a PRG-style blob: 8-byte header (BRA, version, entry) followed
    by the payload that belongs exactly here. */
 #define WORLD_TEXT_ADDR    0x03000800u
+/* Window reserved for the world in TT-RAM (see the memory map document). */
+#define WORLD_WINDOW_MIN   0x03000000u
+#define WORLD_WINDOW_MAX   0x03F00000u
 
 /* Screen buffer the world draws into.  In the final design this is a WM
    surface; here it is a static buffer so the loader can be tested alone. */
@@ -67,6 +70,7 @@ volatile uint32_t g_world_load_stage;    /* 0 = idle, 1 = table, 2 = image, 3 = 
 volatile uint32_t g_world_entry;
 volatile uint32_t g_world_image_size;
 volatile uint32_t g_world_ticks_in;      /* ticks the kernel delivered */
+volatile uint32_t g_world_load_reason;   /* 0 = ok, 1..6 = refusal code */
 
 static void world_flush(void) { }
 static void world_set_color(uint32_t index, uint32_t rgb) { (void)index; (void)rgb; }
@@ -122,56 +126,91 @@ int world_load(const char *name)
     world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
     uint32_t size = 0;
     enum fat_file_state st;
+    const uint8_t *hdr;
+    uint32_t entry, base, end;
 
     g_world_entry = 0;
     g_world_image_size = 0;
     g_world_load_stage = 0;
+    g_world_load_reason = 0;
     world_table_build();
 
-    /* The kernel already speaks FAT (kfat_load_path); the loader only has to
-       name a destination.  The image is copied verbatim - interpreting it is
-       the world's business. */
     st = kfat_load_path(path, (void *)(uintptr_t)WORLD_IMAGE_ADDR,
                         WORLD_IMAGE_MAX, &size);
-    if (st != FAT_FILE_FOUND || size < 8u) {
-        g_world_load_stage = 2;		/* table ready, image missing */
+    if (st != FAT_FILE_FOUND) {
+        g_world_load_reason = 1;		/* image missing / unreadable */
+        g_world_load_stage = 2;
+        return -1;
+    }
+    g_world_load_stage = 2;
+
+    /*
+     * The image decides where it goes: an Atari OS header is
+     *     +0  BRA.S   to the code       +4  reseth  = entry point
+     *     +8  os_beg  = load address    +12 os_end  = end of the image
+     *     +28 code and data
+     * (bios/startup.S, _os_header).  Taking the addresses FROM THE HEADER and
+     * checking them against the window reserved for the world is what keeps a
+     * broken or hostile image from writing anywhere in the kernel: nothing is
+     * copied until every check below passes, and no check can be skipped.
+     */
+    if (size < 32u) {
+        g_world_load_reason = 2;		/* too small to hold a header */
+        return -1;
+    }
+    hdr = (const uint8_t *)(uintptr_t)WORLD_IMAGE_ADDR;
+    entry = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
+            ((uint32_t)hdr[6] << 8) | (uint32_t)hdr[7];
+    base  = ((uint32_t)hdr[8] << 24) | ((uint32_t)hdr[9] << 16) |
+            ((uint32_t)hdr[10] << 8) | (uint32_t)hdr[11];
+    end   = ((uint32_t)hdr[12] << 24) | ((uint32_t)hdr[13] << 16) |
+            ((uint32_t)hdr[14] << 8) | (uint32_t)hdr[15];
+
+    /* The world may only be linked inside its own TT window. */
+    if (base < WORLD_WINDOW_MIN || base >= WORLD_WINDOW_MAX || (base & 3u)) {
+        g_world_load_reason = 3;		/* load address outside the window */
+        return -1;
+    }
+    if (base + size > WORLD_WINDOW_MAX) {
+        g_world_load_reason = 4;		/* image would run past the window */
+        return -1;
+    }
+    /* os_end points at the end of the OS *including* its low-RAM BSS, so it is
+       not obliged to sit inside the file: only sanity-check it, never reject on
+       it.  (In the split build __endvdibss lives in low RAM and would always
+       look "outside" the image.) */
+    if (end != 0u && end < base)
+        g_world_load_reason = 5;		/* must at least be above the image */
+    if (g_world_load_reason != 0u) {
+        return -1;				/* os_end below the image base */
+    }
+    if (entry < base || entry >= base + size || (entry & 1u)) {
+        g_world_load_reason = 6;		/* entry not inside the image */
         return -1;
     }
 
-    /*
-     * The image is a PRG-style blob: 8-byte header (BRA, version, entry, base)
-     * followed by the payload, which belongs at `base` - for the thread build
-     * that is 0x03000800 in TT-RAM (see docs/TOSBOX-MAPA-PAMIECI-20261027.md).
-     * The file is staged at WORLD_IMAGE_ADDR and then moved to its base, so the
-     * header itself never lands in the linked code.
-     */
+    /* All checks passed: move the image to where its header says it belongs.
+       Copy forwards; the staging area is below the link address, so the ranges
+       cannot overlap in a way that matters. */
     {
-        const uint8_t *hdr = (const uint8_t *)(uintptr_t)WORLD_IMAGE_ADDR;
-        uint32_t entry = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
-                         ((uint32_t)hdr[6] << 8) | (uint32_t)hdr[7];
-        uint32_t base = WORLD_TEXT_ADDR;
-        uint32_t payload = size - 8u;
-
-        g_world_image_size = payload;
-        g_world_entry = entry;
-        if (base == 0u || base + payload > WORLD_IMAGE_ADDR + WORLD_IMAGE_MAX)
-            return -1;			/* not a thread image */
-        t->tt_base = base;
-        t->tt_size = payload;
-        {
-            uint8_t *dst = (uint8_t *)(uintptr_t)base;
-            const uint8_t *src = hdr + 8;
-            uint32_t n = payload;
-            while (n--)
-                *dst++ = *src++;
-        }
-        /* The low part of the world (sysvars below 0x800 are page 0, the rest
-           is .low_stram BSS) is not in the file: zero the BSS window the linker
-           guarantees to stay below 32 KB.  ATOS keeps nothing there - see the
-           memory map document. */
-        { extern void *memset(void *, int, unsigned long);
-          memset((void *)(uintptr_t)0x800u, 0, 0x8000u - 0x800u); }
+        uint8_t *dst = (uint8_t *)(uintptr_t)base;
+        const uint8_t *src = hdr;
+        uint32_t n = size;
+        while (n--)
+            *dst++ = *src++;
     }
+
+    g_world_entry = entry;
+    g_world_image_size = size;
+    t->tt_base = base;
+    t->tt_size = size;
+
+    /* The low part of the world (sysvars below 0x800 are page 0, the rest is
+       .low_stram BSS) is not in the file.  ATOS keeps nothing in 0x800-0x8000;
+       zeroing it is what the linker's ASSERT guarantees to be safe. */
+    { extern void *memset(void *, int, unsigned long);
+      memset((void *)(uintptr_t)0x800u, 0, 0x8000u - 0x800u); }
+
     g_world_load_stage = 3;
     return 0;
 }

@@ -110,11 +110,35 @@ Zrobione i sprawdzone:
    `stage=3`, `entry=0x03000830`, tablica: `version=2`, ekran 32 000 B,
    `tt_base=0x03000800`.
 
-**Do domknięcia:** dokładny offset payloadu. Obraz z `make 256` ma nagłówek
-ROM (BRA + wersja + dane + kod od offsetu `0x30`), a loader zakłada 8-bajtowy
-nagłówek PRG. Trzeba albo zbudować obraz celem `TARGET_PRG`, albo odczytać
-offset z nagłówka — to jedna iteracja, ale wymaga decyzji, który format jest
-formatem świata.
+3. **Adres docelowy bierze się z nagłówka obrazu** (decyzja: offset z
+   nagłówka jako źródło prawdy, nie stała w loaderze). Nagłówek OS EmuTOS
+   (`bios/startup.S`, `_os_header`) ma 28 B: `+0` BRA, `+2` wersja,
+   `+4` `reseth` = **entry**, `+8` `os_beg` = **adres docelowy**, `+12`
+   `os_end`. Loader ładuje plik do bufora, czyta `os_beg`/`reseth` i **dopiero
+   po walidacji** kopiuje obraz pod `os_beg`.
+
+**Ochrona systemu (bo nie każdy plik jest poprawnym obrazem):** nic nie jest
+kopiowane ani zerowane, dopóki nie przejdą wszystkie warunki; każde odrzucenie
+zostawia kod w `g_world_load_reason`:
+
+| kod | warunek |
+|---|---|
+| 1 | plik nie istnieje / nie da się wczytać |
+| 2 | plik mniejszy niż 32 B (nie ma nagłówka) |
+| 3 | `os_beg` poza oknem świata (`0x03000000–0x03F00000`) lub nieparzysty |
+| 4 | `os_beg + rozmiar` wychodzi za okno |
+| 5 | `os_end` poniżej bazy obrazu (sprzeczny nagłówek) |
+| 6 | `entry` poza obrazem lub nieparzysty |
+
+Zmierzone:
+
+- **obraz poprawny**: `stage=3`, `reason=0`, `entry=0x03000830`,
+  `size=261278`, pod `0x03000800` leży `60 2e 02 06 03 00 08 30 03 00 08 00`
+  (BRA, wersja, entry, base) — czyli obraz trafił dokładnie tam, gdzie mówi
+  jego własny nagłówek;
+- **obraz zepsuty** (4096 losowych bajtów jako `WORLD.IMG`): `stage=2`,
+  `reason=3`, `tt_size=0`, a ATOS **dalej działa** (zrzut pulpitu/shell po
+  odrzuceniu: `atos2-tools/shots/rom/atos-after-bad-image.png`).
 
 ## 7. Kolejność wdrożenia
 
