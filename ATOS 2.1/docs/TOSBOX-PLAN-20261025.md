@@ -154,8 +154,29 @@ size   = 0x00000100   <- 256 = sizeof(PD)
 jest krok wcześniej: `alloc_tpa`/`_pbot` albo `p_hitpa`. To jest teraz jedyny
 podejrzany — i to on trzyma świat na kolanach.
 
-**Następny krok**: przeczytać `_pbot` (0x43E) i `p_hitpa` w działającym świecie,
-potem ślad `alloc_tpa` do źródła adresu.
+**Ślad doprowadzony do alokatora** (instrumentacja `proc.c`, build
+diagnostyczny):
+
+```
+dest(memset)   00E00030
+p(basepage)    00E00030   <- init_pd_fields dostaje ten wskaźnik
+caller(init)   00E130B4
+md(ffit)       003EF5B7   <- "deskryptor" zwrócony przez ffit
+md->m_start    00E00030
+```
+
+`0x003EF5B7` to **rozmiar** największego wolnego bloku (4 126 391 B), a nie
+wskaźnik do deskryptora. Czyli `ffit()` zwraca wartość, którą `alloc_tpa()`
+traktuje jako `MD *`, i `md->m_start` czyta śmieci (0xE00030 = wejście ROM).
+
+Stany pośrednie są poprawne: `membot` = 0x10A2C, `memtop` = `phystop` =
+0x3FFFFF, a łańcuch MD w chwili pomiaru to **jeden blok**:
+`start=0x10A38, len=0x3EF5C7, own=0`, `m_link = NULL`.
+
+**Następny krok**: sprawdzić inicjalizację wolnej listy (`pmd` / `MPB.mp_mfl`,
+`minit`/`maddtop`) — wygląda na to, że lista jest pusta albo `pmd` nie jest
+tym, czym `ffit()` się spodziewa, i dlatego zapytanie „-1" (rozmiar) trafia
+z powrotem jako wskaźnik.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
