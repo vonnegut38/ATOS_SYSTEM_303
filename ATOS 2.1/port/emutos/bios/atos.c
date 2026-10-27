@@ -26,6 +26,18 @@ extern volatile LONG vbclock;
    parked (or a host that stormed) must not run 10 000 VBL queues in a row. */
 #define TICKS_MAX_CATCHUP 50u
 
+#ifdef ATOS_SELFTEST
+/* Diagnostic breadcrumbs: each hook leaves a counter in RAM, so one memory
+   read tells which of them actually ran.  Read atos_marks[] from the map. */
+volatile ULONG atos_marks[8];
+
+void atos_mark(ULONG slot, ULONG value)
+{
+    if (slot < 8u)
+        atos_marks[slot] = value;
+}
+#endif
+
 void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
 {
     *planes = (UWORD)atos_host->planes;
@@ -41,6 +53,9 @@ void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
  */
 void atos_screen_init_mode(void)
 {
+#ifdef ATOS_SELFTEST
+    atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
+#endif
     vblsem = 0;			/* VBL queue enabled; the tick pump drives it */
     V_REZ_HZ = (UWORD)atos_host->hz_rez;
     V_REZ_VT = (UWORD)atos_host->vt_rez;
@@ -55,6 +70,9 @@ void atos_screen_init_mode(void)
 /* atos_screen_init_address - the world's framebuffer is ATOS memory. */
 void atos_screen_init_address(void)
 {
+#ifdef ATOS_SELFTEST
+    atos_mark(2, 0x41544f33ul);		/* "ATO3": screen_init_address */
+#endif
     v_bas_ad = atos_host->screen;
     v_lin_wr = (UWORD)((atos_host->hz_rez / 8u) * atos_host->planes);
 }
@@ -74,6 +92,7 @@ void atos_screen_init_address(void)
 void atos_machine_detect(void)
 {
 #ifdef ATOS_SELFTEST
+    atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
     atos_selfhost_init();		/* fill the table before anything reads it */
 #endif
     /* phystop is the LAST valid ST-RAM byte, not the first one past it: the
@@ -123,6 +142,9 @@ LONG atos_rw(ULONG rw, ULONG sector, ULONG count, UBYTE *buffer)
  */
 void atos_disk_init(void)
 {
+#ifdef ATOS_SELFTEST
+    atos_mark(3, 0x41544f34ul);		/* "ATO4": disk_init */
+#endif
     if (atos_host->disk_sectors == 0)
         return;			/* no disk: the world boots without C: */
     units[2].valid = 1;
@@ -192,6 +214,9 @@ void atos_ticks_consume(void)
         return;
     if (ticks > TICKS_MAX_CATCHUP)
         ticks = TICKS_MAX_CATCHUP;
+#ifdef ATOS_SELFTEST
+    atos_mark(4, atos_host->ticks_taken + ticks);	/* "ticks consumed" */
+#endif
     atos_host->pending_ticks -= ticks;
     atos_host->ticks_taken += ticks;
 

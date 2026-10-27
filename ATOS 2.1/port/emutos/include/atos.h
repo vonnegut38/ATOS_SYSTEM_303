@@ -117,6 +117,8 @@ LONG atos_disk_info(ULONG *blocks, ULONG *blocksize);
 /* Test-only: tick source, Shifter setup and the synthetic read-only disk. */
 void atos_selfhost_start_tick(void);
 void atos_selfhost_init(void);
+extern volatile ULONG atos_marks[8];
+void atos_mark(ULONG slot, ULONG value);
 void atos_selftick_isr(void);
 LONG atos_selfdisk_read_sectors(ULONG lba, ULONG count, UBYTE *buffer);
 LONG atos_selfdisk_write_sectors(ULONG lba, ULONG count, UBYTE *buffer);
