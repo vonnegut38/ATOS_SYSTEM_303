@@ -183,9 +183,15 @@ EmuTOS trzyma `phystop` jako **koniec rozłączny** (przy `CONF_STRAM_SIZE`
 2. `alloc_tpa()` sprawdza `md == NULL` i zwraca NULL zamiast dereferencji
    (defensywnie — żeby taki błąd był „brak pamięci", nie paniką).
 
-**Wynik:** świat wchodzi na pulpit. Bufor ekranu: **0,4642 bieli** przy
-0,4786 w referencji, różnica **9 098 px (3,55 %)** — czyli pulpit EmuTOS
-narysowany na naszym ekranie. Zrzuty: `atos2-tools/shots/rom/world-desk.*`.
+**Wynik:** świat wchodzi na pulpit — i to widać na zrzucie Hatari
+(`docs/screenshots/world-emutos-desktop.png`): pasek menu `Desk File View
+Options`, dyski **A:–K:**, kosz, drukarka, kursor. Bufor ekranu: **0,4642**
+bieli przy 0,4786 w referencji, różnica 9 098 px (3,55 %).
+
+Ta różnica **nie jest błędem**: referencja startowała bez dysków (pusty
+pulpit), a świat ma syntetyczny AHDI+FAT12, więc EmuTOS rysuje ikony napędów.
+Żeby porównanie było 1:1, referencję trzeba uruchomić z tym samym dyskiem —
+wtedy `cmp_fb.py` powinien dać ~0 px.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
