@@ -277,7 +277,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,282 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -391,6 +391,11 @@
 +    }
 +    atos_host->boot_stage = 1;
 +}
++
++#ifdef ATOS_ROMWRITE_GUARD
++/* Diagnostic counterpart of the guard in util/memset.S: dest, caller, size. */
++volatile ULONG atos_guard[4];
++#endif
 +
 +#ifdef ATOS_SELFTEST
 +/* Capture buffer for the panic message: dopanic() formats into it under
