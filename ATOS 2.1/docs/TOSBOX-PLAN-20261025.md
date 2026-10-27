@@ -198,6 +198,21 @@ Czyli w tej konfiguracji świat jest **bardziej funkcjonalny niż goła
 referencja**. Porównanie 1:1 wymaga tej samej konfiguracji dysków po obu
 stronach — do zrobienia, gdy referencja dostanie ten sam obraz dysku.
 
+### 2026-10-27: mapa pamięci świata (dokument decyzyjny)
+
+Powstał `docs/TOSBOX-MAPA-PAMIECI-20261027.md` — zanim ruszy linker obrazu
+i skok do świata. Zbiera wymuszenia EmuTOS (sysvary pod `0x400–0x800`,
+basepage pod `0x800`, `.low_stram <= 0x8000` wymuszony `ASSERT`-em),
+zmierzone zajętości ATOS-a (jądro `0x20000–0x86710`, tablica `0x03F00000`,
+obraz `0x03000000`) i proponuje podział: niski RAM świata
+`0x800–0x7FFF`, pula ST świata `0x200000–0x3FFFFF`, obraz w TT
+`0x03000000–0x03EFFFFF`, pula TT `0x03F00800–0x043FFFFF`.
+
+Najważniejszy wniosek: **obraz świata trzeba linkować dwuczęściowo** —
+`.low_stram` i sysvary w niskim RAM, reszta w TT-RAM. Dziś `emutos.ld` ma
+jedno `REGION_RAM`, więc to jest pierwsza zmiana po decyzji o rozmiarach
+(pytania otwarte w §6 dokumentu).
+
 ### 2026-10-27: loader świata w jądrze — pierwsza połowa działa
 
 `system/world.c` + hook w `system/kernel_main.c` (jądro, nie BIOS!). Pomiary

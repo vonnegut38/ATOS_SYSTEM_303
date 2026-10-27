@@ -1,0 +1,95 @@
+# Mapa pamięci świata TOS (projekt)
+
+Data: 2026-10-27. Dokument decyzyjny — zanim ruszy linker obrazu świata
+i loader wątku. Wszystko poniżej opiera się na zmierzonych adresach, nie na
+założeniach.
+
+## 1. Co EmuTOS wymusza (nie do negocjacji)
+
+| wymóg | gdzie w źródłach | konsekwencja |
+|---|---|---|
+| sysvary pod `0x400–0x800` | `tosvars.ld` (`_phystop=0x42e`, `_membot=0x432`, `_hz_200=0x4ba`, …) | świat **musi** je mieć pod tymi adresami; nie da się ich przenieść |
+| basepage pod `0x800` | `<bdosdefs.h>`, `membot = _end_os_stram` | pierwsze 32 KB niskiego RAM to „obszar OS" świata |
+| `.low_stram` w `0x0–0x8000` | `emutos.ld` + `ASSERT(__low_stram_end <= 0x8000)` | gdy linker wykryje wyjście poza 32 KB, **build pada** |
+| `phystop` = rozłączny koniec ST-RAM | `memory.S` (`CONF_STRAM_SIZE`), `getmpb()` | pamięć świata liczy się jak w EmuTOS, inaczej `ffit()` wariuje (już nas to kosztowało panikę) |
+| wektory CPU pod `0x0–0x3FF`, VBR = 0 | `vecs_init`, `_int_*` | świat potrzebuje **własnej strony 0** |
+
+Wniosek: strona 0 i niski obszar OS nie mogą „należeć do obu" — trzeba je
+**przełączać**, tak jak robi to persona.
+
+## 2. Co ATOS zajmuje dziś (zmierzone)
+
+| zakres | co | źródło |
+|---|---|---|
+| `0x000000–0x0007FF` | strona 0 ATOS: wektory + sysvary + stan persony | `kernel_exception`, `tos_*` |
+| `0x000800–0x01FFFF` | bufory BIOS-u i dane startowe (`g_system` pod `0x21E0` w BIOS-ie) | `loader/tos.c` (komentarz), `boot/` |
+| `0x020000–0x086710` | **obraz jądra ATOS** (KERNEL.SYS, 235 952 B) | `linker/kernel-sys.ld`: `. = 0x00020000`, `__image_memory_end = 0x086710` |
+| `0x086710`+ (ST) | sterta jądra (`kmem_init(…, &__image_memory_end)`) | `system/kernel_main.c:409` |
+| `0x01000000`+ (TT) | TT-RAM: sterta jądra + (od dziś) obraz świata | `kmem_init`, `world.c` |
+| `0x03F00000` | tablica hosta świata (2 KB zarezerwowane) | `system/world.c` |
+| `0x03000000` | obraz świata (ładowany przez `kfat_load_path`) | `system/world.c` |
+
+## 3. Proponowana mapa świata
+
+Profil docelowy: 4 MB ST + 64 MB TT (TF536).
+
+| adres | rozmiar | co | właściciel |
+|---|---|---|---|
+| `0x000000–0x0007FF` | 2 KB | strona 0: wektory CPU + sysvary TOS | **przełączane** (świat ↔ ATOS) |
+| `0x000800–0x007FFF` | 30 KB | niski obszar OS świata: basepage, `.low_stram` BSS | **świat** (rezerwacja) |
+| `0x008000–0x01FFFF` | 96 KB | wolne / bufory ATOS-a (do potwierdzenia) | ATOS |
+| `0x020000–0x08670F` | 550 KB | obraz jądra ATOS | ATOS |
+| `0x086710–0x1FFFFF` | ~1.5 MB | sterta ATOS (ST) | ATOS |
+| `0x200000–0x3FFFFF` | 2 MB | **pula ST świata**: ekran, DMA, `Mxalloc(…,0)`, programy TOS | świat |
+| `0x03000000–0x03EFFFFF` | 15 MB | obraz świata: `.text/.rodata/.data/.bss` | świat |
+| `0x03F00000–0x03F007FF` | 2 KB | tablica hosta | ATOS (zapis), świat (odczyt) |
+| `0x03F00800–0x043FFFFF` | ~5 MB | **pula TT świata** (alt-RAM EmuTOS) | świat |
+| reszta TT | — | sterta ATOS | ATOS |
+
+Uwaga do `0x200000`: dziś ATOS ma tam stertę. Rezerwacja 2 MB (połowa ST-RAM)
+na pulę świata jest wykonalna dopiero po ograniczeniu sterty jądra —
+alternatywa: 1 MB (`0x300000–0x3FFFFF`) na start.
+
+## 4. Co musi się przełączać przy zmianie kontekstu
+
+1. **strona 0** (`0x0–0x7FF`, 2 KB) — kopiowana w obie strony; mechanizm
+   `tos_async_park`/`tos_async_pump` z persony już to robi dla programów TOS.
+2. **VBR** — świat chce `VBR=0` (swoje wektory w swojej stronie 0); ATOS ma
+   własne wektory w tej samej stronie, więc przy powrocie VBR też wraca.
+3. **SR / stos** — świat dostaje własny stos supervisora w swojej puli TT.
+4. **`pending_ticks`** — ISR ATOS-a tylko liczy; świat konsumuje na wznowieniu
+   (już zaimplementowane po stronie świata: `atos_ticks_consume`).
+
+Niski obszar `0x800–0x7FFF` **nie** jest przełączany — jest na stałe świata,
+bo ATOS go nie używa (kernel startuje od `0x20000`). To trzeba tylko
+udokumentować i pilnować, żeby ATOS nic tam nie zaalokował.
+
+## 5. Konsekwencje dla linkera obrazu świata
+
+Obraz trzeba zlinkować **dwuczęściowo**:
+
+- `.low_stram` (BSS poniżej 32 KB) i sysvary → niski RAM (`0x2140` jak dziś),
+- `.text/.rodata/.data/.bss` → TT-RAM (`0x03000000`).
+
+Dziś `emutos.ld` ma jedno `REGION_RAM = stram` i jedno `.text`. Potrzebne są
+dwie sekcje wyjściowe z różnymi `>region` i zachowanym `ASSERT` na
+`__low_stram_end <= 0x8000`.
+
+## 6. Pytania otwarte (do decyzji przed kodem)
+
+1. **Ile ST-RAM dostaje świat** — 1 MB czy 2 MB? (koszt: sterta jądra ATOS-a)
+2. **Czy ATOS może oddać `0x800–0x7FFF`** — czy coś tam jeszcze trzyma
+   (`g_system` BIOS-u pod `0x21E0`)?  To wymaga przeglądu `boot/`.
+3. **Kiedy przełączać** — tylko z Timer C (jak personę) czy także przy
+   wywołaniach z GUI (np. klik w okno świata)?
+4. **Co ze stanem świata przy braku TT-RAM** — odmowa startu (jak dziś)
+   czy degradacja do trybu pełnoekranowego?
+
+## 7. Kolejność wdrożenia
+
+1. Zdecydować punkty z §6.
+2. Zmienić linker obrazu świata (dwie sekcje: niski RAM + TT).
+3. Loader: kopiowanie obrazu w **dwóch** kawałkach (niski + TT).
+4. Skok: strona 0 + VBR + stos, powrót przez ten sam mechanizm co persona.
+5. Timer C: `pending_ticks` → konsumpcja w wątku.
+6. Okno: `host->screen` = powierzchnia okna WM, `flush()` = odświeżenie okna.
