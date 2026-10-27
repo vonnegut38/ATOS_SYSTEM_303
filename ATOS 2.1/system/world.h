@@ -1,0 +1,18 @@
+/*
+ * world.h - ATOS host side of the "TOS world" (EmuTOS with MACHINE_ATOS)
+ */
+#ifndef SYSTEM_WORLD_H
+#define SYSTEM_WORLD_H
+
+#include <stdint.h>
+
+/* Load the world image and fill the host table at 0x03F00000.
+   Returns 0 when the table is ready (the image copy may still be pending). */
+int world_load(const char *name);
+
+extern volatile uint32_t g_world_load_stage;   /* 0 idle, 1 table, 2 image, 3 ready */
+extern volatile uint32_t g_world_entry;
+extern volatile uint32_t g_world_image_size;
+extern volatile uint32_t g_world_ticks_in;
+
+#endif
