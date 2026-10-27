@@ -826,7 +826,7 @@
 +#endif /* ATOS_H */
 --- a/include/config.h
 +++ b/include/config.h
-@@ -624,6 +624,88 @@
+@@ -624,6 +624,30 @@
  #endif
  
  /*
@@ -839,71 +839,13 @@
 + * table in include/atos.h - screen, timer/VBL, IKBD bytes and disk.
 + */
 +#ifdef MACHINE_ATOS
++/* Bring-up configuration: keep the full Atari support compiled in so the world
++   can run on a real ST/STE while the ATOS-specific hosts are developed.  Only
++   the pieces that need the host (memory, screen, disk, tick) are replaced by
++   the hooks in bios/atos.c. */
 +# ifndef CONF_ATARI_HARDWARE
-+#  define CONF_ATARI_HARDWARE 0
++#  define CONF_ATARI_HARDWARE 1
 +# endif
-+# ifndef CONF_WITH_STE_SHIFTER
-+#  define CONF_WITH_STE_SHIFTER 0
-+# endif
-+# ifndef CONF_WITH_TT_SHIFTER
-+#  define CONF_WITH_TT_SHIFTER 0
-+# endif
-+# ifndef CONF_WITH_VIDEL
-+#  define CONF_WITH_VIDEL 0
-+# endif
-+# ifndef CONF_WITH_TT_MFP
-+#  define CONF_WITH_TT_MFP 0
-+# endif
-+# ifndef CONF_WITH_ACSI
-+#  define CONF_WITH_ACSI 0
-+# endif
-+# ifndef CONF_WITH_SCSI
-+#  define CONF_WITH_SCSI 0
-+# endif
-+# ifndef CONF_WITH_IDE
-+#  define CONF_WITH_IDE 0
-+# endif
-+# ifndef CONF_WITH_BLITTER
-+#  define CONF_WITH_BLITTER 0
-+# endif
-+# ifndef CONF_WITH_DSP
-+#  define CONF_WITH_DSP 0
-+# endif
-+# ifndef CONF_WITH_ST_MMU
-+#  define CONF_WITH_ST_MMU 0
-+# endif
-+# ifndef CONF_WITH_TT_MMU
-+#  define CONF_WITH_TT_MMU 0
-+# endif
-+# ifndef CONF_WITH_68030_PMMU
-+#  define CONF_WITH_68030_PMMU 0
-+# endif
-+# ifndef CONF_WITH_68040_PMMU
-+#  define CONF_WITH_68040_PMMU 0
-+# endif
-+# ifndef CONF_WITH_SCC
-+#  define CONF_WITH_SCC 0
-+# endif
-+# ifndef CONF_WITH_MIDI
-+#  define CONF_WITH_MIDI 0
-+# endif
-+# ifndef CONF_WITH_FDC
-+#  define CONF_WITH_FDC 0
-+# endif
-+# ifndef CONF_WITH_NOVA
-+#  define CONF_WITH_NOVA 0
-+# endif
-+# ifndef CONF_WITH_ALT_RAM
-+#  define CONF_WITH_ALT_RAM 0
-+# endif
-+/* No memory probing: the host decides how much RAM the world gets.  memory.S
-+   uses this instead of walking the address space and writing to it. */
-+# ifndef CONF_STRAM_SIZE
-+#  define CONF_STRAM_SIZE (8*1024*1024)
-+# endif
-+/* No welcome screen while the world is being brought up: initinfo() waits on
-+   the 200 Hz clock and on key input - neither exists before the host drives
-+   the world - and its static screen hides every later step of the port. */
 +# undef  INITINFO_DURATION
 +# define INITINFO_DURATION 0
 +# ifndef ALWAYS_SHOW_INITINFO

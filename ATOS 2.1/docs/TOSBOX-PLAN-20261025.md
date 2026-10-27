@@ -103,6 +103,32 @@ Konsekwencje zapisane jako decyzje:
   (`bios/atos.c`, `bios/machine.c`, `bios/screen.c`, `include/atos.h`,
   `include/config.h`, `Makefile`), zweryfikowany na czystym klonie.
 
+### 2026-10-27: świat startuje (i panikuje)
+
+Blok `CONF_* 0` w `MACHINE_ATOS` był zbyt agresywny: z wyłączonym wsparciem
+Atari obraz ROM nie dochodził do `bios_init` (breadcrumbs w hookach zostawały
+zerami — sprawdzone, że debugger odpowiada). Po przełączeniu na **pełne wsparcie
+Atari + hooki** (nowy blok w `config.h`):
+
+| hook | znacznik |
+|---|---|
+| `machine_detect` | `0x41544F31` |
+| `screen_init_mode` | `0x41544F32` |
+| `screen_init_address` | `0x41544F33` |
+| `disk_init` | 0 (nie doszło) |
+| `ticks_consumed` | rośnie |
+
+`v_bas_ad = 0x3F8000`, `_hz_200` rośnie (3682 w 15 s), a bufor ekranu ma
+**0,0583 bieli** (wcześniej 0,0000) — świat rysuje tekst konsoli na naszym
+ekranie. Potem jednak **panikuje**: stos pokazuje `_dopanic`, ekran to plansza
+paniki (tło z ditheringiem + komunikat), próba zapisu do ROM `0xE0012E`
+z `PC=$E141CA` (wnętrze `_dopanic`).
+
+**Następny krok**: odczytać komunikat paniki. Dekodowanie bufora czcionką
+8×8/8×16 z ROM-u dało szum, bo tło paniki jest ditheringowane — trzeba
+odfiltrować wzór tła albo znaleźć wywołanie `panic()` z argumentem
+(brak zapisywania komunikatu w RAM — `panicasm.S` go nie przechowuje).
+
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
 Recenzja (`TOSBOX-WNIOSKI-20261027.md`, porównanie zrzutów piksel po pikselu)
