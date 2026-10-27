@@ -695,9 +695,11 @@
 # ifndef CONF_STRAM_SIZE
 #  define CONF_STRAM_SIZE (8*1024*1024)
 # endif
-/* No welcome screen while the world is being brought up: it waits for a key
-   selection on hardware we do not emulate yet, and a static "waiting" screen
-   hides every later step of the port. */
+/* No welcome screen while the world is being brought up: initinfo() waits on
+   the 200 Hz clock and on key input - neither exists before the host drives
+   the world - and its static screen hides every later step of the port. */
+# undef  INITINFO_DURATION
+# define INITINFO_DURATION 0
 # ifndef ALWAYS_SHOW_INITINFO
 #  define ALWAYS_SHOW_INITINFO 0
 # endif

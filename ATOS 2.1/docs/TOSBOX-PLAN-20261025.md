@@ -176,9 +176,21 @@ EmuTOS). Czyli w tej konfiguracji (TF536 + VOFA) przerwanie Timer C nie
 dochodzi do CPU.
 
 To ograniczenie **stanowiska testowego**, nie modelu: w systemie docelowym
-ATOS ma własny Timer C i wola `tick()` z tablicy hosta — dokładnie tę drogę
-należy teraz podłączyć (i to jest produkt), zamiast dalej walczyć z MFP-em
-w samo-hoście.
+ATOS ma własny Timer C i wola `tick()` z tablicy hosta.
+
+**Obejście w selftescie (działa):** VBL z układu wideo (autowektor poziomu 4,
+wektor 28 = 0x70) zamiast MFP-a. Po podmianie wektora: `_hz_200` = 4056,
+`frclock` = 1065, a świat idzie **znacznie dalej** — PC w `_GSX_ENTRY`
+(czyli AES/VDI już pracuje). Do tego znacznik malowany z
+`atos_screen_init_address()` (jasny pas w 1/3 wysokości) dowodzi, że świat
+rysuje na powierzchni, którą dostał — zrzuty:
+`docs/screenshots/world-screen-marker.png` (świat) i
+`world-control-atos-only.png` (ten sam obraz bez `auto_tos`, identyczny →
+tło to pozostałość ATOS-a, nie świat).
+
+**Następny krok:** świat staje w `_GSX_ENTRY` i nie maluje pulpitu — to ta
+sama klasa problemu co `v_opnwk` w porcie jądra. Do sprawdzenia: czy GSX
+czeka na wejście/wyjście VDI, czy na `v_opnwk` z parametrami z hosta.
 
 ### Kolejność (recenzja §6)
 

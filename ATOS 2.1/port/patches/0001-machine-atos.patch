@@ -129,7 +129,7 @@
 +#endif /* ATOS_SELFTEST */
 --- a/bios/atos_selfhost.c
 +++ b/bios/atos_selfhost.c
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,79 @@
 +/*
 + * atos_selfhost.c - host table compiled into the image, for tests only
 + *
@@ -180,7 +180,11 @@
 +   first delay loop (it compares _hz_200 against a deadline). */
 +void atos_selfhost_start_tick(void)
 +{
-+    *(volatile ULONG *)(ULONG)0x114 = (ULONG)(ULONG)atos_selftick_isr; /* vector 0x45 */
++    *(volatile ULONG *)(ULONG)0x114 = (ULONG)(ULONG)atos_selftick_isr; /* MFP timer C */
++    /* The VBL comes from the video hardware (level 4 autovector, vector 28) and
++       needs no MFP setup at all - the more reliable clock while there is no
++       ATOS to drive the world. */
++    *(volatile ULONG *)(ULONG)0x70 = (ULONG)(ULONG)atos_selftick_isr;
 +    *(volatile UBYTE *)(ULONG)0xfffffa17 = 0x40;     /* MFP vector base */
 +    *(volatile UBYTE *)(ULONG)0xfffffa15 |= 0x20;    /* IMRB: enable timer C */
 +    *(volatile UBYTE *)(ULONG)0xfffffa1d = 0x70;     /* TCDCR: timer C prescaler /200 */
@@ -223,7 +227,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,241 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -287,6 +291,35 @@
 +{
 +    v_bas_ad = atos_host->screen;
 +    v_lin_wr = (UWORD)((atos_host->hz_rez / 8u) * atos_host->planes);
++#ifdef ATOS_SELFTEST
++    /*
++     * Test-only marker: paint something only the world could have drawn, so a
++     * screenshot proves the world owns the surface it was given.  Bypasses the
++     * VDI on purpose - this runs before the VDI exists.
++     */
++    {
++        UWORD w = atos_host->hz_rez, h = atos_host->vt_rez;
++        UWORD wr = v_lin_wr;
++        UBYTE *p = v_bas_ad;
++        UWORD x, y;
++
++        /* white horizontal bar across the middle third */
++        for (y = h / 3u; y < (2u * h) / 3u; ++y)
++            for (x = 0; x < w / 8u; ++x)
++                p[y * wr + x] = 0xff;
++        /* black border, two bytes thick */
++        for (y = 0; y < h; ++y) {
++            p[y * wr] = 0;
++            p[y * wr + 1] = 0;
++            p[y * wr + (w / 8u) - 1u] = 0;
++            p[y * wr + (w / 8u) - 2u] = 0;
++        }
++        for (x = 0; x < w / 8u; ++x) {
++            p[x] = 0; p[x + wr] = 0;
++            p[(h - 1u) * wr + x] = 0; p[(h - 2u) * wr + x] = 0;
++        }
++    }
++#endif
 +}
 +
 +/*
@@ -701,7 +734,7 @@
 +#endif /* ATOS_H */
 --- a/include/config.h
 +++ b/include/config.h
-@@ -624,6 +624,86 @@
+@@ -624,6 +624,88 @@
  #endif
  
  /*
@@ -776,9 +809,11 @@
 +# ifndef CONF_STRAM_SIZE
 +#  define CONF_STRAM_SIZE (8*1024*1024)
 +# endif
-+/* No welcome screen while the world is being brought up: it waits for a key
-+   selection on hardware we do not emulate yet, and a static "waiting" screen
-+   hides every later step of the port. */
++/* No welcome screen while the world is being brought up: initinfo() waits on
++   the 200 Hz clock and on key input - neither exists before the host drives
++   the world - and its static screen hides every later step of the port. */
++# undef  INITINFO_DURATION
++# define INITINFO_DURATION 0
 +# ifndef ALWAYS_SHOW_INITINFO
 +#  define ALWAYS_SHOW_INITINFO 0
 +# endif

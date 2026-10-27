@@ -61,6 +61,35 @@ void atos_screen_init_address(void)
 {
     v_bas_ad = atos_host->screen;
     v_lin_wr = (UWORD)((atos_host->hz_rez / 8u) * atos_host->planes);
+#ifdef ATOS_SELFTEST
+    /*
+     * Test-only marker: paint something only the world could have drawn, so a
+     * screenshot proves the world owns the surface it was given.  Bypasses the
+     * VDI on purpose - this runs before the VDI exists.
+     */
+    {
+        UWORD w = atos_host->hz_rez, h = atos_host->vt_rez;
+        UWORD wr = v_lin_wr;
+        UBYTE *p = v_bas_ad;
+        UWORD x, y;
+
+        /* white horizontal bar across the middle third */
+        for (y = h / 3u; y < (2u * h) / 3u; ++y)
+            for (x = 0; x < w / 8u; ++x)
+                p[y * wr + x] = 0xff;
+        /* black border, two bytes thick */
+        for (y = 0; y < h; ++y) {
+            p[y * wr] = 0;
+            p[y * wr + 1] = 0;
+            p[y * wr + (w / 8u) - 1u] = 0;
+            p[y * wr + (w / 8u) - 2u] = 0;
+        }
+        for (x = 0; x < w / 8u; ++x) {
+            p[x] = 0; p[x + wr] = 0;
+            p[(h - 1u) * wr + x] = 0; p[(h - 2u) * wr + x] = 0;
+        }
+    }
+#endif
 }
 
 /*

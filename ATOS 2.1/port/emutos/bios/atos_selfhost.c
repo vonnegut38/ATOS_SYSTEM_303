@@ -48,7 +48,11 @@ static WORD selfhost_ikbd_read(UBYTE *buffer, WORD max)
    first delay loop (it compares _hz_200 against a deadline). */
 void atos_selfhost_start_tick(void)
 {
-    *(volatile ULONG *)(ULONG)0x114 = (ULONG)(ULONG)atos_selftick_isr; /* vector 0x45 */
+    *(volatile ULONG *)(ULONG)0x114 = (ULONG)(ULONG)atos_selftick_isr; /* MFP timer C */
+    /* The VBL comes from the video hardware (level 4 autovector, vector 28) and
+       needs no MFP setup at all - the more reliable clock while there is no
+       ATOS to drive the world. */
+    *(volatile ULONG *)(ULONG)0x70 = (ULONG)(ULONG)atos_selftick_isr;
     *(volatile UBYTE *)(ULONG)0xfffffa17 = 0x40;     /* MFP vector base */
     *(volatile UBYTE *)(ULONG)0xfffffa15 |= 0x20;    /* IMRB: enable timer C */
     *(volatile UBYTE *)(ULONG)0xfffffa1d = 0x70;     /* TCDCR: timer C prescaler /200 */
