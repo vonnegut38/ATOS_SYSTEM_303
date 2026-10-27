@@ -257,3 +257,31 @@ działa i nic nie pada po stronie jądra.
 pada w swoim **asemblerowym** starcie. Następny krok bez zmian: krokowe
 przejście pierwszych instrukcji od `0x0300084E` (technika breakpointu na
 `0x03000830` jest sprawdzona).
+
+
+## 11. Dwa błędy w przejęciu maszyny (naprawione) i co dalej
+
+1. **Zapis wektorów od `0x0`** — na Atari pierwsze dwa longi (`0x0–0x7`) są
+   zmapowane na ROM, więc zapis tam kończy się bus errorem (dlatego tablica
+   wektorów TOS-u zaczyna się od `0x8`). Poprawka: pętla startuje od
+   `vec[2]`. Zmierzone przed: `kernel_fault pc=0x54E4C`, `a0=4`; po: brak
+   faultu (`pc=0`, `vector=0`).
+2. **Przerwania w trakcie przepisywania tablicy wektorów** — pętla biegła z
+   `SR=0x2500`, więc przerwanie mogło trafić w wpół zapisany wektor.
+   Poprawka: `move.w #0x2700,%sr` na czas pętli.
+
+**Stan po poprawkach:** jądro nie pada, a pułapka `0x3F00` **przechwytuje**
+wyjątek świata. Ramka wyjątku (`ISP=0x3FECFC`):
+
+```
+24 00 | 00 00 3F 00 | ... | 20 00 | 00 05 50 AC ...
+```
+
+czyli CPU zgłasza wyjątek **podczas wykonywania samej pułapki** (`PC=0x3F00`)
+z adresem dostępu `0x3F00` — wygląda na to, że **ten adres nie jest
+wykonywalny** w tej konfiguracji (albo wyjątek jest zagnieżdżony).
+
+**Następny krok:** przenieść pułapkę z `0x3F00` w miejsce, które na pewno jest
+kodem (np. do zapasowego obszaru obrazu świata w TT, `0x03001000`) i sprawdzić,
+czy wyjątek znika; równolegle sprawdzić, co dokładnie leży pod `0x3F00`
+w mapie ATOS-a (czy nie ma tam okna sprzętowego).

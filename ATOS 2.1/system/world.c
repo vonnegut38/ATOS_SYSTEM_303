@@ -164,10 +164,26 @@ int world_enter(void)
      */
     {
         uint32_t *vec = (uint32_t *)0;
+
+        /*
+         * Interrupts MUST be masked while the vector table is rewritten: the
+         * table lives at address 0 and is exactly what the CPU consults when an
+         * interrupt arrives.  With SR=0x2500 (as it was) an interrupt during the
+         * loop jumped through a half-written vector and the kernel's own fault
+         * handler halted the machine - measured PC=0x54E48, SR=0x2500.
+         */
+        __asm__ __volatile__("move.w #0x2700,%%sr" ::: "memory");
         /* 0x3F00 sits in the world's reserved low area, below its .low_stram
            and above the BIOS's variables: a safe place for a trap stub. */
         *((volatile uint16_t *)(uintptr_t)0x3F00u) = 0x60FEu;	/* bra.s * */
-        for (i = 0; i < 0x100u; ++i)
+        /*
+         * Start at 0x8, not 0x0: on Atari hardware the first two longs are
+         * routed to the ROM and writing them raises a bus error (the same rule
+         * that makes TOS's vector table begin at offset 8).  Writing them cost
+         * a kernel fault at 0x54E4C with a0=4 - measured, and it is the reason
+         * the handover never reached the world.
+         */
+        for (i = 2; i < 0x100u; ++i)
             vec[i] = 0x3F00u;
     }
 
