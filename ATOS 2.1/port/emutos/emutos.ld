@@ -117,6 +117,12 @@ SECTIONS
      */
     .low_stram : SUBALIGN(2)
     {
+#ifdef MACHINE_ATOS_THREAD
+        /* ATOS keeps 0x800-0x3E60 for the BIOS's own variables, so the world's
+           low area starts at 0x4000 (see docs/TOSBOX-MAPA-PAMIECI-20261027.md).
+           The ASSERT below still guarantees it stays under 0x8000. */
+        . = 0x4000;
+#endif
         __low_stram_start = .;
         obj/lowstram.o(.bss COMMON)
         obj/lineavars.o(.bss COMMON)

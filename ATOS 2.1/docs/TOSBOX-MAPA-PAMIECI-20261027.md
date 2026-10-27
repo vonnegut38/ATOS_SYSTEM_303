@@ -75,15 +75,24 @@ Dziś `emutos.ld` ma jedno `REGION_RAM = stram` i jedno `.text`. Potrzebne są
 dwie sekcje wyjściowe z różnymi `>region` i zachowanym `ASSERT` na
 `__low_stram_end <= 0x8000`.
 
-## 6. Pytania otwarte (do decyzji przed kodem)
+## 6. Decyzje (2026-10-27)
 
-1. **Ile ST-RAM dostaje świat** — 1 MB czy 2 MB? (koszt: sterta jądra ATOS-a)
-2. **Czy ATOS może oddać `0x800–0x7FFF`** — czy coś tam jeszcze trzyma
-   (`g_system` BIOS-u pod `0x21E0`)?  To wymaga przeglądu `boot/`.
-3. **Kiedy przełączać** — tylko z Timer C (jak personę) czy także przy
-   wywołaniach z GUI (np. klik w okno świata)?
-4. **Co ze stanem świata przy braku TT-RAM** — odmowa startu (jak dziś)
-   czy degradacja do trybu pełnoekranowego?
+1. **Pula ST świata: 2 MB.**
+2. **`0x800–0x7FFF`: TAK, ale sprawdzone i skorygowane.** Pomiar wykazał, że
+   BIOS trzyma swoje zmienne w `0x800–0x3E60` (`.data` 0x800 + `.bss` 0x810
+   + 0x3650), więc pierwotny plan „od 0x800" **wymazałby stan ATOS-a**.
+   Zrobione:
+   - RAM BIOS-u przesunięty z `0x400` na **`0x800`** (`linker/mste-rom.ld`,
+     `linker/st-rom.ld`) → BIOS zajmuje `0x800–0x3E60`, a strona 0
+     (`0x0–0x7FF`) jest wolna do przełączania,
+   - świat linkuje `.low_stram` od **`0x4000`** (`emutos.ld`,
+     `-DMACHINE_ATOS_THREAD`), więc jego niski obszar to `0x4000–0x5940`,
+   - loader zeruje **`0x4000–0x8000`** i nigdy `0x800–0x4000`.
+   ATOS po tych zmianach bootuje tak samo (zrzut identyczny jak przed zmianą).
+3. **Przełączanie tylko z Timer C** (jak persona). Przyciski/klik w okno nie
+   przełączają kontekstu.
+4. **TT-RAM: w naszej konfiguracji zawsze 4–64 MB. Brak TT-RAM = odmowa
+   startu świata** (loader nie rusza; `kafel` zostaje w ATOS-ie).
 
 ## 6a. Stan wdrożenia (2026-10-27)
 

@@ -38,6 +38,8 @@
    by the payload that belongs exactly here. */
 #define WORLD_TEXT_ADDR    0x03000800u
 /* Window reserved for the world in TT-RAM (see the memory map document). */
+#define WORLD_LOW_BSS_START 0x4000u	/* world's .low_stram (linker places it here) */
+#define WORLD_LOW_BSS_END   0x8000u	/* linker ASSERT keeps it below 32 KB */
 #define WORLD_WINDOW_MIN   0x03000000u
 #define WORLD_WINDOW_MAX   0x03F00000u
 
@@ -205,11 +207,17 @@ int world_load(const char *name)
     t->tt_base = base;
     t->tt_size = size;
 
-    /* The low part of the world (sysvars below 0x800 are page 0, the rest is
-       .low_stram BSS) is not in the file.  ATOS keeps nothing in 0x800-0x8000;
-       zeroing it is what the linker's ASSERT guarantees to be safe. */
+    /*
+     * Clear the world's low-BSS window.  0x0-0x7FF is page 0 (swapped per
+     * context, not cleared here), 0x800-0x3E60 is the BIOS's own variables
+     * (see the memory map document) and the world's .low_stram lives from
+     * 0x4000.  Zeroing 0x800-0x4000 would wipe ATOS state that is still in
+     * use, which is exactly the kind of "it worked in the test" bug this
+     * check exists to prevent.
+     */
     { extern void *memset(void *, int, unsigned long);
-      memset((void *)(uintptr_t)0x800u, 0, 0x8000u - 0x800u); }
+      memset((void *)(uintptr_t)WORLD_LOW_BSS_START, 0,
+             WORLD_LOW_BSS_END - WORLD_LOW_BSS_START); }
 
     g_world_load_stage = 3;
     return 0;

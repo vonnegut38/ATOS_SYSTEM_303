@@ -5,7 +5,7 @@ ENTRY(_reset)
 MEMORY {
     ROM (rx)  : ORIGIN = 0x00e00000, LENGTH = 256K
     /* Keep the reset vectors/system area untouched during early bootstrap. */
-    RAM (rwx) : ORIGIN = 0x00000400, LENGTH = 0x003ffc00
+    RAM (rwx) : ORIGIN = 0x00000800, LENGTH = 0x003ff800
 }
 
 SECTIONS {

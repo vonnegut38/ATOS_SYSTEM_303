@@ -4,7 +4,7 @@ ENTRY(_reset)
 
 MEMORY {
     ROM (rx)  : ORIGIN = 0x00fc0000, LENGTH = 192K
-    RAM (rwx) : ORIGIN = 0x00000400, LENGTH = 0x003ffc00
+    RAM (rwx) : ORIGIN = 0x00000800, LENGTH = 0x003ff800
 }
 
 SECTIONS {
