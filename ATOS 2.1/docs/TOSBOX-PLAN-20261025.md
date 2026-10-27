@@ -187,10 +187,26 @@ nie został w tym miejscu wywołany. Wskaźnik wchodzi do `init_pd_fields()`
 inną drogą: przez gałąź `Pexec`, która bierze `p = (PD *)tail` (wskaźnik od
 wywołującego).
 
-**Następny krok**: przechwycić wejście `xexec()`/`Pexec` (argumenty `mode`,
-`path`, `tail`) i sprawdzić, kto podaje `0x00E00030`. Pierścień `atos_ring`
-jest już w repo (pod `-DATOS_ROMWRITE_GUARD`), więc wystarczy dopisać tam
-kolejny rekord.
+**Pomiar 2026-10-27 (po dodaniu pierścienia Pexec):**
+
+```
+pmd: mp_mfl=00004A18 (link=0, start=0x10C10, len=0x3EF3EF)  <- lista wolna OK
+     mp_mal=0000048E                                        <- 1 blok 12 B
+has_alt_ram=0, pmdalt=0 (pusty)                             <- TT-RAM nie istnieje
+run=0x4244 (poprawny PD),  _hz_200=2641 (zegar chodzi)
+xexec: 1 wywołanie, mode=7, tail=0x0F80
+PC paniki: 0x00E125EC = _ffit + 0x6E   <- panika jest WEWNĄTRZ ffit
+```
+
+Czyli lista wolna jest zdrowa, a `ffit()` i tak pada — co znaczy, że psuje się
+*dopiero w wywołaniu, które faultuje*, a moje pierścienie logują tylko
+**powroty** (`FFIT_LOG` na `return`), więc faultujące wywołanie nie zostawia
+śladu.
+
+**Następny krok**: logować **wejście** `ffit()` (`mp`, `amount`) do pierścienia
+wpisywanego przed pierwszym odczytem `mp->mp_mfl`. Wtedy faultujące wywołanie
+będzie widoczne wraz z argumentami — i będzie wiadomo, czy `mp` jest złe,
+czy link w łańcuchu.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
