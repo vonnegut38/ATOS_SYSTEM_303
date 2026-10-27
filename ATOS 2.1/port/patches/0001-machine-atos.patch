@@ -347,7 +347,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,309 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -367,6 +367,16 @@
 +#include "ikbd.h"
 +#include "disk.h"
 +#include "gemerror.h"
++
++#ifdef MACHINE_ATOS_THREAD
++/* Bring-up breadcrumb: 0x3F00-0x3F1F belongs to the world (memory map doc), so
++   a word here proves the thread build reached its own machine layer even when
++   nothing else can be trusted yet.  No stdint.h in this file: plain casts. */
++#define ATOS_THREAD_MARK(addr, value) \
++    (*((volatile unsigned short *)(unsigned long)(addr)) = (unsigned short)(value))
++#else
++#define ATOS_THREAD_MARK(addr, value) ((void)0)
++#endif
 +#include <stdarg.h>
 +#include "doprintf.h"
 +
@@ -405,6 +415,7 @@
 + */
 +void atos_screen_init_mode(void)
 +{
++    ATOS_THREAD_MARK(0x3F12u, 0xA712u);	/* screen_init_mode entered */
 +#ifdef ATOS_SELFTEST
 +    atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
 +#endif
@@ -422,6 +433,7 @@
 +/* atos_screen_init_address - the world's framebuffer is ATOS memory. */
 +void atos_screen_init_address(void)
 +{
++    ATOS_THREAD_MARK(0x3F14u, 0xA713u);	/* screen_init_address entered */
 +#ifdef ATOS_SELFTEST
 +    atos_mark(2, 0x41544f33ul);		/* "ATO3": screen_init_address */
 +#endif
@@ -443,6 +455,7 @@
 + */
 +void atos_machine_detect(void)
 +{
++    ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
 +#ifdef ATOS_SELFTEST
 +    atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
 +    atos_selfhost_init();		/* fill the table before anything reads it */
@@ -668,6 +681,23 @@
      __asm__ volatile
      (
          "move.l  %0,a0\n\t"         /* a0 = ROM */
+@@ -805,8 +810,16 @@
+  * exec the user interface (shell or AES)
+  */
+ 
++#ifdef MACHINE_ATOS_THREAD
++#define ATOS_THREAD_MARK(addr, value) \
++    (*((volatile unsigned short *)(unsigned long)(addr)) = (unsigned short)(value))
++#else
++#define ATOS_THREAD_MARK(addr, value) ((void)0)
++#endif
++
+ void biosmain(void)
+ {
++    ATOS_THREAD_MARK(0x3F16u, 0xA714u);	/* biosmain entered */
+     BOOL show_initinfo;         /* TRUE if welcome screen must be displayed */
+     ULONG shiftbits;
+ 
 --- a/bios/disk.c
 +++ b/bios/disk.c
 @@ -13,6 +13,9 @@
@@ -835,6 +865,57 @@
  #else
      atari_get_current_mode_info(planes, hz_rez, vt_rez);
  #endif
+--- a/emutos.ld
++++ b/emutos.ld
+@@ -50,6 +50,14 @@
+ #if CONF_WITH_STATIC_ALT_RAM
+     altram : ORIGIN = STATIC_ALT_RAM_ADDRESS, LENGTH = 1M
+ #endif
++#ifdef MACHINE_ATOS_THREAD
++    /* The world runs as an ATOS thread: its code and variable space live in
++       TT-RAM (the kernel owns the low 550 KB), while the fixed-address parts
++       (sysvars below 0x800, .low_stram below 0x8000, __end_os_stram) must stay
++       in low ST-RAM because TOS software and EmuTOS itself use absolute
++       addresses there.  See docs/TOSBOX-MAPA-PAMIECI-20261027.md. */
++    worldtt : ORIGIN = 0x03000000, LENGTH = 16M
++#endif
+ }
+ 
+ /* Region used as read/write memory */
+@@ -60,12 +68,18 @@
+ #endif
+ 
+ /* Regions used by EmuTOS sections */
+-#if EMUTOS_LIVES_IN_RAM
++#ifdef MACHINE_ATOS_THREAD
++/* The world is an ATOS thread: code and variables in TT-RAM, the fixed
++   absolute parts (sysvars, .low_stram, __end_os_stram) in low ST-RAM. */
++REGION_ALIAS("REGION_READ_ONLY", worldtt)
++REGION_ALIAS("REGION_READ_WRITE", worldtt)
++#elif EMUTOS_LIVES_IN_RAM
+ REGION_ALIAS("REGION_READ_ONLY", REGION_RAM)
++REGION_ALIAS("REGION_READ_WRITE", REGION_RAM)
+ #else
+ REGION_ALIAS("REGION_READ_ONLY", rom)
+-#endif
+ REGION_ALIAS("REGION_READ_WRITE", REGION_RAM)
++#endif
+ 
+ SECTIONS
+ {
+@@ -103,6 +117,12 @@
+      */
+     .low_stram : SUBALIGN(2)
+     {
++#ifdef MACHINE_ATOS_THREAD
++        /* ATOS keeps 0x800-0x3E60 for the BIOS's own variables, so the world's
++           low area starts at 0x4000 (see docs/TOSBOX-MAPA-PAMIECI-20261027.md).
++           The ASSERT below still guarantees it stays under 0x8000. */
++        . = 0x4000;
++#endif
+         __low_stram_start = .;
+         obj/lowstram.o(.bss COMMON)
+         obj/lineavars.o(.bss COMMON)
 --- a/include/atos.h
 +++ b/include/atos.h
 @@ -0,0 +1,131 @@

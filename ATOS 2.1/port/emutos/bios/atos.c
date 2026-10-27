@@ -17,6 +17,16 @@
 #include "ikbd.h"
 #include "disk.h"
 #include "gemerror.h"
+
+#ifdef MACHINE_ATOS_THREAD
+/* Bring-up breadcrumb: 0x3F00-0x3F1F belongs to the world (memory map doc), so
+   a word here proves the thread build reached its own machine layer even when
+   nothing else can be trusted yet.  No stdint.h in this file: plain casts. */
+#define ATOS_THREAD_MARK(addr, value) \
+    (*((volatile unsigned short *)(unsigned long)(addr)) = (unsigned short)(value))
+#else
+#define ATOS_THREAD_MARK(addr, value) ((void)0)
+#endif
 #include <stdarg.h>
 #include "doprintf.h"
 
@@ -55,6 +65,7 @@ void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
  */
 void atos_screen_init_mode(void)
 {
+    ATOS_THREAD_MARK(0x3F12u, 0xA712u);	/* screen_init_mode entered */
 #ifdef ATOS_SELFTEST
     atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
 #endif
@@ -72,6 +83,7 @@ void atos_screen_init_mode(void)
 /* atos_screen_init_address - the world's framebuffer is ATOS memory. */
 void atos_screen_init_address(void)
 {
+    ATOS_THREAD_MARK(0x3F14u, 0xA713u);	/* screen_init_address entered */
 #ifdef ATOS_SELFTEST
     atos_mark(2, 0x41544f33ul);		/* "ATO3": screen_init_address */
 #endif
@@ -93,6 +105,7 @@ void atos_screen_init_address(void)
  */
 void atos_machine_detect(void)
 {
+    ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
 #ifdef ATOS_SELFTEST
     atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
     atos_selfhost_init();		/* fill the table before anything reads it */

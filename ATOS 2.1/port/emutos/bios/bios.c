@@ -810,8 +810,16 @@ BOOL can_shutdown(void)
  * exec the user interface (shell or AES)
  */
 
+#ifdef MACHINE_ATOS_THREAD
+#define ATOS_THREAD_MARK(addr, value) \
+    (*((volatile unsigned short *)(unsigned long)(addr)) = (unsigned short)(value))
+#else
+#define ATOS_THREAD_MARK(addr, value) ((void)0)
+#endif
+
 void biosmain(void)
 {
+    ATOS_THREAD_MARK(0x3F16u, 0xA714u);	/* biosmain entered */
     BOOL show_initinfo;         /* TRUE if welcome screen must be displayed */
     ULONG shiftbits;
 

@@ -207,3 +207,29 @@ zatrzymana, a nie „cicho psuta".
 **Następny krok:** przejście krok po kroku pierwszych ~40 instrukcji świata
 (technika breakpointu na `0x03000830` jest sprawdzona) i porównanie tego, co
 świat dostaje, z tym, czego oczekuje.
+
+
+## 9. Gdzie dokładnie pada świat (2026-10-27, pomiary)
+
+Breadcrumbs w kodzie świata (`-DMACHINE_ATOS_THREAD`, zapisy do `0x3F10-0x3F17`
+w rezerwie niskiego obszaru):
+
+| adres | znacznik | co oznacza |
+|---|---|---|
+| `0x3F10` | `0xA711` | `atos_machine_detect()` wszedł |
+| `0x3F12` | `0xA712` | `atos_screen_init_mode()` wszedł |
+| `0x3F14` | `0xA713` | `atos_screen_init_address()` wszedł |
+| `0x3F16` | `0xA714` | `biosmain()` wszedł |
+
+**Pomiar po skoku: wszystkie zera, `boot_stage = 0`.** Czyli świat pada
+w **asemblerowym starcie** (`_boot`), zanim wykona się jakikolwiek kod C.
+
+Z disasemblacji `_boot` (adresy w obrazie): `lea _stktop,sp` (0x3000800),
+wektory 0x10/0x2c, `VBR=0`, wyłączenie MMU (`PMOVE` z `zero`), test
+`resvalid` (w ATOS-ie 0, więc bez skoku), kopia `0x400→0x800`,
+`phystop/memvalid/memctrl`… — to wszystko jest jeszcze przed C.
+
+**Następny krok:** przejść `_boot` od `0x3000942` krokowo w debuggerze
+(technika breakpointu na `0x03000830` jest sprawdzona) albo zawęzić przez
+wyłączanie funkcji startowych (`CONF_WITH_RESET`, cartridge) i patrzeć, kiedy
+breadcrumb `0x3F16` zacznie się pojawiać.
