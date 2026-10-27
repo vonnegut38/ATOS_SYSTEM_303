@@ -233,3 +233,27 @@ wektory 0x10/0x2c, `VBR=0`, wyłączenie MMU (`PMOVE` z `zero`), test
 (technika breakpointu na `0x03000830` jest sprawdzona) albo zawęzić przez
 wyłączanie funkcji startowych (`CONF_WITH_RESET`, cartridge) i patrzeć, kiedy
 breadcrumb `0x3F16` zacznie się pojawiać.
+
+
+## 10. Naprawiony błąd loadera: kopia na siebie (2026-10-27)
+
+Debugger pokazał, że jądro **padało we własnym loaderze**, a nie świat:
+
+```
+55096: moveb %a0@(0,%d2:l),%a0@(0,%d0:l)   ; staging 0x03000000 -> base 0x03000800
+```
+
+Kopia „na siebie" z zakładką `+0x800` (dst > src, kopiowanie w przód) —
+klasyczne nakładanie zakresów. Poprawka: loader czyta plik **dwa razy** —
+najpierw 32-bajtowy nagłówek (`kfat_read_path_at` offset 0), waliduje
+`os_beg`, potem wczytuje cały obraz **wprost pod `base`**. Bufor stagingowy
+zniknął całkowicie.
+
+Zmierzone po poprawce: `reason=0`, `stage=3`, `entry=0x03000830` — loader
+działa i nic nie pada po stronie jądra.
+
+**Co zostało:** po skoku breadcrumbs w świecie nadal są zerami
+(`machine_detect`, `biosmain` nie wchodzą), `boot_stage = 0` — czyli świat
+pada w swoim **asemblerowym** starcie. Następny krok bez zmian: krokowe
+przejście pierwszych instrukcji od `0x0300084E` (technika breakpointu na
+`0x03000830` jest sprawdzona).

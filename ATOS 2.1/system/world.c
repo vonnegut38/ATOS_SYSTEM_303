@@ -181,15 +181,16 @@ int world_load(const char *name)
     static const char default_name[] = "\\SYSTEM\\WORLD.IMG";
     const char *path = name ? name : default_name;
     world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
-    uint32_t size = 0;
-    enum fat_file_state st;
-    const uint8_t *hdr;
+    uint8_t hdr[32];
+    uint8_t attr = 0;
+    uint32_t size = 0, got = 0;
     uint32_t entry, base, end;
 
     g_world_entry = 0;
     g_world_image_size = 0;
     g_world_load_stage = 0;
     g_world_load_reason = 0;
+
     if (g_world_tt_bytes < 4u * 1024u * 1024u) {
         g_world_load_reason = 8;		/* no TT-RAM: refuse to start */
         g_world_load_stage = 1;
@@ -197,10 +198,7 @@ int world_load(const char *name)
     }
     world_table_build();
 
-    /* 2 MB of ST-RAM for the world's programs (screen, DMA buffers,
-       Mxalloc(...,0)).  Without it the world would only get its screen, which
-       is not enough to run anything - refuse instead of pretending. */
-    g_world_st_largest = kmem_user_largest(0);
+    /* 2 MB of ST-RAM for the world's programs (screen, DMA, Mxalloc(...,0)). */
     if (world_st_pool == 0)
         world_st_pool = kmem_alloc(WORLD_ST_POOL_SIZE, 256u, KMEM_OWNER_KERNEL, 0u, 0);
     if (world_st_pool == 0) {
@@ -209,30 +207,21 @@ int world_load(const char *name)
     }
     world_table_build();			/* publish base/size of the pool */
 
-    st = kfat_load_path(path, (void *)(uintptr_t)WORLD_IMAGE_ADDR,
-                        WORLD_IMAGE_MAX, &size);
-    if (st != FAT_FILE_FOUND) {
-        g_world_load_reason = 1;		/* image missing / unreadable */
+    if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND || size < 32u) {
+        g_world_load_reason = (size < 32u && size != 0u) ? 2u : 1u;
         g_world_load_stage = 2;
         return -1;
     }
     g_world_load_stage = 2;
 
-    /*
-     * The image decides where it goes: an Atari OS header is
-     *     +0  BRA.S   to the code       +4  reseth  = entry point
-     *     +8  os_beg  = load address    +12 os_end  = end of the image
-     *     +28 code and data
-     * (bios/startup.S, _os_header).  Taking the addresses FROM THE HEADER and
-     * checking them against the window reserved for the world is what keeps a
-     * broken or hostile image from writing anywhere in the kernel: nothing is
-     * copied until every check below passes, and no check can be skipped.
-     */
-    if (size < 32u) {
-        g_world_load_reason = 2;		/* too small to hold a header */
+    /* Header only: an Atari OS header is 28 bytes and carries the load address
+       (+8 os_beg) and the entry point (+4 reseth).  Reading it first is what
+       lets the image decide where it goes while nothing has been written yet. */
+    if (kfat_read_path_at(path, 0, hdr, sizeof hdr, &got) != FAT_FILE_FOUND ||
+        got < 16u) {
+        g_world_load_reason = 1;
         return -1;
     }
-    hdr = (const uint8_t *)(uintptr_t)WORLD_IMAGE_ADDR;
     entry = ((uint32_t)hdr[4] << 24) | ((uint32_t)hdr[5] << 16) |
             ((uint32_t)hdr[6] << 8) | (uint32_t)hdr[7];
     base  = ((uint32_t)hdr[8] << 24) | ((uint32_t)hdr[9] << 16) |
@@ -240,7 +229,6 @@ int world_load(const char *name)
     end   = ((uint32_t)hdr[12] << 24) | ((uint32_t)hdr[13] << 16) |
             ((uint32_t)hdr[14] << 8) | (uint32_t)hdr[15];
 
-    /* The world may only be linked inside its own TT window. */
     if (base < WORLD_WINDOW_MIN || base >= WORLD_WINDOW_MAX || (base & 3u)) {
         g_world_load_reason = 3;		/* load address outside the window */
         return -1;
@@ -249,29 +237,25 @@ int world_load(const char *name)
         g_world_load_reason = 4;		/* image would run past the window */
         return -1;
     }
-    /* os_end points at the end of the OS *including* its low-RAM BSS, so it is
-       not obliged to sit inside the file: only sanity-check it, never reject on
-       it.  (In the split build __endvdibss lives in low RAM and would always
-       look "outside" the image.) */
     if (end != 0u && end < base)
-        g_world_load_reason = 5;		/* must at least be above the image */
-    if (g_world_load_reason != 0u) {
-        return -1;				/* os_end below the image base */
-    }
-    if (entry < base || entry >= base + size || (entry & 1u)) {
+        g_world_load_reason = 5;		/* header contradicts itself */
+    else if (entry < base || entry >= base + size || (entry & 1u))
         g_world_load_reason = 6;		/* entry not inside the image */
+    if (g_world_load_reason != 0u)
         return -1;
-    }
 
-    /* All checks passed: move the image to where its header says it belongs.
-       Copy forwards; the staging area is below the link address, so the ranges
-       cannot overlap in a way that matters. */
-    {
-        uint8_t *dst = (uint8_t *)(uintptr_t)base;
-        const uint8_t *src = hdr;
-        uint32_t n = size;
-        while (n--)
-            *dst++ = *src++;
+    /*
+     * Load STRAIGHT to the address the header asks for.  The first version
+     * staged the file at WORLD_IMAGE_ADDR and copied it up to `base`, which
+     * overlaps (base = staging + 0x800) and corrupted the source while copying
+     * it - the kernel died inside its own moveb loop.  Reading the file
+     * twice (32-byte header, then the whole image) costs one extra FAT walk
+     * and removes the staging copy entirely.
+     */
+    if (kfat_read_path_at(path, 0, (void *)(uintptr_t)base, size, &got) != FAT_FILE_FOUND ||
+        got != size) {
+        g_world_load_reason = 9;		/* read failed or short */
+        return -1;
     }
 
     g_world_entry = entry;
@@ -279,14 +263,9 @@ int world_load(const char *name)
     t->tt_base = base;
     t->tt_size = size;
 
-    /*
-     * Clear the world's low-BSS window.  0x0-0x7FF is page 0 (swapped per
-     * context, not cleared here), 0x800-0x3E60 is the BIOS's own variables
-     * (see the memory map document) and the world's .low_stram lives from
-     * 0x4000.  Zeroing 0x800-0x4000 would wipe ATOS state that is still in
-     * use, which is exactly the kind of "it worked in the test" bug this
-     * check exists to prevent.
-     */
+    /* The low part of the world (sysvars below 0x800 are page 0, the rest is
+       .low_stram BSS) is not in the file.  ATOS keeps 0x800-0x3E60 for the BIOS
+       and the world's low area starts at 0x4000. */
     { extern void *memset(void *, int, unsigned long);
       memset((void *)(uintptr_t)WORLD_LOW_BSS_START, 0,
              WORLD_LOW_BSS_END - WORLD_LOW_BSS_START); }
