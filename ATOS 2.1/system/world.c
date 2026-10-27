@@ -27,6 +27,7 @@
    already has -Iinclude. */
 #include "system.h"
 #include "kernel_fat.h"
+#include "kernel_memory.h"
 
 
 /* Fixed addresses of the contract. */
@@ -45,6 +46,12 @@
 
 /* Screen buffer the world draws into.  In the final design this is a WM
    surface; here it is a static buffer so the loader can be tested alone. */
+/* The world's ST-RAM pool (decision 2026-10-27: 2 MB).  It is taken from the
+   kernel allocator, not from a hard-coded range: the kernel already owns the
+   ST-RAM map, so a fixed window would either collide with its heap or need a
+   second bookkeeper.  Allocated lazily, once. */
+#define WORLD_ST_POOL_SIZE (2u * 1024u * 1024u)
+static uint8_t *world_st_pool;
 static uint8_t world_screen[640u * 400u / 8u] __attribute__((aligned(256)));
 
 /* Mirror of the layout in port/emutos/include/atos.h (version 2).  Kept as a
@@ -72,7 +79,10 @@ volatile uint32_t g_world_load_stage;    /* 0 = idle, 1 = table, 2 = image, 3 = 
 volatile uint32_t g_world_entry;
 volatile uint32_t g_world_image_size;
 volatile uint32_t g_world_ticks_in;      /* ticks the kernel delivered */
-volatile uint32_t g_world_load_reason;   /* 0 = ok, 1..6 = refusal code */
+volatile uint32_t g_world_load_reason;   /* 0 = ok; see docs for the codes */
+volatile uint32_t g_world_st_largest;    /* largest free ST block when asked */
+/* TT-RAM available to the world, set by the kernel before world_load(). */
+volatile uint32_t g_world_tt_bytes;
 
 static void world_flush(void) { }
 static void world_set_color(uint32_t index, uint32_t rgb) { (void)index; (void)rgb; }
@@ -96,8 +106,8 @@ static void world_table_build(void)
     t->version = 2;
     t->hz_rez = 640; t->vt_rez = 400; t->planes = 1;
     t->screen = world_screen;
-    t->st_base = (uint32_t)(uintptr_t)world_screen;
-    t->st_size = sizeof world_screen;
+    t->st_base = (uint32_t)(uintptr_t)(world_st_pool ? world_st_pool : world_screen);
+    t->st_size = world_st_pool ? WORLD_ST_POOL_SIZE : sizeof world_screen;
     t->tt_base = WORLD_IMAGE_ADDR;
     t->tt_size = 0;                       /* filled in once the size is known */
     t->flush = world_flush;
@@ -135,7 +145,24 @@ int world_load(const char *name)
     g_world_image_size = 0;
     g_world_load_stage = 0;
     g_world_load_reason = 0;
+    if (g_world_tt_bytes < 4u * 1024u * 1024u) {
+        g_world_load_reason = 8;		/* no TT-RAM: refuse to start */
+        g_world_load_stage = 1;
+        return -1;
+    }
     world_table_build();
+
+    /* 2 MB of ST-RAM for the world's programs (screen, DMA buffers,
+       Mxalloc(...,0)).  Without it the world would only get its screen, which
+       is not enough to run anything - refuse instead of pretending. */
+    g_world_st_largest = kmem_user_largest(0);
+    if (world_st_pool == 0)
+        world_st_pool = kmem_alloc(WORLD_ST_POOL_SIZE, 256u, KMEM_OWNER_KERNEL, 0u, 0);
+    if (world_st_pool == 0) {
+        g_world_load_reason = 7;		/* no ST-RAM pool for the world */
+        return -1;
+    }
+    world_table_build();			/* publish base/size of the pool */
 
     st = kfat_load_path(path, (void *)(uintptr_t)WORLD_IMAGE_ADDR,
                         WORLD_IMAGE_MAX, &size);

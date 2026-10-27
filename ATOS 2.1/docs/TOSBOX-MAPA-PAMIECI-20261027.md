@@ -92,7 +92,21 @@ dwie sekcje wyjściowe z różnymi `>region` i zachowanym `ASSERT` na
 3. **Przełączanie tylko z Timer C** (jak persona). Przyciski/klik w okno nie
    przełączają kontekstu.
 4. **TT-RAM: w naszej konfiguracji zawsze 4–64 MB. Brak TT-RAM = odmowa
-   startu świata** (loader nie rusza; `kafel` zostaje w ATOS-ie).
+   startu świata.** Wdrożone: próg `< 4 MB` ustawia `g_world_load_reason = 8`
+   i loader nie rusza obrazu (ATOS działa dalej).
+
+### 6b. Wdrożenie decyzji (zmierzone)
+
+```
+tt_bytes = 0x04000000 (64 MB)   reason = 0   stage = 3
+ST pula świata : base = 0x0008D100  size = 0x00200000  (2 MB, dokładnie)
+obraz świata   : base = 0x03000800  size = 0x0003FC9E  entry = 0x03000830
+```
+
+Pula ST jest **alokowana z allocatora jądra** (`kmem_alloc(2 MB, 256,
+KMEM_OWNER_KERNEL)`), nie z zaszytego zakresu — dzięki temu nie koliduje ze
+stertą ATOS-a. Uwaga: `pool_alloc()` odrzuca `owner == 0` („`if(!bytes||!owner)
+return 0`"), co kosztowało jedną iterację — stąd `KMEM_OWNER_KERNEL`.
 
 ## 6a. Stan wdrożenia (2026-10-27)
 

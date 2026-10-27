@@ -14,7 +14,8 @@ extern volatile uint32_t g_world_load_stage;   /* 0 idle, 1 table, 2 image, 3 re
 extern volatile uint32_t g_world_entry;
 extern volatile uint32_t g_world_image_size;
 extern volatile uint32_t g_world_ticks_in;
-/* Why the last world_load() refused an image (0 = no refusal). */
+extern volatile uint32_t g_world_tt_bytes;
+/* Why the last world_load() refused an image (0 = no refusal; 7 = no ST pool). */
 extern volatile uint32_t g_world_load_reason;
 
 #endif
