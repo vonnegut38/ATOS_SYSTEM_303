@@ -16,6 +16,7 @@
 #include "lineavars.h"
 #include "biosdefs.h"
 #include "ikbd.h"
+#include "gemerror.h"
 
 /* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
    sysvar lives in bios/lineavars.S. */
@@ -105,6 +106,31 @@ static void atos_ikbd_poll(void)
         }
         kbd_int(b);			/* keyboard scancode */
     }
+}
+
+/*
+ * atos_rw - sector I/O through the host
+ *
+ * The world's block layer calls this instead of talking to ACSI/IDE/SCSI.  It
+ * is the only place where the world's GEMDOS meets storage, so the host decides
+ * what the world's C: actually is (a disk image file, a real partition, later a
+ * host-drive translator).  Keeping it at sector level also means EmuTOS's own
+ * partition scan, BPB handling and FAT code stay untouched - and that the world
+ * never mounts the ATOS-booted partition twice with two independent caches.
+ */
+WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer)
+{
+    if (rw == 0) {			/* read */
+        if (atos_host->read_sectors == NULL)
+            return EREADF;
+        return atos_host->read_sectors(sector, count, buffer);
+    }
+    if (rw == 1) {			/* write */
+        if (atos_host->write_sectors == NULL)
+            return EWRPRO;
+        return atos_host->write_sectors(sector, count, buffer);
+    }
+    return EINVFN;
 }
 
 /*

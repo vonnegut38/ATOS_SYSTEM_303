@@ -61,7 +61,7 @@
 +#endif /* ATOS_SELFTEST */
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,175 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -80,6 +80,7 @@
 +#include "lineavars.h"
 +#include "biosdefs.h"
 +#include "ikbd.h"
++#include "gemerror.h"
 +
 +/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
 +   sysvar lives in bios/lineavars.S. */
@@ -169,6 +170,31 @@
 +        }
 +        kbd_int(b);			/* keyboard scancode */
 +    }
++}
++
++/*
++ * atos_rw - sector I/O through the host
++ *
++ * The world's block layer calls this instead of talking to ACSI/IDE/SCSI.  It
++ * is the only place where the world's GEMDOS meets storage, so the host decides
++ * what the world's C: actually is (a disk image file, a real partition, later a
++ * host-drive translator).  Keeping it at sector level also means EmuTOS's own
++ * partition scan, BPB handling and FAT code stay untouched - and that the world
++ * never mounts the ATOS-booted partition twice with two independent caches.
++ */
++WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer)
++{
++    if (rw == 0) {			/* read */
++        if (atos_host->read_sectors == NULL)
++            return EREADF;
++        return atos_host->read_sectors(sector, count, buffer);
++    }
++    if (rw == 1) {			/* write */
++        if (atos_host->write_sectors == NULL)
++            return EWRPRO;
++        return atos_host->write_sectors(sector, count, buffer);
++    }
++    return EINVFN;
 +}
 +
 +/*
@@ -302,7 +328,7 @@
  #endif
 --- a/include/atos.h
 +++ b/include/atos.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,83 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -344,6 +370,13 @@
 +       calls it from Timer C (50 Hz).  Host -> world direction, the only field
 +       the world writes. */
 +    void (*tick)(void);
++    /* Sector I/O for the world's C: drive.  The world never touches ACSI/IDE:
++       ATOS reads and writes the sectors of a disk image (or a real volume) and
++       the world's BDOS sees an ordinary block device.  count is in 512-byte
++       sectors, the buffer must hold count*512 bytes; both return 0 on success
++       or a GEMDOS error (EREADF/EWRPRO/EINVFN). */
++    WORD (*read_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
++    WORD (*write_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
 +} atos_host_t;
 +
 +/*
@@ -375,6 +408,8 @@
 +void atos_machine_detect(void);
 +/* one 50 Hz host tick; called by ATOS Timer C, never by EmuTOS itself */
 +void atos_tick(void);
++/* sector I/O hook for the world's block layer (disk.c) */
++WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
 +
 +#endif /* ATOS_H */
 --- a/include/config.h

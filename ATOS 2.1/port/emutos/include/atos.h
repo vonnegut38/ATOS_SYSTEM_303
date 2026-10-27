@@ -39,6 +39,13 @@ typedef struct atos_host {
        calls it from Timer C (50 Hz).  Host -> world direction, the only field
        the world writes. */
     void (*tick)(void);
+    /* Sector I/O for the world's C: drive.  The world never touches ACSI/IDE:
+       ATOS reads and writes the sectors of a disk image (or a real volume) and
+       the world's BDOS sees an ordinary block device.  count is in 512-byte
+       sectors, the buffer must hold count*512 bytes; both return 0 on success
+       or a GEMDOS error (EREADF/EWRPRO/EINVFN). */
+    WORD (*read_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
+    WORD (*write_sectors)(ULONG lba, UWORD count, UBYTE *buffer);
 } atos_host_t;
 
 /*
@@ -70,5 +77,7 @@ void atos_screen_init_address(void);
 void atos_machine_detect(void);
 /* one 50 Hz host tick; called by ATOS Timer C, never by EmuTOS itself */
 void atos_tick(void);
+/* sector I/O hook for the world's block layer (disk.c) */
+WORD atos_rw(UWORD rw, ULONG sector, UWORD count, UBYTE *buffer);
 
 #endif /* ATOS_H */

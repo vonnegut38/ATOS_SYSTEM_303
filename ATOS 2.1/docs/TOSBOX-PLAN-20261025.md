@@ -132,6 +132,25 @@ Wniosek dla modelu bez zmian: strona 0 i VBR muszą należeć do świata, żeby
 EmuTOS mógł robić swoje sztuczki ze stroną zerową — ale pierwszy realny błąd
 był inny i już go nie ma.
 
+**Dowód, że świat naprawdę działa (odczyt sysvarów po starcie):**
+
+| adres | co | wartość | skąd |
+|---|---|---|---|
+| 0x42E | `_memtop` | `0x00400000` | `atos_machine_detect` → `phystop = host->ram_bytes` |
+| 0x44E | `_v_bas_ad` | `0x00C00000` | `atos_screen_init_address` → `host->screen` |
+| 0x5A0 | cookie jar | `_CPU = 0x1E` (68030), `_VDO = -1` | inicjalizacja EmuTOS |
+| 0x800 | sektor startowy | same zera | **brak dysku** w warstwie maszyny |
+
+Czyli EmuTOS przeszedł inicjalizację na naszym „sprzęcie" i zatrzymuje się
+dokładnie tam, gdzie kończy się warstwa maszyny: nie ma z czego wystartować.
+
+**Dysk — API dodane, podłączenie jeszcze nie:** `atos_host_t` ma
+`read_sectors`/`write_sectors` (512 B, `count` sektorów, buf), a `bios/atos.c`
+ma `atos_rw(rw, sector, count, buf)` zwracające kody GEMDOS. Podłączenie do
+EmuTOS: `bios/disk.c:1177` (`disk_rw()`, `switch(bus)`) + enumeracja jednostki
+w `blkdev_hdv_init()` i tablica `units[]` (dla `MACHINE_ATOS` najlepiej
+pożyczyć numerację ACSI 2–9, bo `CONF_WITH_ACSI=0`).
+
 ### Kolejność (recenzja §6)
 
 1. `atos_math.c` + test hostowy — **zrobione** (`tests/test_atos_math.c`,
