@@ -285,3 +285,36 @@ wykonywalny** w tej konfiguracji (albo wyjątek jest zagnieżdżony).
 kodem (np. do zapasowego obszaru obrazu świata w TT, `0x03001000`) i sprawdzić,
 czy wyjątek znika; równolegle sprawdzić, co dokładnie leży pod `0x3F00`
 w mapie ATOS-a (czy nie ma tam okna sprzętowego).
+
+
+## 12. Pułapka v2: samo `jsr` do świata (2026-10-27)
+
+Pułapka przeniesiona z `0x3F00` (nie-wykonywalne) do **kodu jądra**
+(`world_trap`), maskuje przerwania i zapisuje tylko **pierwszą** ramkę.
+Dodatkowo obejmuje wyłącznie wektory wyjątków (2–31), bo wcześniejsza wersja
+łapała też IRQ — pierwsza „ramka" okazała się przerwaniem, nie błędem.
+
+Zmierzone (`world_trap_frame`, adresy z `nm` tego samego builda):
+
+```
+loader: reason=0 stage=3 entry=0x03000830
+trap_seen = 1
+ramka: SP=0x3FED04  SR=0x2000  PC=0x000550A8
+```
+
+`0x550A8`/`0x550AC` to w `world_jump`:
+
+```
+550aa: movea.l %a0,%a0
+550ac: jsr     (%a0)      ← skok do świata
+550ae: bra.s   550ae      ← pętla (osiągalna tylko po powrocie)
+```
+
+Czyli wyjątek powstaje **na samym skoku** (`jsr`), a nie w kodzie świata.
+To zwęża problem do ostatniej instrukcji przejęcia: argumenty `world_jump`
+(entry `0x03000830`, stack `0x0303FFD4` — oba widoczne na stosie jądra)
+i samo `jsr`.
+
+**Następny krok:** sprawdzić w debuggerze stan tuż przed `jsr` (A0/A1, SR, SP)
+i typ wyjątku (adres błędu w ramce), a potem — jeśli to address error —
+poprawić argumenty `world_jump`.

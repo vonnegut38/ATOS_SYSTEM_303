@@ -22,3 +22,27 @@ world_jump:
         movea.l %a0,%a0
         jsr     (%a0)                   /* never returns */
 1:      bra.s   1b
+
+/*
+ * world_trap - every exception vector while the world owns the machine
+ *
+ * It records the stack pointer and the first words of the exception frame,
+ * then spins.  It lives in the kernel image on purpose: the earlier attempt put
+ * the stub at 0x3F00 in the world's low area and the CPU faulted while
+ * executing it (frame: PC=0x3F00, access address 0x3F00), so the address was
+ * not a safe place for code.  Kernel text always is.
+ */
+        .globl  world_trap
+world_trap:
+        move.w  #0x2700,%sr             /* no interrupt storm while we record */
+        tst.l   world_trap_seen
+        bne.s   1f                      /* keep only the FIRST frame */
+        move.l  #1,world_trap_seen
+        lea     world_trap_frame,%a0
+        move.l  %sp,(%a0)+
+        move.l  (%sp),(%a0)+
+        move.l  4(%sp),(%a0)+
+        move.l  8(%sp),(%a0)+
+        move.l  12(%sp),(%a0)+
+        move.l  16(%sp),(%a0)+
+1:      bra.s   1b

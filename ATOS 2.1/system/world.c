@@ -81,6 +81,9 @@ volatile uint32_t g_world_image_size;
 volatile uint32_t g_world_ticks_in;      /* ticks the kernel delivered */
 volatile uint32_t g_world_load_reason;   /* 0 = ok; see docs for the codes */
 volatile uint32_t g_world_st_largest;    /* largest free ST block when asked */
+/* SP + first five frame words recorded by world_trap (system/world_jump.S). */
+volatile uint32_t world_trap_frame[6];
+volatile uint32_t world_trap_seen;
 /* TT-RAM available to the world, set by the kernel before world_load(). */
 volatile uint32_t g_world_tt_bytes;
 
@@ -135,6 +138,7 @@ static void world_table_build(void)
 static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
 
 extern void world_jump(void *entry, void *stack);
+extern void world_trap(void);
 
 /*
  * world_enter - hand the machine over to the world.
@@ -175,16 +179,24 @@ int world_enter(void)
         __asm__ __volatile__("move.w #0x2700,%%sr" ::: "memory");
         /* 0x3F00 sits in the world's reserved low area, below its .low_stram
            and above the BIOS's variables: a safe place for a trap stub. */
-        *((volatile uint16_t *)(uintptr_t)0x3F00u) = 0x60FEu;	/* bra.s * */
         /*
          * Start at 0x8, not 0x0: on Atari hardware the first two longs are
          * routed to the ROM and writing them raises a bus error (the same rule
          * that makes TOS's vector table begin at offset 8).  Writing them cost
-         * a kernel fault at 0x54E4C with a0=4 - measured, and it is the reason
-         * the handover never reached the world.
+         * a kernel fault at 0x54E4C with a0=4 - measured.
+         *
+         * The stub is kernel code (world_trap), not a byte pattern in the
+         * world's low area: executing from 0x3F00 faulted too.
          */
-        for (i = 2; i < 0x100u; ++i)
-            vec[i] = 0x3F00u;
+        /*
+         * Only the EXCEPTION vectors (2..31, addresses 0x08..0x7F).  Pointing
+         * the interrupt vectors at the trap too made the very first VBL look
+         * like a crash: the first frame captured was an interrupt taken inside
+         * world_load with SR=0x2000 - measured, and it stopped the handover
+         * before the jump.  The world installs its own handlers for the rest.
+         */
+        for (i = 2; i < 32u; ++i)
+            vec[i] = (uint32_t)(uintptr_t)world_trap;
     }
 
     world_jump((void *)(uintptr_t)g_world_entry,
