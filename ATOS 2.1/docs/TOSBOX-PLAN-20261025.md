@@ -188,10 +188,15 @@ EmuTOS trzyma `phystop` jako **koniec rozłączny** (przy `CONF_STRAM_SIZE`
 Options`, dyski **A:–K:**, kosz, drukarka, kursor. Bufor ekranu: **0,4642**
 bieli przy 0,4786 w referencji, różnica 9 098 px (3,55 %).
 
-Ta różnica **nie jest błędem**: referencja startowała bez dysków (pusty
-pulpit), a świat ma syntetyczny AHDI+FAT12, więc EmuTOS rysuje ikony napędów.
-Żeby porównanie było 1:1, referencję trzeba uruchomić z tym samym dyskiem —
-wtedy `cmp_fb.py` powinien dać ~0 px.
+Ta różnica **nie jest błędem** — wręcz odwrotnie. Zrzut referencji
+(`docs/screenshots/ref-emutos-no-disk.png`) pokazuje, że bez żadnego dysku
+EmuTOS **nie rysuje nawet paska menu** (samo tło + kursor), bo nie ma z czego
+wystartować pulpitu. Świat ma syntetyczny AHDI+FAT12, więc dostaje pełny
+pulpit: menu `Desk File View Options`, napędy A:–K:, kosz, drukarkę.
+
+Czyli w tej konfiguracji świat jest **bardziej funkcjonalny niż goła
+referencja**. Porównanie 1:1 wymaga tej samej konfiguracji dysków po obu
+stronach — do zrobienia, gdy referencja dostanie ten sam obraz dysku.
 
 ### Recenzja 2026-10-27: poprawki i nowe stanowisko
 
