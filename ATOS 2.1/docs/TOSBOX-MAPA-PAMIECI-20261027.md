@@ -707,3 +707,39 @@ z plikiem `.cpu 68030`), a nie z kodu świata.
 | świat wykonuje swój kod C | `boot_stage` 1 → 2 → 3 |
 | świat nie może wykonać `PMOVE` | §26 |
 | „świat czyści pamięć ATOS-a" | **NIEUDOWODNIONE** — kanarki nie były zapisywane tam, gdzie myślałem |
+
+
+## 28. Sonda z 28.10: świat ŻYJE — i moje „zapisy nie docierają" było artefaktem
+
+Przebieg `work/probe_mmuconf.py work/world-probe.img` (obraz zbudowany z
+obecnym `memory.S`, bez `--mmu on`):
+
+```
+boot_stage 0x3F00040   = 3
+TT control 0x3F00400   = c0dec0de   ✓ przeżyło
+world marks 0x3F10     = a711 a712 a713 a714   ✓ WSZYSTKIE cztery etapy
+ST canary 0x10000      = c0de        ✓ ZAPIS DOTARŁ
+dane/PC                = SR=2300, VBR=0, CACR=0x3111, PC=0x0300aa34 (obraz świata)
+$ffff8001 config       = 2 zapisy, oba z PC=0xe0010c / 0xe00198 (BIOS ROM, nie świat)
+world I/O writes       = fffffa11:4402 (MFP), ffff8606:73 (DMA), fffffc02:17 (IKBD), ...
+trace                  = 11045 linii, 10708 z PC w obrazie świata
+```
+
+**Wnioski:**
+
+1. **Sprostowanie §25:** zapisy świata w niski ST **docierają** (`0x10000 = c0de`).
+   Poprzedni wynik (wszystkie kanarki = 0) był artefaktem **flagi `--mmu on`**,
+   którą sam dodałem do przebiegów. Bez niej świat pisze normalnie. Wszystkie
+   przebiegi §23–§25 miały tę flagę, więc ich wyniki są **nieważne**.
+2. Świat dochodzi do **`biosmain`** (`a714`) i dalej — czyli nie stoi na
+   `screen_init_address`, jak zakładałem.
+3. Świat **przejął sprzęt**: pisze do MFP (`fffffa11`), IKBD (`fffffc02`)
+   i DMA (`ffff8606`) — dokładnie tryb pełnoekranowy opisany w analizie
+   z 28.10, a nie tryb okna.
+4. `$ffff8001` (kontroler pamięci) jest zapisywany **tylko z BIOS-u**, nie
+   ze świata — poprawka `memconf` działa.
+
+**Praktyczny wniosek dla kolejnych przebiegów:** NIE używać `--mmu on`
+z obecnym światem (jego start wyłącza PMMU przez `PMOVE`, a emulacja MMU
+w Hatari zmienia wtedy zachowanie zapisów). Flaga będzie potrzebna dopiero
+przy właściwej izolacji PMMU.
