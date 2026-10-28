@@ -16,6 +16,9 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
+#ifdef MACHINE_ATOS
+#include "atos.h"
+#endif
 #include "bdosdefs.h"
 #include "fs.h"
 #include "mem.h"
@@ -279,6 +282,11 @@ long xexec(WORD flag, char *path, char *tail, char *env)
         return rc;
     }
 
+#ifdef MACHINE_ATOS_WINDOW
+    /* Host policy "fast RAM": load and Malloc every program in alt-RAM. */
+    if (atos_host->tt_policy == 1)
+        hdr.h01_flags |= PF_TTRAMLOAD | PF_TTRAMMEM;
+#endif
     /* allocate the environment first, depending on memory policy */
     env_ptr = alloc_env(hdr.h01_flags, env);
     if (env_ptr == NULL) {

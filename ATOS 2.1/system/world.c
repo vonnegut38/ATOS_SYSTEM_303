@@ -28,6 +28,7 @@
 #include "system.h"
 #include "kernel_fat.h"
 #include "kernel_memory.h"
+#include "kernel_block.h"
 
 
 /* Fixed addresses of the contract. */
@@ -44,6 +45,9 @@
 #define WORLD_TT_REQUIRED  (WORLD_TABLE_ADDR + 0x800u - 0x01000000u)	/* ~47.5 MB */
 #define WORLD_WINDOW_MIN   0x03000000u
 #define WORLD_WINDOW_MAX   0x03F00000u
+#define WORLD_ALTRAM_BASE  0x03100000u	/* above the image (< 1 MB with BSS) */
+#define WORLD_ALTRAM_END   0x03EF0000u
+#define WORLD_TT_SCREEN    0x03EF0000u	/* 32000 B, below the host table */
 
 /* Screen buffer the world draws into.  In the final design this is a WM
    surface; here it is a static buffer so the loader can be tested alone. */
@@ -84,6 +88,7 @@ typedef struct {
        from here, so the chips stay ATOS's and only exceptions/traps are the
        world's. */
     uint32_t *host_vectors;
+    uint32_t altram_base, altram_size, tt_policy;
 } world_host_t;
 
 /* Diagnostics readable from a test (and from the BIOS symbol table). */
@@ -119,6 +124,12 @@ static int32_t world_ikbd_read(uint8_t *buffer, uint32_t max);
 static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer);
 static int32_t world_write_sectors(uint32_t lba, uint32_t count, uint8_t *buffer);
 static uint32_t world_disk_sectors(void);
+/* \SYSTEM\WORLD.TT present = every world program in fast RAM (tt_policy 1). */
+static uint32_t world_tt_policy(void)
+{
+    uint32_t size = 0; uint8_t attr = 0;
+    return kfat_stat_path("\\SYSTEM\\WORLD.TT", &size, &attr) == FAT_FILE_FOUND ? 1u : 0u;
+}
 
 /*
  * world_table_build - fill the host table at the fixed address.
@@ -148,6 +159,13 @@ static void world_table_build(void)
     t->disk_sectors = world_disk_sectors();	/* 0 = no C: for the world */
     t->consume_ticks = 0;		/* published by the world, never by us */
     t->host_vectors = (uint32_t *)(uintptr_t)atos_page0;	/* filled by world_enter() */
+    /* Fast RAM: the free part of the world's TT window (image below, host
+       table above).  The screen lives in TT too: nothing scans it out, the
+       kernel composes it into a window, and TF536 ST-RAM is an 8 MHz bus. */
+    t->altram_base = WORLD_ALTRAM_BASE;
+    t->altram_size = WORLD_ALTRAM_END - WORLD_ALTRAM_BASE;
+    t->tt_policy = world_tt_policy();
+    t->screen = (uint8_t *)(uintptr_t)WORLD_TT_SCREEN;
     t->pending_ticks = 0;
     t->boot_stage = 0;
     t->ticks_taken = 0;
@@ -477,9 +495,10 @@ extern uint16_t kgfx_planar_surface_pitch;
 extern volatile uint32_t kernel_timer_ticks;
 
 volatile uint32_t g_world_presents;	/* diagnostics: frames pushed to the window */
+volatile uint32_t g_world_present_rows;	/* rows expanded in total */
 static uint8_t *world_surface;
 static uint32_t world_present_at;
-static uint8_t world_shadow[32000];
+static uint8_t world_shadow[32000] __attribute__((aligned(4)));
 
 void world_present(void)
 {
@@ -487,7 +506,7 @@ void world_present(void)
     const uint8_t *src;
     uint8_t *saved_override;
     uint16_t saved_pitch;
-    uint32_t i, changed = 0;
+    uint32_t changed = 0;
 
     if (!g_world_enabled || !world_started || t->screen == 0)
         return;
@@ -508,20 +527,33 @@ void world_present(void)
         changed = 1;
     }
     src = t->screen;
-    for (i = 0; i < sizeof world_shadow; ++i)
-        if (world_shadow[i] != src[i]) { changed = 1; break; }
-    if (!changed)
-        return;
-    for (; i < sizeof world_shadow; ++i)
-        world_shadow[i] = src[i];
-    saved_override = kgfx_planar_surface_override;
-    saved_pitch = kgfx_planar_surface_pitch;
-    kgfx_planar_surface_override = world_surface;
-    kgfx_planar_surface_pitch = kvideo_mode_width();
-    kgfx_blit_mono(world_shadow, 0, 0, 640, 400, 80, WORLD_PAL_INK, WORLD_PAL_PAPER);
-    kgfx_planar_surface_override = saved_override;
-    kgfx_planar_surface_pitch = saved_pitch;
-    kernel_wm_app_dirty(world_surface, 0, 0, 640, 400);
+    {
+        /* Only the rows that changed: a blinking cursor or a counter should
+           cost one text line, not the whole 640x400 expansion (256 000 px). */
+        const uint32_t *s32 = (const uint32_t *)(const void *)src;
+        uint32_t *d32 = (uint32_t *)(void *)world_shadow;
+        int32_t first = -1, last = -1, y;
+        for (y = 0; y < 400; ++y) {
+            const uint32_t *a = s32 + y * 20, *e = a + 20;
+            uint32_t *b = d32 + y * 20;
+            int diff = changed;
+            for (; a < e; ++a, ++b)
+                if (*a != *b) { *b = *a; diff = 1; }
+            if (diff) { if (first < 0) first = y; last = y; }
+        }
+        if (first < 0)
+            return;
+        saved_override = kgfx_planar_surface_override;
+        saved_pitch = kgfx_planar_surface_pitch;
+        kgfx_planar_surface_override = world_surface;
+        kgfx_planar_surface_pitch = kvideo_mode_width();
+        kgfx_blit_mono(world_shadow + first * 80, 0, first, 640, last - first + 1, 80,
+                       WORLD_PAL_INK, WORLD_PAL_PAPER);
+        kgfx_planar_surface_override = saved_override;
+        kgfx_planar_surface_pitch = saved_pitch;
+        kernel_wm_app_dirty(world_surface, 0, first, 640, last + 1);
+        g_world_present_rows += (uint32_t)(last - first + 1);
+    }
     ++g_world_presents;
 }
 
@@ -540,17 +572,50 @@ void world_present(void)
  */
 #define WORLD_DISK_PATH "\\SYSTEM\\TOSDISK.IMG"
 volatile uint32_t g_world_disk_reads, g_world_disk_writes, g_world_disk_errors;
-volatile uint32_t g_world_disk_log[16];	/* first 8 requests: (rw<<31)|lba, count */
+volatile uint32_t g_world_disk_log[16];
+volatile uint32_t g_world_disk_lasterr[4];	/* rw, lba, count, disk_sectors */	/* first 8 requests: (rw<<31)|lba, count */
 volatile uint32_t g_world_disk_peek[16];	/* first 4 reads: state, got, bytes 11..18 */
 static fat_cursor_t world_disk_cursor;
 
+#define WORLD_DISK_EXTENTS 64u
+#define WORLD_DISK_CHUNK 8u		/* kblock TRANSFER_SECTORS */
+static uint32_t world_disk_ext[WORLD_DISK_EXTENTS][2];
+static uint32_t world_disk_next;		/* 0 = not mapped: fall back to kfat_*_path */
+volatile uint32_t g_world_disk_extents;
+
 static uint32_t world_disk_sectors(void)
 {
-    uint32_t size = 0; uint8_t attr = 0;
+    uint32_t size = 0, n = 0; uint8_t attr = 0;
     if (kfat_stat_path(WORLD_DISK_PATH, &size, &attr) != FAT_FILE_FOUND)
         return 0;
     world_disk_cursor.valid = 0;
+    world_disk_next = 0;
+    if (kfat_extents_path(WORLD_DISK_PATH, world_disk_ext, WORLD_DISK_EXTENTS, &n, 0) == FAT_FILE_FOUND)
+        world_disk_next = n;
+    g_world_disk_extents = world_disk_next;
     return size / 512u;
+}
+
+/* Direct sector I/O on the mapped container: one kblock call per extent run. */
+static int world_disk_direct(int write, uint32_t lba, uint32_t count, uint8_t *buffer)
+{
+    uint32_t i, base = 0;
+    for (i = 0; i < world_disk_next && count; ++i) {
+        uint32_t len = world_disk_ext[i][1];
+        if (lba < base + len) {
+            uint32_t off = lba - base, n = len - off;
+            if (n > count) n = count;
+            while (n) {
+                uint16_t chunk = (uint16_t)(n > WORLD_DISK_CHUNK ? WORLD_DISK_CHUNK : n);
+                int ok = write ? kblock_write(world_disk_ext[i][0] + off, chunk, buffer)
+                               : kblock_read(world_disk_ext[i][0] + off, chunk, buffer);
+                if (!ok) return 0;
+                buffer += (uint32_t)chunk * 512u; off += chunk; lba += chunk; count -= chunk; n -= chunk;
+            }
+        }
+        base += len;
+    }
+    return count == 0;
 }
 
 static inline uint16_t world_sr_mask(void)
@@ -581,10 +646,16 @@ static uint16_t world_host_call_enter(void)
 
 static void world_host_call_leave(uint16_t sr)
 {
+    world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
     (void)world_sr_mask();
     world_page0_to_world();
     g_world_in_host_call = 0;
     world_sr_set(sr);
+    /* Ticks that arrived during the call were only counted; catch the world's
+       clock up now instead of at the next tick that misses a host call -
+       measured: a run of disk I/O froze _hz_200 and timed 1 MB as 0 ticks. */
+    if (t->pending_ticks && t->consume_ticks && (sr & 0x0700u) < 0x0600u)
+        t->consume_ticks();
 }
 
 static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
@@ -594,10 +665,15 @@ static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
 
     { uint32_t n = g_world_disk_reads + g_world_disk_writes + g_world_disk_errors;
       if (n < 8u) { g_world_disk_log[2u*n] = lba; g_world_disk_log[2u*n+1u] = count; } }
-    if (!buffer || count == 0 || lba >= t->disk_sectors || count > t->disk_sectors - lba)
-        { ++g_world_disk_errors; return -11; }		/* EREADF */
+    if (!buffer || count == 0 || lba >= t->disk_sectors || count > t->disk_sectors - lba) {
+        g_world_disk_lasterr[0] = 0; g_world_disk_lasterr[1] = lba; g_world_disk_lasterr[2] = count;
+        g_world_disk_lasterr[3] = t->disk_sectors; ++g_world_disk_errors; return -11; }	/* EREADF */
     sr = world_host_call_enter();
-    st = kfat_read_cursor(WORLD_DISK_PATH, lba * 512u, buffer, count * 512u, &got, &world_disk_cursor);
+    if (world_disk_next) {
+        st = world_disk_direct(0, lba, count, buffer) ? FAT_FILE_FOUND : FAT_FILE_IO_FAILED;
+        got = count * 512u;
+    } else
+        st = kfat_read_cursor(WORLD_DISK_PATH, lba * 512u, buffer, count * 512u, &got, &world_disk_cursor);
     world_host_call_leave(sr);
     if (lba >= 2u && g_world_disk_peek[12] == 0u) {	/* first data read */
         g_world_disk_peek[12] = lba; g_world_disk_peek[13] = got | ((uint32_t)st << 24);
@@ -611,8 +687,9 @@ static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
         g_world_disk_peek[k+3u] = ((uint32_t)buffer[15]<<24)|((uint32_t)buffer[16]<<16)|((uint32_t)buffer[19]<<8)|buffer[20];
     }
     ++g_world_disk_reads;
-    if (st != FAT_FILE_FOUND || got != count * 512u)
-        { ++g_world_disk_errors; return -11; }
+    if (st != FAT_FILE_FOUND || got != count * 512u) {
+        g_world_disk_lasterr[0] = 2; g_world_disk_lasterr[1] = lba; g_world_disk_lasterr[2] = count;
+        ++g_world_disk_errors; return -11; }
     return 0;
 }
 
@@ -621,14 +698,20 @@ static int32_t world_write_sectors(uint32_t lba, uint32_t count, uint8_t *buffer
     world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
     uint32_t put = 0; enum fat_file_state st; uint16_t sr;
 
-    if (!buffer || count == 0 || lba >= t->disk_sectors || count > t->disk_sectors - lba)
-        { ++g_world_disk_errors; return -10; }		/* EWRITF */
+    if (!buffer || count == 0 || lba >= t->disk_sectors || count > t->disk_sectors - lba) {
+        g_world_disk_lasterr[0] = 1; g_world_disk_lasterr[1] = lba; g_world_disk_lasterr[2] = count;
+        ++g_world_disk_errors; return -10; }		/* EWRITF */
     sr = world_host_call_enter();
-    st = kfat_write_path_at(WORLD_DISK_PATH, lba * 512u, buffer, count * 512u, &put);
+    if (world_disk_next) {
+        st = world_disk_direct(1, lba, count, buffer) ? FAT_FILE_FOUND : FAT_FILE_IO_FAILED;
+        put = count * 512u;
+    } else
+        st = kfat_write_path_at(WORLD_DISK_PATH, lba * 512u, buffer, count * 512u, &put);
     world_host_call_leave(sr);
     ++g_world_disk_writes;
-    if (st != FAT_FILE_FOUND || put != count * 512u)
-        { ++g_world_disk_errors; return -10; }
+    if (st != FAT_FILE_FOUND || put != count * 512u) {
+        g_world_disk_lasterr[0] = 3; g_world_disk_lasterr[1] = lba; g_world_disk_lasterr[2] = count;
+        ++g_world_disk_errors; return -10; }
     return 0;
 }
 

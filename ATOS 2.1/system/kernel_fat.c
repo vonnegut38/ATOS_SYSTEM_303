@@ -820,6 +820,35 @@ enum fat_file_state kfat_write_path_at(const char *path,uint32_t offset,
      if(tx_commit())return FAT_FILE_IO_FAILED;}
     return FAT_FILE_FOUND;
 }
+/* Physical layout of a file as runs of consecutive sectors: ext[i][0] = first
+   LBA, ext[i][1] = sector count, in file order.  For a container file that is
+   then read and written in place by sector (the TOS world's C: disk image), so
+   every request does not resolve the path and walk the FAT chain again.  Only
+   the data sectors are touched later: file size and chain never change. */
+enum fat_file_state kfat_extents_path(const char *path,uint32_t (*ext)[2],uint32_t max,
+                                      uint32_t *count,uint32_t *size)
+{
+    uint16_t cluster,next;uint32_t file_size,n=0,walked=0,need,have=0;uint8_t attr;
+    enum fat_file_state state=resolve_path(path,&cluster,&file_size,&attr);
+    if(state!=FAT_FILE_FOUND)return state;
+    if(!ext||!count||!max||(attr&0x10u)||!cluster_physical_sectors)return FAT_FILE_CORRUPT;
+    need=(file_size+511u)/512u;
+    while(have<need){
+        uint32_t lba;
+        if(cluster<2u||(uint32_t)cluster>cluster_count+1u)return FAT_FILE_CORRUPT;
+        lba=data_start+(uint32_t)(cluster-2u)*cluster_physical_sectors;
+        if(n&&ext[n-1][0]+ext[n-1][1]==lba)ext[n-1][1]+=cluster_physical_sectors;
+        else{if(n>=max)return FAT_FILE_CORRUPT;ext[n][0]=lba;ext[n][1]=cluster_physical_sectors;++n;}
+        have+=cluster_physical_sectors;
+        if(have>=need)break;
+        if(!read_fat_entry(cluster,&next))return FAT_FILE_IO_FAILED;
+        if(next<2u||fat_is_eoc(next)||fat_is_bad(next))return FAT_FILE_CORRUPT;
+        cluster=next;
+        if(++walked>cluster_count)return FAT_FILE_CORRUPT;
+    }
+    *count=n;if(size)*size=file_size;
+    return FAT_FILE_FOUND;
+}
 int kfat_create_path(const char *path)
 {
     char name[11];uint16_t parent,off;uint32_t lba;int r;

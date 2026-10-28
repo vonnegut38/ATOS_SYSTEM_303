@@ -13,6 +13,9 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
+#ifdef MACHINE_ATOS
+#include "atos.h"
+#endif
 #include "asm.h"
 #include "memory.h"
 #include "tosvars.h"
@@ -137,6 +140,13 @@ void ttram_detect(void)
 /* Initialize all Alt-RAM */
 void altram_init(void)
 {
+#ifdef MACHINE_ATOS_WINDOW
+    /* The host hands the world a block of fast TT-RAM (see atos.h). */
+    if (atos_host->altram_size != 0) {
+        xmaddalt((UBYTE *)atos_host->altram_base, atos_host->altram_size);
+        return;
+    }
+#endif
 #if CONF_WITH_STATIC_ALT_RAM && defined(STATIC_ALT_RAM_SIZE)
     KDEBUG(("xmaddalt() static adr=%p size=%ld\n",
         (UBYTE *)STATIC_ALT_RAM_ADDRESS, STATIC_ALT_RAM_SIZE));

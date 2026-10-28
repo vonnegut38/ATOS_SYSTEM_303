@@ -33,9 +33,10 @@ if [ $krc -ne 0 ]; then
   grep -n -E ": error:|undefined reference|\*\*\*" "$WORK/bp-kernel.build.log" | head -30
   echo "przerywam: jadro sie nie buduje"; exit 1
 fi
+( cd "$P" && "$MAKE" TOS=1 build/system/TOSBENCH.PRG ) >> "$WORK/bp-kernel.build.log" 2>&1 || echo "TOSBENCH.PRG build FAILED"
 KTICKS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kernel_timer_ticks"{print $1}')
 echo "kernel_timer_ticks @ 0x$KTICKS"
-KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"{printf "%s=%s ", $3, $1}')
+KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"{printf "%s=%s ", $3, $1}')
 echo "ksyms: $KSYMS"
 TMPB="${TMPDIR:-/tmp}/atos-world-build"
 
@@ -43,6 +44,7 @@ for v in $VARIANTS; do
   case $v in
     thread) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD" ;;
     window|full) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD -DMACHINE_ATOS_WINDOW $(cat "$WORK/.extradef" 2>/dev/null)" ;;
+    ref) continue ;;            # only the reference machines below
     *) echo "nieznany wariant $v"; continue ;;
   esac
   echo; echo "######## wariant: $v   DEF=$DEFS"
@@ -82,6 +84,7 @@ PY
     done
     cp "$P/build/system/VOFA.SYS" "$B/ET4000.SYS" && python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/ET4000.SYS" --directory SYSTEM/DRV > /dev/null
     printf 'go\n' > "$B/WORLD.GO"; python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/WORLD.GO" --data > /dev/null
+    if [ -f "$WORK/.ttpolicy" ]; then printf 'tt\n' > "$B/WORLD.TT"; python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/WORLD.TT" --data > /dev/null; echo "policy: all programs in TT-RAM (WORLD.TT)"; fi
     # The world's own C: (a disk image in a file, see system/world.c).
     cp "$P/../SYSINF833.PRG" "$B/SYSINFO.PRG" 2>/dev/null
     DISKFILES=(); for f in "$B/SYSINFO.PRG" "$P/build/system/TOSPROBE.PRG" "$P/build/system/TOSDEMO.PRG" "$P/build/system/TOSCOL.PRG"; do [ -f "$f" ] && DISKFILES+=("$f"); done
@@ -109,12 +112,30 @@ if [ -f "$WORK/.programs" ] && [ -f "$WORK/bp-full.img" ]; then
     IMG="$WORK/bp-prog.img"
     cp -c "$WORK/bp-full.img" "$IMG" 2>/dev/null || cp "$WORK/bp-full.img" "$IMG"
     d=${tree%%=*}; h=${tree#*=}
-    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "$B/../full/SYSINFO.PRG" --tree "$d=$P/../$h" --autorun "$auto" > "$WORK/prog-$tag.disk.log" 2>&1 \
+    TREEARG=(); [ "$tree" != "-" ] && TREEARG=(--tree "$d=$P/../$h")
+    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "$B/../full/SYSINFO.PRG" "$P/build/system/TOSBENCH.PRG" ${TREEARG[@]+"${TREEARG[@]}"} --autorun "$auto" > "$WORK/prog-$tag.disk.log" 2>&1 \
       || { echo "$tag: disk FAILED"; tail -3 "$WORK/prog-$tag.disk.log"; continue; }
     python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/TOSDISK.IMG" --data > /dev/null
     KSYMS="$KSYMS" KTICKS="$KTICKS" PROBE_TAG="prog-$tag" python3 "$WORK/probe_mmuconf.py" "$IMG" > /dev/null 2>&1
     echo "--- $tag ($auto): $(grep -c . "$WORK/prog-$tag.disk.log") disk lines"
     grep -E "screen @|ATOS screen:|world_trap_seen|g_world_disk_errors" "$WORK/prog-$tag.result.txt" | tail -4
+    if python3 "$P/tools/img_get.py" "$IMG" '\SYSTEM\TOSDISK.IMG' "$B/got.img" > /dev/null 2>&1 &&
+       python3 "$P/tools/img_get.py" "$B/got.img" '\BENCH.TXT' "$WORK/prog-$tag.bench.txt" > /dev/null 2>&1; then
+      echo "BENCH ($tag): $(tr -d '\r' < "$WORK/prog-$tag.bench.txt" | tr '\n' ' ')"
+    fi
   done < "$WORK/.programs"
+fi
+# ---- reference machines for TOSBENCH (work/.benchref present): EmuTOS 256k
+# on a Mega STE at 8 MHz (= ST bus speed) and 16 MHz + cache, GEMDOS drive C:.
+if [ -f "$WORK/.benchref" ] && [ -f "$P/build/system/TOSBENCH.PRG" ]; then
+  echo; echo "######## TOSBENCH reference machines"
+  ROM="$P/../work/emutos-build/etos256us.img"
+  for cfg in "ste 8" "ste 16"; do
+    set -- $cfg; m=$1; mhz=$2; R="$P/../atos2-tools/shots/ref-$m-$mhz"; rm -rf "$R"; mkdir -p "$R/C"
+    cp "$P/build/system/TOSBENCH.PRG" "$R/C/"
+    printf '#R 02\r\n#Z 01 C:\\TOSBENCH.PRG@\r\n#E 1A E0 00 00 60\r\n#M 00 00 00 FF C DISK C@ @\r\n#G 06 FF *.PRG@ @\r\n#T 00 07 03 FF   TRASH@ @\r\n' > "$R/C/EMUDESK.INF"
+    RES=$(python3 "$WORK/bench_ref.py" "$m" "$mhz" "$R")
+    echo "BENCH ref $m ${mhz}MHz: $RES"
+  done
 fi
 echo; echo "Gotowe. Podsumowanie: $SUM"

@@ -1744,6 +1744,15 @@ build/system/tosvdi.o: system/tosvdi.c
 	@mkdir -p $(@D)
 	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
 
+# TOSBENCH.PRG: speed of a TOS environment (same binary on a reference ST and in the ATOS world).
+build/system/tosbench.o: system/tosbench.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
+build/system/TOSBENCH.PRG: build/system/tosbench.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/tosbench.elf build/system/tos_start.o build/system/tosbench.o
+	python3 tools/mk_tosprg.py build/system/tosbench.elf build/system/TOSBENCH.PRG
+
 .PHONY: toscolour
 toscolour: build/system/toscolour.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
 	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/toscolour.elf build/system/tos_start.o build/system/toscolour.o

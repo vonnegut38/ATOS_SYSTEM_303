@@ -82,6 +82,12 @@ typedef struct atos_host {
     /* ATOS's 256 vectors as saved by the host before the jump.  The windowed
        world takes the interrupt vectors from here (ATOS keeps every chip). */
     ULONG *host_vectors;
+    /* Fast RAM for the world's programs (alt-RAM pool, Mxalloc/TT-flagged PRGs).
+       0 = none.  tt_policy 1 = load and Malloc every program in alt-RAM even
+       without the PRG header TT flags (speed); 0 = honour the flags (TOS). */
+    ULONG altram_base;
+    ULONG altram_size;
+    ULONG tt_policy;
 } atos_host_t;
 
 /*

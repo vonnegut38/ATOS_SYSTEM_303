@@ -491,3 +491,42 @@ Znane braki / następne kroki:
 3. Uruchamianie wskazanego programu z pulpitu ATOS-a (dziś: `#Z` w INF).
 4. Kolor (ST low/medium) — dziś tylko mono 640x400.
 5. `port/patches/0001-machine-atos.patch` do odświeżenia.
+
+---
+
+## 13. Prędkość świata w oknie vs Atari ST 8/16 MHz (2026-10-28, 19:05)
+
+Benchmark `TOSBENCH.PRG` (`system/tosbench.c`): ten sam plik na maszynie
+referencyjnej (Hatari STE + EmuTOS 256k, dysk GEMDOS) i w świecie ATOS-a.
+Każdy test 2 s według `_hz_200` maszyny.  Świat: Hatari Mega ST + TF536
+(68030/32 MHz) + 64 MB TT + ET4000, pulpit ATOS-a działa obok.
+
+| test | ST 8 MHz | ST 16 MHz | świat przed | **świat po** | po / ST8 | po / ST16 |
+|---|---|---|---|---|---|---|
+| cpu (pętle dbra/s) | 5 985 | 12 140 | 24 475 | **30 960** | 5,2× | 2,6× |
+| pamięć (KB/s, movem) | 1 560 | 3 160 | 2 704 | **3 368** | 2,2× | 1,07× |
+| v_gtext 40 zn./s | 3 420 | 6 936 | 6 799 | **9 004** | 2,6× | 1,30× |
+| v_bar 200x100 /s | 3 293 | 6 678 | 6 518 | **8 690** | 2,6× | 1,30× |
+| vro_cpyfm 320x200 /s | 3 051 | 6 187 | 5 988 | **7 836** | 2,6× | 1,27× |
+| dysk C: (KB/s) | — (GEMDOS emul.) | — | 322 | **742** | | |
+
+Optymalizacje (wszystkie zmierzone tym samym benchmarkiem):
+1. **HBL jak w TOS** (`atos_hbl`): przerwanie podnosi IPL do 3, zamiast
+   `rte` przy każdej linii (~40 000/s) — główny zysk cpu/VDI (+28…34%).
+2. **Ekran świata w TT-RAM** (`0x03EF0000`): VDI rysuje w szybkiej pamięci,
+   nie przez 8-MHz szynę ST TF536.
+3. **Wyświetlanie tylko zmienionych wierszy** (`world_present`).
+4. **Dysk C: sektorami bezpośrednio** (`kfat_extents_path` + `kblock_*`,
+   paczki po 8 sektorów) zamiast ścieżki FAT na każdy sektor: 2,3×.
+5. **Zegar świata dogania po wywołaniu hosta** (`world_host_call_leave`):
+   wcześniej seria I/O zamrażała `_hz_200`.
+6. **Pula alt-RAM dla świata** (14 MB TT, `0x03100000–0x03EF0000`):
+   programy z flagami TT w nagłówku ładują się do szybkiej pamięci.
+
+Eksperymentalnie: `\SYSTEM\WORLD.TT` = wszystkie programy w TT-RAM.
+Pamięć +31% (4 440 KB/s), ale VDI spada do kilkuset/s — prawdopodobnie
+24-bitowe maskowanie adresów w ścieżce AES/VDI świata; **domyślnie wyłączone**.
+
+Wniosek: grafika i GEM ≈ **ST 16 MHz z zapasem 30%** (2,6× ST 8 MHz),
+procesor 2,6× ST 16 MHz.  Ograniczeniem pamięci jest szyna ST dla programów
+w ST-RAM (TF536).

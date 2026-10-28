@@ -137,6 +137,22 @@ void atos_screen_init_address(void)
 
 #ifdef MACHINE_ATOS_WINDOW
 /*
+ * atos_hbl - the HBL handler of TOS: if the interrupted code ran at IPL 0,
+ * raise its IPL to 3 so HBL (level 2) stops firing.  With a plain rte the
+ * world took one interrupt per scanline at IPL 0 - measured ~40 000/s.
+ */
+void atos_hbl(void);
+__asm__(
+    "\t.text\n\t.globl _atos_hbl\n_atos_hbl:\n"
+    "\tmove.w d0,-(sp)\n"
+    "\tmove.w 2(sp),d0\n"
+    "\tand.w #0x0700,d0\n"
+    "\tbne.s 1f\n"
+    "\tor.w #0x0300,2(sp)\n"
+    "1:\tmove.w (sp)+,d0\n"
+    "\trte\n");
+
+/*
  * atos_window_take_host_irqs - give the interrupt vectors back to ATOS
  *
  * vecs_init() (called just before machine_detect) pointed every vector at the
@@ -169,7 +185,7 @@ static void atos_window_take_host_irqs(void)
      * The world's clock comes from Timer C via consume_ticks, so both are
      * simply acknowledged.
      */
-    autov[2] = (ULONG)just_rte;
+    autov[2] = (ULONG)atos_hbl;	/* TOS behaviour: mask HBL from now on */
     autov[4] = (ULONG)just_rte;
 }
 #endif
@@ -227,6 +243,12 @@ void atos_machine_detect(void)
        length makes the "largest block" request round past the block, ffit()
        returns NULL and alloc_tpa() dereferences it. */
     phystop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size);
+#ifdef MACHINE_ATOS_WINDOW
+    if (atos_host->altram_size != 0) {	/* _ramtop = end of the fast-RAM pool */
+        ramtop = (UBYTE *)(atos_host->altram_base + atos_host->altram_size);
+        ramvalid = RAMVALID_MAGIC;
+    } else
+#endif
     if (atos_host->tt_size != 0) {
         ramtop = (UBYTE *)(ULONG)(atos_host->tt_base + atos_host->tt_size);
         ramvalid = RAMVALID_MAGIC;

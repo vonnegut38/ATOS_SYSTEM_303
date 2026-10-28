@@ -70,6 +70,9 @@ extern uint32_t kfat_counts[4];
 enum fat_file_state kfat_write_path_at(const char *path,uint32_t offset,
                                        const void *source,uint32_t count,
                                        uint32_t *size);
+/* Runs of consecutive sectors that hold a file (see kernel_fat.c). */
+enum fat_file_state kfat_extents_path(const char *path,uint32_t (*ext)[2],uint32_t max,
+                                      uint32_t *count,uint32_t *size);
 enum fat_file_state kfat_list_path(const char *path,kfat_list_callback_t callback,
                                    void *context);
 
