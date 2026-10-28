@@ -832,6 +832,9 @@ void biosmain(void)
      * This may change drvbits. See Steem sources:
      * File steem/code/emulator.cpp, function intercept_bios(). */
     Drvmap();
+#ifdef MACHINE_ATOS_THREAD
+    *((volatile unsigned short *)0x7E500u) = 0xC5DEu;	/* after Drvmap */
+#endif
 
     /*
      * if it's not the first boot, we use the existing bootdev.
@@ -869,6 +872,9 @@ void biosmain(void)
 
     Dsetdrv(bootdev);           /* Set boot drive */
     init_default_environment(); /* Build default environment string */
+#ifdef MACHINE_ATOS_THREAD
+    *((volatile unsigned short *)0x7E600u) = 0xC6DEu;	/* after environment */
+#endif
 
 #if ENABLE_RESET_RESIDENT
     run_reset_resident();       /* see comments above */

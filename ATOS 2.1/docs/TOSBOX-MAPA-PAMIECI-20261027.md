@@ -531,3 +531,25 @@ jednorazowe i wcześniejsze; jeśli zniknie — czyszczeń jest wiele.
 **Następny krok:** kanarek w `aes_init`/`Gemdos()` + statyczne przeszukanie kodu
 świata pod kątem ręcznych pętli czyszczących (bo `memset`/`bzero` są wykluczone
 pomiarem z §18).
+
+
+## 21. Zwężone do fazy GEMDOS (2026-10-28)
+
+Kanarki w `biosmain` (wszystkie po starcie, `boot_stage = 3`):
+
+| gdzie | adres | wynik |
+|---|---|---|
+| wejście `bios_init` | `0x7E400` | 0 |
+| po `Drvmap()` | `0x7E500` | 0 |
+| po `init_default_environment()` | `0x7E600` | 0 |
+
+Kanarek z `0x7E600` jest zapisany **tuż przed `Gemdos()`** i też znika.
+Czyli czyszczenie jest w fazie **GEMDOS** (albo później), a nie w `bios_init`.
+
+To domyka bisection z §18–20: `memset`/`bzero` (ślad pusty) → asemblerowy start
+(kanarki z `machine_detect`) → `bmem_init` → `bios_init` → `Drvmap` →
+`init_default_environment` → **GEMDOS**.
+
+**Następny krok:** kanarek na wejściu `Gemdos()` (`0x7E700`), a potem w
+`dos_init`/inicializacji pamięci GEMDOS-u — tam trzeba szukać ręcznej pętli
+(w `bdos`), bo `memset`/`bzero` są wykluczone pomiarem.

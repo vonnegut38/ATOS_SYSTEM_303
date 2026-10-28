@@ -714,7 +714,7 @@
      __asm__ volatile
      (
          "move.l  %0,a0\n\t"         /* a0 = ROM */
-@@ -805,11 +810,22 @@
+@@ -805,17 +810,31 @@
   * exec the user interface (shell or AES)
   */
  
@@ -737,6 +737,25 @@
      bios_init();                /* Initialize the BIOS */
  
      /* Steem needs this to initialize its GEMDOS hard disk emulation.
+      * This may change drvbits. See Steem sources:
+      * File steem/code/emulator.cpp, function intercept_bios(). */
+     Drvmap();
++#ifdef MACHINE_ATOS_THREAD
++    *((volatile unsigned short *)0x7E500u) = 0xC5DEu;	/* after Drvmap */
++#endif
+ 
+     /*
+      * if it's not the first boot, we use the existing bootdev.
+@@ -853,6 +872,9 @@
+ 
+     Dsetdrv(bootdev);           /* Set boot drive */
+     init_default_environment(); /* Build default environment string */
++#ifdef MACHINE_ATOS_THREAD
++    *((volatile unsigned short *)0x7E600u) = 0xC6DEu;	/* after environment */
++#endif
+ 
+ #if ENABLE_RESET_RESIDENT
+     run_reset_resident();       /* see comments above */
 --- a/bios/biosmem.c
 +++ b/bios/biosmem.c
 @@ -15,6 +15,9 @@
