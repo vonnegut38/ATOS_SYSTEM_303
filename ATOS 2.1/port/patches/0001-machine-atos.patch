@@ -1,6 +1,85 @@
+diff --git a/aes/geminit.c b/aes/geminit.c
+index 0fcedd1..342848f 100644
+--- a/aes/geminit.c
++++ b/aes/geminit.c
+@@ -20,6 +20,9 @@
+ */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "obdefs.h"
+diff --git a/aes/gemshlib.c b/aes/gemshlib.c
+index 3b87260..28a6aa7 100644
+--- a/aes/gemshlib.c
++++ b/aes/gemshlib.c
+@@ -18,6 +18,9 @@
+ */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "asm.h"
+@@ -593,6 +596,9 @@ static WORD sh_ldapp(SHELL *psh)
+ {
+     char *fname = sh_name(D.s_cmd);     /* filename portion of program */
+     LONG ret;
++#ifdef MACHINE_ATOS_WINDOW
++    BOOL back_to_agent = FALSE;         /* AUTORUN_APP set below, on purpose */
++#endif
+ 
+     KDEBUG(("sh_ldapp: Starting %s, sh_nextapp=%d, sh_isgem=%d\n",
+             D.s_cmd,psh->sh_nextapp,psh->sh_isgem));
+@@ -638,7 +644,17 @@ static WORD sh_ldapp(SHELL *psh)
+         /* by default, run the desktop after a normal application */
+         if (psh->sh_nextapp == NORMAL_APP)
+         {
++#ifdef MACHINE_ATOS_WINDOW
++            /* Windowed world: the "desktop" is the ATOS launcher agent - the
++               autorun program (ATOSRUN.PRG, sh_cdir\sh_desk).  Programs the
++               user double-clicks on the ATOS desktop are started by it with
++               shel_write(), so they run exactly as a TOS desktop starts them,
++               and the agent comes back when they quit. */
++            psh->sh_nextapp = AUTORUN_APP;
++            back_to_agent = TRUE;
++#else
+             psh->sh_nextapp = DESKTOP_APP;
++#endif
+             psh->sh_isgem = TRUE;
+         }
+ 
+@@ -659,7 +675,11 @@ static WORD sh_ldapp(SHELL *psh)
+         /* If the user ran an "autorun" application and quitted it,
+          * return now to the default desktop
+          */
+-        if (psh->sh_nextapp == AUTORUN_APP)
++        if (psh->sh_nextapp == AUTORUN_APP
++#ifdef MACHINE_ATOS_WINDOW
++            && !back_to_agent           /* the program ended: agent next */
++#endif
++           )
+         {
+             KDEBUG(("sh_ldapp: autorun program returning to ROM desktop\n"));
+             set_default_desktop(psh);
+diff --git a/bdos/bdosmain.c b/bdos/bdosmain.c
+index bb9897c..b1607b6 100644
 --- a/bdos/bdosmain.c
 +++ b/bdos/bdosmain.c
-@@ -316,6 +316,9 @@
+@@ -32,6 +32,7 @@
+ #include "string.h"
+ #include "bdosstub.h"
+ #include "tosvars.h"
++#include "hostfs.h"
+ 
+ /*
+ **  externals
+@@ -316,6 +317,9 @@ static long ni(void)
  
  void osinit_before_xmaddalt(void)
  {
@@ -10,7 +89,7 @@
      /* take over the handling of TRAP #1 */
      Setexc(0x21, (long)enter);
  
-@@ -335,6 +338,9 @@
+@@ -335,6 +339,9 @@ void osinit_before_xmaddalt(void)
  
  void osinit_after_xmaddalt(void)
  {
@@ -20,9 +99,712 @@
      /* Set up initial process. Required by Malloc() */
      run = &initial_basepage;
      run->p_flags = PF_STANDARD;
+@@ -575,6 +582,11 @@ restrt:
+         else
+             h = pw[1];
+ 
++#ifdef MACHINE_ATOS_WINDOW
++        if (hostfs_is_handle(h))    /* drive H: handle: served by the host */
++            numl = 1;
++        else
++#endif
+         if (h >= NUMSTD)
+             numl = (long) sft[h-NUMSTD].f_ofd;
+         else if (h >= 0)
+diff --git a/bdos/fsbuf.c b/bdos/fsbuf.c
+index ffdb802..36996a5 100644
+--- a/bdos/fsbuf.c
++++ b/bdos/fsbuf.c
+@@ -12,6 +12,9 @@
+  */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "fs.h"
+diff --git a/bdos/fsdir.c b/bdos/fsdir.c
+index 2bfa236..7b024df 100644
+--- a/bdos/fsdir.c
++++ b/bdos/fsdir.c
+@@ -121,6 +121,9 @@
+ */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "asm.h"
+@@ -128,6 +131,7 @@
+ #include "time.h"
+ #include "mem.h"
+ #include "gemerror.h"
++#include "hostfs.h"
+ #include "biosbind.h"
+ #include "string.h"
+ #include "bdosstub.h"
+@@ -207,6 +211,9 @@ long xmkdir(char *s)
+     DND *dn;
+     int h,cl,plen;
+     long rc;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_write_op(s, HOSTFS_OP_MKDIR, &hrc)) return hrc; }
++#endif
+ 
+     if ((h = rc = ixcreat(s,FA_SUBDIR)) < 0)
+         return rc;
+@@ -302,6 +309,9 @@ long xrmdir(char *p)
+     OFD *fd,*f2;                    /* M01.01.03 */
+     long pos;
+     const char *s;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_write_op(p, HOSTFS_OP_RMDIR, &hrc)) return hrc; }
++#endif
+ 
+     d = findit(p,&s,1);
+     if (!d)                                 /* M01.01.1214.01 */
+@@ -405,6 +415,9 @@ long xchmod(char *p, int wrt, UBYTE mod)
+     DND *dn;                                /*  M01.01.03   */
+     const char *s;
+     long pos;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_chmod(p, wrt, &hrc)) return hrc; }
++#endif
+ 
+     dn = findit(p,&s,0);
+     if (!dn)                                /* M01.01.1214.01 */
+@@ -524,6 +537,10 @@ long xsfirst(char *name, int att)
+ {
+     long result;
+     DTAINFO *dt;                            /* M01.01.1209.01 */
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_sfirst(name, att, &result))
++        return result;
++#endif
+ 
+     dt = (DTAINFO *)(run->p_xdta);          /* M01.01.1209.01 */
+ 
+@@ -655,6 +672,9 @@ long xsnext(void)
+ {
+     FCB *fcb;
+     DTAINFO *dt;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_snext(&hrc)) return hrc; }
++#endif
+ 
+     dt = (DTAINFO *)run->p_xdta;            /* M01.01.1209.01 */
+ 
+@@ -685,6 +705,12 @@ long xgsdtof(DOSTIME *buf, int h, int wrt)
+ {
+     OFD *f = getofd(h);
+     DFD *dfd;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_is_handle(h)) {          /* no date/time from the host yet */
++        if (!wrt) { buf->time = 0; buf->date = 0; }
++        return E_OK;
++    }
++#endif
+ 
+     if (!f)
+         return EIHNDL;
+@@ -908,6 +934,9 @@ long xrename(int n, char *p1, char *p2)
+     UWORD filetime, filedate;
+     CLNO clust;
+     LONG fileln;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_rename(p1, p2, &hrc)) return hrc; }
++#endif
+ 
+     if (!ixsfirst(p2,FA_SUBDIR,(DTAINFO *)0L))       /* check if new path exists */
+         return EACCDN;
+@@ -1115,6 +1144,9 @@ long xchdir(char *p)
+     DND *dnd;
+     int olddir, newdir, dlog;
+     const char *s;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_chdir(p, &hrc)) return hrc; }
++#endif
+ 
+     if (contains_wildcard_characters(p))
+         return EPTHNF;
+@@ -1231,6 +1263,9 @@ long xgetdir(char *buf, int drv)
+     DND *p;
+     int n;
+     int len;                                            /* M01.01.1024.02 */
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_getdir(buf, drv, &hrc)) return hrc; }
++#endif
+ 
+     drv = (drv == 0) ? run->p_curdrv : drv-1;
+ 
+diff --git a/bdos/fsdrive.c b/bdos/fsdrive.c
+index ad5b46c..3188924 100644
+--- a/bdos/fsdrive.c
++++ b/bdos/fsdrive.c
+@@ -29,6 +29,9 @@
+  */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "fs.h"
+diff --git a/bdos/fsfat.c b/bdos/fsfat.c
+index c6bc24d..ad792c1 100644
+--- a/bdos/fsfat.c
++++ b/bdos/fsfat.c
+@@ -14,6 +14,7 @@
+ #include "asm.h"
+ #include "fs.h"
+ #include "gemerror.h"
++#include "hostfs.h"
+ #include "bdosstub.h"
+ 
+ /*
+@@ -339,6 +340,9 @@ long xgetfree(long *buf, int drv)
+     CLNO i, free;
+     WORD n;
+     DMD *dm;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_getfree(buf, drv, &hrc)) return hrc; }
++#endif
+ 
+     drv = (drv ? drv-1 : run->p_curdrv);
+ 
+diff --git a/bdos/fsio.c b/bdos/fsio.c
+index 462a42c..249dd78 100644
+--- a/bdos/fsio.c
++++ b/bdos/fsio.c
+@@ -13,6 +13,7 @@
+ #include "emutos.h"
+ #include "fs.h"
+ #include "gemerror.h"
++#include "hostfs.h"
+ #include "biosbind.h"
+ #include "string.h"
+ #include "tosvars.h"
+@@ -321,6 +322,10 @@ long eof(int h)
+ long xlseek(long n, int h, int flg)
+ {
+     OFD *f;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_is_handle(h))
++        return hostfs_lseek(n, h, flg);
++#endif
+ 
+     f = getofd(h);
+     if (!f)
+@@ -441,6 +446,10 @@ long xread(int h, long len, void *ubufr)
+ {
+     OFD *p;
+     long ret;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_is_handle(h))
++        return hostfs_read(h, len, ubufr);
++#endif
+ 
+     p = getofd(h);
+     if (p)
+@@ -529,6 +538,10 @@ long xwrite(int h, long len, void *ubufr)
+ {
+     OFD *p;
+     long ret;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_is_handle(h))
++        return hostfs_write(h, len, ubufr);
++#endif
+ 
+     p = getofd(h);
+ 
+diff --git a/bdos/fsopnclo.c b/bdos/fsopnclo.c
+index 631b495..5385dae 100644
+--- a/bdos/fsopnclo.c
++++ b/bdos/fsopnclo.c
+@@ -45,11 +45,15 @@
+ */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "asm.h"
+ #include "fs.h"
+ #include "gemerror.h"
++#include "hostfs.h"
+ #include "string.h"
+ #include "mem.h"
+ #include "time.h"
+@@ -81,6 +85,10 @@ static long opnfil(FCB *f, DND *dn, int mod);
+ long xcreat(char *name, UBYTE attr)
+ {
+     long rc;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_create(name, &rc))
++        return rc;
++#endif
+ 
+     rc = ixcreat(name, attr & ~FA_SUBDIR);
+ 
+@@ -221,6 +229,10 @@ long ixcreat(char *name, UBYTE attr)
+ long xopen(char *name, int mod)
+ {
+     long rc;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_open(name, mod, &rc))
++        return rc;
++#endif
+ 
+     rc = ixopen(name, mod&VALID_FOPEN_BITS);
+ 
+@@ -428,6 +440,10 @@ long xclose(int h)
+     FTAB *ftab;
+     OFD *fd;
+     long rc;
++#ifdef MACHINE_ATOS_WINDOW
++    if (hostfs_is_handle(h))
++        return hostfs_close(h);
++#endif
+ 
+     if (h < 0)
+         return E_OK;    /* always a good close on a character device */
+@@ -623,6 +639,9 @@ static long ixunlink(char *name)
+ long xunlink(char *name)
+ {
+     long rc;
++#ifdef MACHINE_ATOS_WINDOW
++    { long hrc; if (hostfs_write_op(name, HOSTFS_OP_DELETE, &hrc)) return hrc; }
++#endif
+ 
+     rc = ixunlink(name);
+ 
+diff --git a/bdos/hostfs.c b/bdos/hostfs.c
+new file mode 100644
+index 0000000..a00436a
+--- /dev/null
++++ b/bdos/hostfs.c
+@@ -0,0 +1,374 @@
++/*
++ * hostfs.c - drive H: of the windowed TOS world: a directory of the ATOS volume
++ *
++ * The world never mounts the ATOS volume at sector level (two FAT drivers on
++ * one partition would corrupt it).  Instead GEMDOS calls that name drive H:
++ * are answered here through the host table (atos_host->fs), at file level, by
++ * ATOS's own FAT code.  The hooks sit at the top of the x* functions of BDOS,
++ * so Pexec (xopen/xread/xlseek/xclose) loads programs from H: too.
++ *
++ * Handles are HOSTFS_FH0 + host slot.  Writes are decided by the host: only
++ * a folder whose TOS.CFG says WRITE=1 accepts them, everything else gets
++ * EACCDN, exactly like a write-protected disk.
++ *
++ * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
++ */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
++#include "emutos.h"
++#ifdef MACHINE_ATOS_WINDOW
++#include "atos.h"
++#include "fs.h"
++#include "gemerror.h"
++#include "bdosstub.h"
++#include "string.h"
++#include "hostfs.h"
++
++#define HOSTFS_MAXPATH 128
++
++static char cwd[HOSTFS_MAXPATH] = "\\";      /* current directory on H: */
++
++int hostfs_present(void)
++{
++    return atos_host->fs != NULL;
++}
++
++static int up(int c)
++{
++    return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c;
++}
++
++/* Does 'name' refer to H:?  Explicit "H:" or no drive while H: is current. */
++static int on_hostfs(const char *name)
++{
++    if (!hostfs_present() || !name)
++        return 0;
++    if (name[0] && name[1] == ':')
++        return up(name[0]) == 'A' + HOSTFS_DRIVE;
++    return run->p_curdrv == HOSTFS_DRIVE;
++}
++
++/*
++ * Make an absolute, upper-case path inside H: from 'name' (with or without
++ * drive, relative to cwd).  "." is dropped, ".." goes up but never above the
++ * root of the drive.  Returns 0 or EPTHNF.
++ */
++static int hpath(const char *name, char *out)
++{
++    char tmp[HOSTFS_MAXPATH * 2];
++    int n = 0, i;
++    const char *p;
++
++    if (name[0] && name[1] == ':')
++        name += 2;
++    if (name[0] == '\\') {
++        tmp[0] = 0;
++    } else {
++        strcpy(tmp, cwd);
++    }
++    n = strlen(tmp);
++    if (n == 0 || tmp[n - 1] != '\\')
++        tmp[n++] = '\\';
++    for (p = name; *p && n < (int)sizeof tmp - 1; ++p)
++        tmp[n++] = (char)up(*p);
++    tmp[n] = 0;
++
++    /* normalise components */
++    n = 0;
++    out[n++] = '\\';
++    for (p = tmp; *p; ) {
++        const char *c;
++        int len;
++        while (*p == '\\') ++p;
++        if (!*p) break;
++        c = p;
++        while (*p && *p != '\\') ++p;
++        len = (int)(p - c);
++        if (len == 1 && c[0] == '.')
++            continue;
++        if (len == 2 && c[0] == '.' && c[1] == '.') {
++            if (n > 1) {                     /* drop last component */
++                --n;
++                while (n > 1 && out[n - 1] != '\\') --n;
++                if (n > 1) --n;              /* the separator */
++                if (n == 0) n = 1;
++            }
++            continue;
++        }
++        if (n > 1) out[n++] = '\\';
++        if (n + len >= HOSTFS_MAXPATH)
++            return (int)EPTHNF;
++        for (i = 0; i < len; ++i)
++            out[n++] = c[i];
++    }
++    out[n] = 0;
++    return 0;
++}
++
++int hostfs_owns(const char *name)
++{
++    return on_hostfs(name);
++}
++
++static LONG fs(ULONG op, ULONG a, ULONG b, ULONG c, ULONG d)
++{
++    return atos_host->fs(op, a, b, c, d);
++}
++
++/* ---- files -------------------------------------------------------------- */
++
++int hostfs_is_handle(int h)
++{
++    return h >= HOSTFS_FH0 && h < HOSTFS_FH0 + HOSTFS_FILES;
++}
++
++int hostfs_open(const char *name, int mode, long *rc)
++{
++    char p[HOSTFS_MAXPATH];
++    LONG r;
++
++    if (!on_hostfs(name))
++        return 0;
++    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
++    r = fs(ATOS_FS_OPEN, (ULONG)p, (ULONG)(mode & 3), 0, 0);
++    KDEBUG(("hostfs_open(%s -> %s, %d) = %ld\n", name, p, mode, (long)r));
++    *rc = (r < 0) ? r : (long)(HOSTFS_FH0 + r);
++    return 1;
++}
++
++int hostfs_create(const char *name, long *rc)
++{
++    char p[HOSTFS_MAXPATH];
++    LONG r;
++
++    if (!on_hostfs(name))
++        return 0;
++    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
++    r = fs(ATOS_FS_CREATE, (ULONG)p, 0, 0, 0);
++    KDEBUG(("hostfs_create(%s -> %s) = %ld\n", name, p, (long)r));
++    *rc = (r < 0) ? r : (long)(HOSTFS_FH0 + r);
++    return 1;
++}
++
++long hostfs_write(int h, long len, void *buf)
++{
++    if (len < 0)
++        return ERANGE;
++    return fs(ATOS_FS_WRITE, (ULONG)(h - HOSTFS_FH0), (ULONG)buf, (ULONG)len, 0);
++}
++
++long hostfs_read(int h, long len, void *buf)
++{
++    return fs(ATOS_FS_READ, (ULONG)(h - HOSTFS_FH0), (ULONG)buf, (ULONG)len, 0);
++}
++
++long hostfs_lseek(long n, int h, int whence)
++{
++    return fs(ATOS_FS_SEEK, (ULONG)(h - HOSTFS_FH0), (ULONG)n, (ULONG)whence, 0);
++}
++
++long hostfs_close(int h)
++{
++    return fs(ATOS_FS_CLOSE, (ULONG)(h - HOSTFS_FH0), 0, 0, 0);
++}
++
++/* ---- directory search (Fsfirst / Fsnext) -------------------------------- */
++
++/* The DTA keeps the search: dt_offset_drive = HOSTFS_DTA_MAGIC | index,
++   dt_name = the 8.3 pattern, dt_attr = attributes; the directory itself goes
++   into a small table indexed by DTA address. */
++#define HOSTFS_DTA_MAGIC 0x48000000L
++#define HOSTFS_SEARCHES  8
++static struct { DTAINFO *dta; char dir[HOSTFS_MAXPATH]; char pat[14]; } srch[HOSTFS_SEARCHES];
++static UWORD srch_next;
++
++static int wild_match(const char *pat, const char *name)
++{
++    /* GEMDOS semantics on 8.3 names: '*' matches the rest of base or ext,
++       '?' one character; "*.*" matches names without extension too. */
++    char pb[9], pe[4], nb[9], ne[4];
++    int i, j;
++    for (j = 0; j < 2; ++j) {
++        const char *s = j ? name : pat;
++        char *b = j ? nb : pb, *e = j ? ne : pe;
++        int k = 0;
++        while (*s && *s != '.' && k < 8) b[k++] = (char)up(*s++);
++        b[k] = 0;
++        while (*s && *s != '.') ++s;
++        k = 0;
++        if (*s == '.') { ++s; while (*s && k < 3) e[k++] = (char)up(*s++); }
++        e[k] = 0;
++    }
++    for (j = 0; j < 2; ++j) {
++        const char *p = j ? pe : pb, *n = j ? ne : nb;
++        int max = j ? 3 : 8;
++        for (i = 0; i < max; ++i) {
++            if (p[i] == '*') break;
++            if (p[i] == 0) { if (n[i] != 0) return 0; break; }
++            if (n[i] == 0) { if (p[i] != '?') return 0; continue; }
++            if (p[i] != '?' && p[i] != n[i]) return 0;
++        }
++    }
++    return 1;
++}
++
++static long fill_next(DTAINFO *dt, int slot)
++{
++    atos_fs_entry_t e;
++    long idx = dt->dt_offset_drive & 0x00FFFFFFL;
++
++    for (;;) {
++        if (fs(ATOS_FS_LIST, (ULONG)srch[slot].dir, (ULONG)idx, (ULONG)&e, 0) < 0) {
++            dt->dt_offset_drive = -1L;
++            return ENMFIL;
++        }
++        ++idx;
++        if ((e.attr & FA_VOL) || ((e.attr & (FA_SUBDIR | FA_SYSTEM | FA_HIDDEN)) & ~dt->dt_attr))
++            continue;
++        if (!wild_match(srch[slot].pat, e.name))
++            continue;
++        dt->dt_offset_drive = HOSTFS_DTA_MAGIC | idx;
++        dt->dt_fattr = (char)e.attr;
++        dt->dt_td.time = (UWORD)(e.datetime & 0xFFFF);
++        dt->dt_td.date = (UWORD)(e.datetime >> 16);
++        dt->dt_fileln = (long)e.size;
++        strcpy(dt->dt_fname, e.name);
++        return E_OK;
++    }
++}
++
++int hostfs_sfirst(const char *name, int att, long *rc)
++{
++    char p[HOSTFS_MAXPATH];
++    DTAINFO *dt = (DTAINFO *)run->p_xdta;
++    char *last;
++    int slot, i;
++
++    if (!on_hostfs(name))
++        return 0;
++    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
++    last = p + strlen(p);
++    while (last > p && last[-1] != '\\') --last;
++    {   char pat[14];                   /* 8.3 pattern: up to 12 characters */
++        for (i = 0; i < 13 && last[i]; ++i) pat[i] = last[i];
++        pat[i] = 0;
++        for (slot = 0; slot < HOSTFS_SEARCHES; ++slot)
++            if (srch[slot].dta == dt) break;
++        if (slot == HOSTFS_SEARCHES)
++            slot = srch_next++ % HOSTFS_SEARCHES;
++        strcpy(srch[slot].pat, pat);
++        for (i = 0; i < 11 && pat[i]; ++i) dt->dt_name[i] = pat[i];
++        dt->dt_name[i] = 0;
++    }
++    if (last > p + 1) last[-1] = 0; else last[0] = 0;   /* p = directory */
++    if (!p[0]) strcpy(p, "\\");
++    srch[slot].dta = dt;
++    strcpy(srch[slot].dir, p);
++    dt->dt_attr = (char)att;
++    if (att == FA_VOL) {                /* volume label search: H: has none */
++        dt->dt_offset_drive = -1L;
++        *rc = EFILNF;
++        return 1;
++    }
++    dt->dt_offset_drive = HOSTFS_DTA_MAGIC;
++    dt->dt_cloffset = (UWORD)slot;
++    *rc = fill_next(dt, slot);
++    if (*rc == ENMFIL) *rc = EFILNF;
++    KDEBUG(("hostfs_sfirst(%s dir=%s pat=%s att=%x) = %ld\n", name, p, srch[slot].pat, att, *rc));
++    return 1;
++}
++
++int hostfs_snext(long *rc)
++{
++    DTAINFO *dt = (DTAINFO *)run->p_xdta;
++    int slot;
++
++    if (!hostfs_present() || (dt->dt_offset_drive & 0xFF000000L) != HOSTFS_DTA_MAGIC)
++        return 0;
++    slot = dt->dt_cloffset;
++    if (slot >= HOSTFS_SEARCHES || srch[slot].dta != dt) { *rc = ENMFIL; return 1; }
++    *rc = fill_next(dt, slot);
++    return 1;
++}
++
++/* ---- current directory, drive --------------------------------------------- */
++
++int hostfs_chdir(const char *name, long *rc)
++{
++    char p[HOSTFS_MAXPATH];
++    atos_fs_entry_t e;
++
++    if (!on_hostfs(name))
++        return 0;
++    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
++    if (strcmp(p, "\\") && (fs(ATOS_FS_STAT, (ULONG)p, 0, (ULONG)&e, 0) < 0 || !(e.attr & FA_SUBDIR))) {
++        *rc = EPTHNF;
++        return 1;
++    }
++    strcpy(cwd, p);
++    *rc = E_OK;
++    KDEBUG(("hostfs_chdir(%s) -> %s\n", name, cwd));
++    return 1;
++}
++
++int hostfs_getdir(char *buf, int drv, long *rc)
++{
++    int d = (drv == 0) ? run->p_curdrv : drv - 1;
++    if (!hostfs_present() || d != HOSTFS_DRIVE)
++        return 0;
++    strcpy(buf, strcmp(cwd, "\\") ? cwd : "");   /* GEMDOS: no leading root for "\" */
++    *rc = E_OK;
++    return 1;
++}
++
++int hostfs_getfree(long *buf, int drv, long *rc)
++{
++    ULONG v[4];
++    int d = (drv == 0) ? run->p_curdrv : drv - 1;
++    if (!hostfs_present() || d != HOSTFS_DRIVE)
++        return 0;
++    if (fs(ATOS_FS_FREE, 0, 0, (ULONG)v, 0) < 0) { *rc = EDRIVE; return 1; }
++    buf[0] = (long)v[0]; buf[1] = (long)v[1]; buf[2] = (long)v[2]; buf[3] = (long)v[3];
++    *rc = E_OK;
++    return 1;
++}
++
++/* Fattrib (get only), Fdelete, Dcreate, Ddelete, Frename: read only for now. */
++int hostfs_chmod(const char *name, int wrt, long *rc)
++{
++    char p[HOSTFS_MAXPATH];
++    atos_fs_entry_t e;
++    if (!on_hostfs(name))
++        return 0;
++    if (wrt) { *rc = EACCDN; return 1; }
++    if (hpath(name, p) || fs(ATOS_FS_STAT, (ULONG)p, 0, (ULONG)&e, 0) < 0) { *rc = EFILNF; return 1; }
++    *rc = (long)(e.attr & 0xFF);
++    return 1;
++}
++
++/* Fdelete / Dcreate / Ddelete: op = ATOS_FS_DELETE, _MKDIR, _RMDIR. */
++int hostfs_write_op(const char *name, int op, long *rc)
++{
++    char p[HOSTFS_MAXPATH];
++    if (!on_hostfs(name))
++        return 0;
++    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
++    *rc = fs((ULONG)op, (ULONG)p, 0, 0, 0);
++    KDEBUG(("hostfs op %d (%s) = %ld\n", op, p, *rc));
++    return 1;
++}
++
++/* Frename inside H: only; one side on H: and the other elsewhere = ENSAME. */
++int hostfs_rename(const char *p1, const char *p2, long *rc)
++{
++    char a[HOSTFS_MAXPATH], b[HOSTFS_MAXPATH];
++    int h1 = on_hostfs(p1), h2 = on_hostfs(p2);
++    if (!h1 && !h2)
++        return 0;
++    if (h1 != h2) { *rc = ENSAME; return 1; }
++    if (hpath(p1, a) || hpath(p2, b)) { *rc = EPTHNF; return 1; }
++    *rc = fs(ATOS_FS_RENAME, (ULONG)a, (ULONG)b, 0, 0);
++    return 1;
++}
++#endif /* MACHINE_ATOS_WINDOW */
+diff --git a/bdos/hostfs.h b/bdos/hostfs.h
+new file mode 100644
+index 0000000..6d2c92c
+--- /dev/null
++++ b/bdos/hostfs.h
+@@ -0,0 +1,29 @@
++/* hostfs.h - drive H: of the windowed TOS world (see hostfs.c) */
++#ifndef HOSTFS_H
++#define HOSTFS_H
++#ifdef MACHINE_ATOS_WINDOW
++#define HOSTFS_DRIVE 7              /* H: */
++#define HOSTFS_FH0   0x3F00         /* first file handle served by the host */
++#define HOSTFS_FILES 16
++#define HOSTFS_OP_DELETE 10         /* = ATOS_FS_DELETE / _MKDIR / _RMDIR */
++#define HOSTFS_OP_MKDIR  11
++#define HOSTFS_OP_RMDIR  12
++int hostfs_present(void);
++int hostfs_owns(const char *name);
++int hostfs_is_handle(int h);
++int hostfs_open(const char *name, int mode, long *rc);
++int hostfs_create(const char *name, long *rc);
++long hostfs_read(int h, long len, void *buf);
++long hostfs_lseek(long n, int h, int whence);
++long hostfs_close(int h);
++int hostfs_sfirst(const char *name, int att, long *rc);
++int hostfs_snext(long *rc);
++int hostfs_chdir(const char *name, long *rc);
++int hostfs_getdir(char *buf, int drv, long *rc);
++int hostfs_getfree(long *buf, int drv, long *rc);
++int hostfs_chmod(const char *name, int wrt, long *rc);
++int hostfs_write_op(const char *name, int op, long *rc);
++long hostfs_write(int h, long len, void *buf);
++int hostfs_rename(const char *p1, const char *p2, long *rc);
++#endif
++#endif
+diff --git a/bdos/iumem.c b/bdos/iumem.c
+index 34b4140..c1c0cf9 100644
 --- a/bdos/iumem.c
 +++ b/bdos/iumem.c
-@@ -32,8 +32,32 @@
+@@ -32,8 +32,32 @@ long ccfreeit;
  /*
   *  ffit - find first fit for requested memory in ospool
   */
@@ -55,7 +837,7 @@
      MD *p, *q, *p1;     /* free list is composed of MD's */
      LONG maxval;
  
-@@ -70,6 +94,7 @@
+@@ -70,6 +94,7 @@ MD *ffit(long amount, MPB *mp)
                  maxval = q->m_length;
  
          KDEBUG(("BDOS ffit: maxval=%ld\n",maxval));
@@ -63,7 +845,7 @@
          return (MD *)maxval;
      }
  
-@@ -134,6 +159,7 @@
+@@ -134,6 +159,7 @@ MD *ffit(long amount, MPB *mp)
      q->m_own = run;
  
      KDEBUG(("BDOS ffit: start=%p, length=%ld\n",q->m_start,q->m_length));
@@ -71,9 +853,49 @@
      return q;
  }
  
+diff --git a/bdos/proc.c b/bdos/proc.c
+index bdff800..85e6010 100644
 --- a/bdos/proc.c
 +++ b/bdos/proc.c
-@@ -495,6 +495,16 @@
+@@ -14,8 +14,15 @@
+  */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
++#ifdef MACHINE_ATOS
++#include "atos.h"
++#include "hostfs.h"
++#endif
+ #include "bdosdefs.h"
+ #include "fs.h"
+ #include "mem.h"
+@@ -255,6 +262,9 @@ long xexec(WORD flag, char *path, char *tail, char *env)
+ 
+     /* we now need to load a file */
+     KDEBUG(("BDOS xexec: trying to find %s\n",path));
++#ifdef MACHINE_ATOS_WINDOW
++    if (!hostfs_owns(path))             /* H: is checked by xopen() below */
++#endif
+     if (ixsfirst(path,0,0L)) {
+         KDEBUG(("BDOS xexec: command %s not found!!!\n",path));
+         return EFILNF;      /*  file not found      */
+@@ -279,6 +289,11 @@ long xexec(WORD flag, char *path, char *tail, char *env)
+         return rc;
+     }
+ 
++#ifdef MACHINE_ATOS_WINDOW
++    /* Host policy "fast RAM": load and Malloc every program in alt-RAM. */
++    if (atos_host->tt_policy == 1)
++        hdr.h01_flags |= PF_TTRAMLOAD | PF_TTRAMMEM;
++#endif
+     /* allocate the environment first, depending on memory policy */
+     env_ptr = alloc_env(hdr.h01_flags, env);
+     if (env_ptr == NULL) {
+@@ -495,6 +510,16 @@ static UBYTE *alloc_tpa(ULONG flags,LONG needed,LONG *avail)
      if (st_ram_available) {
          *avail = st_ram_size;
          md = ffit(st_ram_size, &pmd);
@@ -90,7 +912,10 @@
          return md->m_start;
      }
  
---- a/bios/atos_selfdisk.c
+diff --git a/bios/atos_selfdisk.c b/bios/atos_selfdisk.c
+new file mode 100644
+index 0000000..5a0993d
+--- /dev/null
 +++ b/bios/atos_selfdisk.c
 @@ -0,0 +1,126 @@
 +/*
@@ -219,7 +1044,10 @@
 +}
 +
 +#endif /* ATOS_SELFTEST */
---- a/bios/atos_selfhost.c
+diff --git a/bios/atos_selfhost.c b/bios/atos_selfhost.c
+new file mode 100644
+index 0000000..6fba503
+--- /dev/null
 +++ b/bios/atos_selfhost.c
 @@ -0,0 +1,128 @@
 +/*
@@ -350,7 +1178,10 @@
 +}
 +
 +#endif /* ATOS_SELFTEST */
---- a/bios/atos_selftick.S
+diff --git a/bios/atos_selftick.S b/bios/atos_selftick.S
+new file mode 100644
+index 0000000..f021a6f
+--- /dev/null
 +++ b/bios/atos_selftick.S
 @@ -0,0 +1,14 @@
 +/* atos_selftick.S - test-only tick source for the standalone world
@@ -367,399 +1198,21 @@
 +        jsr     _atos_ticks_consume
 +        movem.l (%sp)+,%d0-%d1/%a0-%a1
 +        rte
---- a/bios/atos.c
-+++ b/bios/atos.c
-@@ -0,0 +1,387 @@
-+/*
-+ * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
-+ *
-+ * The world is EmuTOS built without Atari hardware: it runs inside ATOS and
-+ * gets its "hardware" from the host table (include/atos.h).  This file is the
-+ * whole bottom layer: screen geometry and framebuffer, machine detection, the
-+ * tick plumbing and sector I/O.  Nothing here touches an ATOS device.
-+ *
-+ * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
-+ */
-+
-+#include "emutos.h"
-+#include "atos.h"
-+#include "tosvars.h"
-+#include "lineavars.h"
-+#include "biosdefs.h"
-+#include "ikbd.h"
-+#include "disk.h"
-+#include "gemerror.h"
-+
-+#ifdef MACHINE_ATOS_THREAD
-+/* Bring-up breadcrumb: 0x3F00-0x3F1F belongs to the world (memory map doc), so
-+   a word here proves the thread build reached its own machine layer even when
-+   nothing else can be trusted yet.  No stdint.h in this file: plain casts. */
-+#define ATOS_THREAD_MARK(addr, value) \
-+    (*((volatile unsigned short *)(unsigned long)(addr)) = (unsigned short)(value))
-+#else
-+#define ATOS_THREAD_MARK(addr, value) ((void)0)
-+#endif
-+#include <stdarg.h>
-+#include "doprintf.h"
-+#include "vectors.h"
-+
-+/* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
-+   sysvar lives in bios/lineavars.S. */
-+extern volatile LONG vbclock;
-+
-+/* Catch-up bound for pending ticks: one second of them.  A world that was
-+   parked (or a host that stormed) must not run 10 000 VBL queues in a row. */
-+#define TICKS_MAX_CATCHUP 50u
-+
-+#ifdef ATOS_SELFTEST
-+/* Diagnostic breadcrumbs: each hook leaves a counter in RAM, so one memory
-+   read tells which of them actually ran.  Read atos_marks[] from the map. */
-+volatile ULONG atos_marks[8];
-+
-+void atos_mark(ULONG slot, ULONG value)
-+{
-+    if (slot < 8u)
-+        atos_marks[slot] = value;
-+}
-+#endif
-+
-+void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
-+{
-+    *planes = (UWORD)atos_host->planes;
-+    *hz_rez = (UWORD)atos_host->hz_rez;
-+    *vt_rez = (UWORD)atos_host->vt_rez;
-+}
-+
-+/*
-+ * atos_screen_init_mode - screen_init_mode() for the world
-+ *
-+ * No monitor to detect and no Shifter to program: the host froze the world's
-+ * resolution when it created the surface (640x400x1 for the mono world).
-+ */
-+void atos_screen_init_mode(void)
-+{
-+    ATOS_THREAD_MARK(0x3F12u, 0xA712u);	/* screen_init_mode entered */
-+#ifdef MACHINE_ATOS_THREAD
-+    *((volatile unsigned short *)0x11000u) = 0xC1DEu;	/* screen_init_mode */
-+#endif
-+#ifdef ATOS_SELFTEST
-+    atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
-+#endif
-+    vblsem = 0;			/* VBL queue enabled */
-+#ifdef MACHINE_ATOS_THREAD
-+    /*
-+     * The real screen_init_mode() also installs the VBL/HBL handlers; the ATOS
-+     * branch returned before that, so the world had no vertical blank and its
-+     * 200 Hz clock never advanced - it stopped right after this function,
-+     * inside a vsync loop (boot_stage stayed at 2).  When the world owns the
-+     * machine these are exactly the vectors EmuTOS expects.
-+     */
-+    VEC_VBL = int_vbl;
-+    VEC_HBL = int_hbl;
-+    atos_host->consume_ticks = atos_ticks_consume;
-+#endif
-+    V_REZ_HZ = (UWORD)atos_host->hz_rez;
-+    V_REZ_VT = (UWORD)atos_host->vt_rez;
-+    v_planes = (UWORD)atos_host->planes;
-+    sshiftmod = (atos_host->planes >= 4u) ? 0 : 2;	/* ST low / ST high */
-+    atos_host->boot_stage = 2;	/* machine layer done, BIOS running */
-+#ifdef ATOS_SELFTEST
-+    atos_selfhost_start_tick();
-+#endif
-+}
-+
-+/*
-+ * atos_phystop - top of the ST-RAM block the host gave us (exclusive).
-+ *
-+ * Used by memconf (bios/memory.S) instead of probing the machine: the world
-+ * must never size or reconfigure RAM that belongs to ATOS.
-+ */
-+ULONG atos_phystop(void)
-+{
-+    return (ULONG)atos_host->st_base + (ULONG)atos_host->st_size;
-+}
-+
-+/* atos_screen_init_address - the world's framebuffer is ATOS memory. */
-+void atos_screen_init_address(void)
-+{
-+    ATOS_THREAD_MARK(0x3F14u, 0xA713u);	/* screen_init_address entered */
-+#ifdef MACHINE_ATOS_THREAD
-+    *((volatile unsigned short *)0x12000u) = 0xC2DEu;	/* screen_init_address */
-+#endif
-+    atos_host->boot_stage = 3;		/* framebuffer set up */
-+#ifdef ATOS_SELFTEST
-+    atos_mark(2, 0x41544f33ul);		/* "ATO3": screen_init_address */
-+#endif
-+    v_bas_ad = atos_host->screen;
-+    v_lin_wr = (UWORD)((atos_host->hz_rez / 8u) * atos_host->planes);
-+#ifdef ATOS_STOP_AFTER_SCREEN_ADDR
-+    /*
-+     * Definitive stop for the memory-ownership experiment: the world halts HERE,
-+     * so reading the canaries afterwards cannot mean "not written yet" - every
-+     * stage up to this point has certainly run.
-+     */
-+    for (;;)
-+        ;
-+#endif
-+}
-+
-+/*
-+ * atos_machine_detect - replace the hardware probing of machine_detect()
-+ *
-+ * There is no hardware to detect.  The world gets two memory blocks from the
-+ * host: an ST-RAM block (what EmuTOS calls ST-RAM: screen, DMA, Mxalloc(...,0))
-+ * and an alt-RAM block for its image and TT pool.  EmuTOS's own detection would
-+ * read Shifter/TT-RAM registers belonging to ATOS, so it must not run at all.
-+ *
-+ * NOTE: phystop is EmuTOS's top of ST-RAM and its pool starts at address 0.
-+ * A world whose ST block does not start at 0 therefore still needs a bmem
-+ * patch - documented as open in docs/TOSBOX-PLAN-20261025.md.
-+ */
-+void atos_machine_detect(void)
-+{
-+    ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
-+#ifdef MACHINE_ATOS_THREAD
-+    /*
-+     * Canary ladder in ST-RAM BELOW the ATOS kernel image (0x20000), so it is
-+     * outside the kernel BSS that kernel_entry zeroes: each stage writes its own
-+     * address, and the set of survivors after the run says which stage was the
-+     * last one before the memory was cleared.
-+     */
-+    *((volatile unsigned short *)0x01000u) = 0xC5DEu;
-+    *((volatile unsigned short *)0x08000u) = 0xC6DEu;
-+    *((volatile unsigned short *)0x10000u) = 0xC0DEu;
-+    *((volatile unsigned short *)0x18000u) = 0xC7DEu;
-+    *((volatile unsigned short *)0x1C000u) = 0xC8DEu;
-+    *((volatile unsigned short *)0x1F000u) = 0xC9DEu;
-+    *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
-+    /* PMMU / address-space state as seen by the world's own code.  Stored in TT
-+       because writes to low ST-RAM from the world do not land (measured). */
-+    {
-+        extern void atos_pmstate(void);
-+        /* Collected in util/atos_pmstate.S, which carries an explicit .cpu
-+           68030 (the rest of the world is assembled for the 68000). */
-+#ifdef ATOS_PMSTATE_PROBE
-+        atos_pmstate();	/* TC, VBR, SR, TT0, TT1 -> TT 0x03F00410.. */
-+#endif
-+    }
-+#endif
-+#ifdef MACHINE_ATOS_THREAD
-+#endif
-+#ifdef ATOS_SELFTEST
-+    atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
-+    atos_selfhost_init();		/* fill the table before anything reads it */
-+#endif
-+    /* phystop is the EXCLUSIVE end of ST-RAM - that is EmuTOS's convention
-+       (with CONF_STRAM_SIZE, memory.S puts the constant straight into
-+       _phystop) and it matters: getmpb() derives the TPA length as
-+       memtop - membot, and ffit() rounds a request up to 2/4 bytes.  An odd
-+       length makes the "largest block" request round past the block, ffit()
-+       returns NULL and alloc_tpa() dereferences it. */
-+    phystop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size);
-+    if (atos_host->tt_size != 0) {
-+        ramtop = (UBYTE *)(ULONG)(atos_host->tt_base + atos_host->tt_size);
-+        ramvalid = RAMVALID_MAGIC;
-+    } else {
-+        ramtop = NULL;
-+        ramvalid = 0;
-+    }
-+    atos_host->boot_stage = 1;
-+#ifdef ATOS_STOP_AFTER_MACHINE_DETECT
-+    for (;;)			/* definitive stop: lower bound of the wipe */
-+        ;
-+#endif
-+}
-+
-+#ifdef ATOS_MEMSET_TRACE
-+/* memset trace, see util/memset.S (dest, caller, size of the last 8 calls). */
-+volatile ULONG memset_ring[8*9];
-+volatile ULONG memset_ring_n;
-+/* Last ffit() call: amount, mp, mp->mp_mfl (if mp looks valid), counter. */
-+volatile ULONG ffit_trace[4];
-+volatile ULONG ffit_ret[2];	/* last successful return: MD*, MD->m_start */
-+#endif
-+
-+#ifdef ATOS_ROMWRITE_GUARD
-+/* Diagnostic counterpart of the guard in util/memset.S: dest, caller, size. */
-+volatile ULONG atos_guard[8];
-+/* Ring buffer of allocator calls: amount, descriptor, m_start (16 entries). */
-+volatile ULONG atos_ring[48];
-+volatile ULONG atos_ring_n;
-+#endif
-+
-+#ifdef ATOS_SELFTEST
-+/* Capture buffer for the panic message: dopanic() formats into it under
-+   ATOS_SELFTEST so the reason can be read from a memory dump. */
-+char atos_panic_buf[512];
-+static ULONG atos_panic_len;
-+
-+static void atos_panic_out(int c)
-+{
-+    if (atos_panic_len < sizeof atos_panic_buf - 1u)
-+        atos_panic_buf[atos_panic_len++] = (char)c;
-+    atos_panic_buf[atos_panic_len] = '\0';
-+}
-+
-+void atos_panic_capture(const char *fmt, void *ap_arg)
-+{
-+    va_list ap = (va_list)ap_arg;
-+
-+    atos_panic_len = 0;
-+    atos_panic_buf[0] = '\0';
-+    doprintf(atos_panic_out, fmt, ap);
-+    kcprintf("%s", atos_panic_buf);	/* still show it, like the original */
-+}
-+#endif
-+
-+/*
-+ * atos_rw - sector I/O through the host
-+ *
-+ * The world's block layer calls this instead of talking to ACSI/IDE/SCSI.  It
-+ * is the only place where the world's GEMDOS meets storage, so the host decides
-+ * what the world's C: actually is.  Keeping it at sector level also means
-+ * EmuTOS's partition scan, BPB handling and FAT code stay untouched.
-+ */
-+LONG atos_rw(ULONG rw, ULONG sector, ULONG count, UBYTE *buffer)
-+{
-+    if (rw == 0) {			/* read */
-+        if (atos_host->read_sectors == NULL)
-+            return EREADF;
-+        return atos_host->read_sectors(sector, count, buffer);
-+    }
-+    if (rw == 1) {			/* write */
-+        if (atos_host->write_sectors == NULL)
-+            return EWRPRO;
-+        return atos_host->write_sectors(sector, count, buffer);
-+    }
-+    return EINVFN;
-+}
-+
-+/*
-+ * atos_disk_init - the world's disk is unit 2 (ACSI 0)
-+ *
-+ * EmuTOS numbers physical units per bus: 0-1 floppies, 2-9 ACSI, 10-17 SCSI,
-+ * 18-25 IDE.  With CONF_WITH_ACSI=0 the bus code is gone, so the ATOS build
-+ * reuses the ACSI numbering for the host disk and marks the unit here.
-+ */
-+void atos_disk_init(void)
-+{
-+#ifdef ATOS_SELFTEST
-+    atos_mark(3, 0x41544f34ul);		/* "ATO4": disk_init */
-+#endif
-+    if (atos_host->disk_sectors == 0)
-+        return;			/* no disk: the world boots without C: */
-+    units[2].valid = 1;
-+    units[2].size = atos_host->disk_sectors;
-+    units[2].psshift = 9;	/* 512-byte sectors */
-+    units[2].last_access = 0;
-+    units[2].features = 0;
-+    units[2].status = 0;
-+}
-+
-+LONG atos_disk_info(ULONG *blocks, ULONG *blocksize)
-+{
-+    if (atos_host->disk_sectors == 0)
-+        return EINVFN;
-+    *blocks = atos_host->disk_sectors;
-+    *blocksize = 512;
-+    return E_OK;
-+}
-+
-+/*
-+ * Tick plumbing.
-+ *
-+ * A host interrupt handler may only call atos_tick_isr(): it counts a tick and
-+ * nothing else, because at that moment page 0 and the VBR may belong to ATOS.
-+ * atos_ticks_consume() does the real work (VBL queue, etv_timer, IKBD bytes)
-+ * and must run in the world's own context.  It mirrors what bios/vectors.S does
-+ * on hardware, including the vblsem handshake: decrement, skip when negative,
-+ * restore afterwards.  Without that a slow VBL handler can nest inside itself.
-+ */
-+void atos_tick_isr(void)
-+{
-+    ++atos_host->pending_ticks;
-+}
-+
-+static void atos_ikbd_poll(void)
-+{
-+    UBYTE b;
-+
-+    if (atos_host->ikbd_read == NULL)
-+        return;
-+
-+    while (atos_host->ikbd_read(&b, 1ul) > 0) {
-+        static UBYTE mouse_left;
-+        static SBYTE mouse[3];
-+
-+        if (mouse_left != 0) {
-+            mouse[3 - mouse_left] = (SBYTE)b;
-+            if (--mouse_left == 0)
-+                call_mousevec(mouse);
-+            continue;
-+        }
-+        if (b >= 0xf8 && b <= 0xfb) {	/* relative mouse position report */
-+            mouse[0] = (SBYTE)b;
-+            mouse_left = 2;
-+            continue;
-+        }
-+        kbd_int(b);			/* keyboard scancode */
-+    }
-+}
-+
-+void atos_ticks_consume(void)
-+{
-+    ULONG ticks = atos_host->pending_ticks;
-+    int i;
-+
-+    if (ticks == 0)
-+        return;
-+    if (ticks > TICKS_MAX_CATCHUP)
-+        ticks = TICKS_MAX_CATCHUP;
-+#ifdef ATOS_SELFTEST
-+    atos_mark(4, atos_host->ticks_taken + ticks);	/* "ticks consumed" */
-+#endif
-+    atos_host->pending_ticks -= ticks;
-+    atos_host->ticks_taken += ticks;
-+
-+    for (i = 0; i < (int)ticks; ++i) {
-+        hz_200 += 4;			/* 50 Hz host tick = 4 x 200 Hz units */
-+
-+        /*
-+         * frclock counts EVERY frame, before the semaphore test: vsync() waits
-+         * on frclock to change, so incrementing it only for "VBL enabled" ticks
-+         * (vblsem == 0) left vsync() spinning forever.  EmuTOS's int_vbl does
-+         * the same - frclock first, then the semaphore.
-+         */
-+        ++frclock;
-+
-+        if (--vblsem < 0) {		/* same handshake as vectors.S */
-+            ++vblsem;
-+            continue;
-+        }
-+
-+        ++vbclock;
-+
-+        if (vblqueue != NULL) {
-+            int q;
-+            for (q = 0; q < 8; ++q) {
-+                PFVOID fn = vblqueue[q];
-+                if (fn == NULL)
-+                    break;
-+                ((void (*)(void))fn)();
-+            }
-+        }
-+
-+        /* Program timer: TOS calls it once per frame with the tick length. */
-+        if (etv_timer != NULL)
-+            etv_timer(20);
-+
-+        atos_ikbd_poll();
-+        ++vblsem;			/* leave the semaphore as we found it */
-+    }
-+}
+diff --git a/bios/bios.c b/bios/bios.c
+index 240fa01..d40e9ca 100644
 --- a/bios/bios.c
 +++ b/bios/bios.c
-@@ -117,14 +117,19 @@
+@@ -20,6 +20,9 @@
+ /* #define ENABLE_KDEBUG */
+ 
+ #include "emutos.h"
++#ifdef MACHINE_ATOS
++#include "atos.h"
++#endif
+ #include "biosext.h"
+ #include "bios.h"
+ #include "../bdos/bdosstub.h"
+@@ -117,14 +120,19 @@ void (*vector_5ms)(void);       /* 200 Hz system timer */
  
  static void vecs_init(void)
  {
@@ -781,7 +1234,7 @@
      __asm__ volatile
      (
          "move.l  %0,a0\n\t"         /* a0 = ROM */
-@@ -805,17 +810,31 @@
+@@ -805,17 +813,31 @@ BOOL can_shutdown(void)
   * exec the user interface (shell or AES)
   */
  
@@ -813,7 +1266,36 @@
  
      /*
       * if it's not the first boot, we use the existing bootdev.
-@@ -853,6 +872,9 @@
+@@ -824,6 +846,15 @@ void biosmain(void)
+      */
+     if (FIRST_BOOT)
+         bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
++#ifdef MACHINE_ATOS_WINDOW
++    /* The world's sysvars start as a copy of ATOS's page 0, so FIRST_BOOT and
++       the inherited _bootdev say nothing about the world.  Its boot drive is
++       the host disk (C:) whenever there is one. */
++    bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
++    /* Drive H: = directory of the ATOS volume (bdos/hostfs.c). */
++    if (atos_host->fs != NULL)
++        drvbits |= 1UL << 7;
++#endif
+ 
+ #if INITINFO_DURATION == 0
+     show_initinfo = FALSE;
+@@ -847,12 +878,22 @@ void biosmain(void)
+         bootflags |= BOOTFLAG_SKIP_AUTO_ACC;
+ 
+     KDEBUG(("bootflags = 0x%02x\n", bootflags));
++#ifdef MACHINE_ATOS_WINDOW
++    /* Diagnostics for the host: what the world decided about booting. */
++    *(volatile ULONG *)0x03F00410UL = ((ULONG)bootflags << 24) | ((ULONG)shiftbits << 16) | (UWORD)bootdev;
++    /* Ctrl/Alt held on the HOST (or garbage in the inherited shift state) must
++       not make the world skip AUTO, accessories and EMUDESK.INF. */
++    bootflags &= (UBYTE)~(BOOTFLAG_SKIP_AUTO_ACC | BOOTFLAG_SKIP_HDD_BOOT);
++#endif
+ 
+     /* boot eventually from a block device (floppy or harddisk) */
+     blkdev_boot();
  
      Dsetdrv(bootdev);           /* Set boot drive */
      init_default_environment(); /* Build default environment string */
@@ -823,6 +1305,8 @@
  
  #if ENABLE_RESET_RESIDENT
      run_reset_resident();       /* see comments above */
+diff --git a/bios/biosmem.c b/bios/biosmem.c
+index ad24135..ce652e3 100644
 --- a/bios/biosmem.c
 +++ b/bios/biosmem.c
 @@ -15,6 +15,9 @@
@@ -835,7 +1319,7 @@
  #include "biosmem.h"
  #include "tosvars.h"
  #include "bios.h"
-@@ -63,6 +66,20 @@
+@@ -63,6 +66,20 @@ void bmem_init(void)
      KDEBUG(("_end_os_stram = %p\n", _end_os_stram));
  
      /* Start of available ST-RAM */
@@ -856,7 +1340,7 @@
      end_os = _end_os_stram;
      membot = end_os;
      KDEBUG(("       membot = %p\n", membot));
-@@ -71,6 +88,7 @@
+@@ -71,6 +88,7 @@ void bmem_init(void)
      /* The screen buffer will be allocated later */
      memtop = phystop;
      KDEBUG(("       memtop = %p\n", memtop));
@@ -864,6 +1348,22 @@
  
  #if CONF_WITH_STATIC_ALT_RAM
      KDEBUG(("_static_altram_start = %p\n", _static_altram_start));
+diff --git a/bios/blkdev.c b/bios/blkdev.c
+index db39215..7fc7702 100644
+--- a/bios/blkdev.c
++++ b/bios/blkdev.c
+@@ -12,6 +12,9 @@
+  */
+ 
+ /* #define ENABLE_KDEBUG */
++#ifdef ATOS_KLOG
++#define ENABLE_KDEBUG
++#endif
+ 
+ #include "emutos.h"
+ #include "string.h"
+diff --git a/bios/disk.c b/bios/disk.c
+index c98425a..6c1f14b 100644
 --- a/bios/disk.c
 +++ b/bios/disk.c
 @@ -13,6 +13,9 @@
@@ -876,7 +1376,7 @@
  #include "gemerror.h"
  #include "disk.h"
  #include "asm.h"
-@@ -114,6 +117,9 @@
+@@ -114,6 +117,9 @@ static const int majors[] =
  #if CONF_WITH_ACSI
      0, 1, 2, 3, 4, 5, 6, 7,             /* ACSI */
  #endif
@@ -886,7 +1386,7 @@
  #if CONF_WITH_SDMMC
      24, 25, 26, 27, 28, 29, 30, 31      /* SD/MMC */
  #endif
-@@ -223,6 +229,20 @@
+@@ -223,6 +229,20 @@ static void disk_init_one(UWORD unit,LONG *devices_available)
              return;
          }
  
@@ -907,7 +1407,7 @@
          /* only use internal driver for disks that respond to INQUIRE */
          rc = internal_inquire(unit, NULL, &device_flags, productname, sizeof productname);
          if (rc) {
-@@ -395,6 +415,10 @@
+@@ -395,6 +415,10 @@ LONG disk_mediach(UWORD unit)
      MAYBE_UNUSED(reldev);
  
      /* hardware access to device */
@@ -918,7 +1418,7 @@
      switch(bus) {
  #if CONF_WITH_ACSI
      case ACSI_BUS:
-@@ -1128,6 +1152,10 @@
+@@ -1128,6 +1152,10 @@ LONG disk_get_capacity(UWORD unit, ULONG *blocks, ULONG *blocksize)
      reldev = major - bus * DEVICES_PER_BUS;
  
      /* hardware access to device */
@@ -929,7 +1429,7 @@
      switch(bus) {
  #if CONF_WITH_ACSI
      case ACSI_BUS:
-@@ -1200,6 +1228,10 @@
+@@ -1200,6 +1228,10 @@ LONG disk_rw(UWORD unit, UWORD rw, ULONG sector, UWORD count, UBYTE *buf)
      rw &= ~RW_NOBYTESWAP;
  
      /* hardware access to device */
@@ -940,6 +1440,8 @@
      switch(bus) {
  #if CONF_WITH_ACSI
      case ACSI_BUS:
+diff --git a/bios/kprint.c b/bios/kprint.c
+index 2b1856a..44bc4e6 100644
 --- a/bios/kprint.c
 +++ b/bios/kprint.c
 @@ -12,6 +12,9 @@
@@ -952,7 +1454,33 @@
  #include "bios.h"
  #include "biosext.h"
  #include <stdarg.h>
-@@ -323,7 +326,13 @@
+@@ -153,8 +156,25 @@ static void kprintf_outc_coldfire_rs232(int c)
+ }
+ #endif
+ 
++#ifdef ATOS_KLOG
++/* Bring-up log of the windowed world: KDEBUG text goes to a ring in the
++   world's reserved TT window, where the host debugger can dump it. */
++#define ATOS_KLOG_BASE 0x03F10000UL
++#define ATOS_KLOG_SIZE 0x0000FFF0UL
++static void atos_klog_outc(int c)
++{
++    volatile ULONG *pos = (volatile ULONG *)(ATOS_KLOG_BASE + ATOS_KLOG_SIZE);
++    volatile char *buf = (volatile char *)ATOS_KLOG_BASE;
++    buf[*pos % ATOS_KLOG_SIZE] = (char)c;
++    ++*pos;
++}
++#endif
++
+ static int vkprintf(const char *fmt, va_list ap)
+ {
++#ifdef ATOS_KLOG
++    return doprintf(atos_klog_outc, fmt, ap);
++#endif
+ #if CONSOLE_DEBUG_PRINT
+     if (boot_status&CHARDEV_AVAILABLE) {    /* no console, no message */
+         int rc;
+@@ -323,7 +343,13 @@ void dopanic(const char *fmt, ...)
  
          va_list ap;
          va_start(ap, fmt);
@@ -966,6 +1494,8 @@
          va_end(ap);
  
          pc = s->pc;
+diff --git a/bios/machine.c b/bios/machine.c
+index 41dc03f..e9e0288 100644
 --- a/bios/machine.c
 +++ b/bios/machine.c
 @@ -13,6 +13,9 @@
@@ -978,7 +1508,7 @@
  #include "cookie.h"
  #include "machine.h"
  #include "has.h"
-@@ -546,6 +549,11 @@
+@@ -546,6 +549,11 @@ static ULONG check_busses(void)
   */
  void machine_detect(void)
  {
@@ -990,9 +1520,11 @@
  #if CONF_WITH_ARANYM
      aranym_machine_detect();
  #endif
+diff --git a/bios/memory.S b/bios/memory.S
+index 19f930e..732dde8 100644
 --- a/bios/memory.S
 +++ b/bios/memory.S
-@@ -166,9 +166,22 @@
+@@ -166,9 +166,22 @@ memchk:
          jne     memory_reused           // yes -> skip memctrl init
  #endif
  
@@ -1016,7 +1548,7 @@
  
  memory_reused:
  #if CONF_DETECT_FIRST_BOOT_WITHOUT_MEMCONF
-@@ -199,6 +212,19 @@
+@@ -199,6 +212,19 @@ memory_reused:
  //   d3.l: old _ramvalid (#if CONF_WITH_TTRAM)
  //   a3.l: old _ramtop (#if CONF_WITH_TTRAM)
  memconf:
@@ -1036,6 +1568,36 @@
  #if CONF_STRAM_SIZE
          // memconf for hardcoded ST-RAM size
          moveq   #0, d6                  // fake memctrl
+diff --git a/bios/memory2.c b/bios/memory2.c
+index 9d83cc3..fa9e4b2 100644
+--- a/bios/memory2.c
++++ b/bios/memory2.c
+@@ -13,6 +13,9 @@
+ /* #define ENABLE_KDEBUG */
+ 
+ #include "emutos.h"
++#ifdef MACHINE_ATOS
++#include "atos.h"
++#endif
+ #include "asm.h"
+ #include "memory.h"
+ #include "tosvars.h"
+@@ -137,6 +140,13 @@ void ttram_detect(void)
+ /* Initialize all Alt-RAM */
+ void altram_init(void)
+ {
++#ifdef MACHINE_ATOS_WINDOW
++    /* The host hands the world a block of fast TT-RAM (see atos.h). */
++    if (atos_host->altram_size != 0) {
++        xmaddalt((UBYTE *)atos_host->altram_base, atos_host->altram_size);
++        return;
++    }
++#endif
+ #if CONF_WITH_STATIC_ALT_RAM && defined(STATIC_ALT_RAM_SIZE)
+     KDEBUG(("xmaddalt() static adr=%p size=%ld\n",
+         (UBYTE *)STATIC_ALT_RAM_ADDRESS, STATIC_ALT_RAM_SIZE));
+diff --git a/bios/screen.c b/bios/screen.c
+index 4f9daa7..bcc5e05 100644
 --- a/bios/screen.c
 +++ b/bios/screen.c
 @@ -16,6 +16,7 @@
@@ -1046,7 +1608,7 @@
  #include "machine.h"
  #include "has.h"
  #include "screen.h"
-@@ -486,6 +487,10 @@
+@@ -486,6 +487,10 @@ static BOOL get_default_palmode(void)
  /* Initialize the video mode (address will be done later) */
  void screen_init_mode(void)
  {
@@ -1057,7 +1619,7 @@
  #if CONF_WITH_ATARI_VIDEO
  #if CONF_WITH_VIDEL
      UWORD boot_resolution = FALCON_DEFAULT_BOOT;
-@@ -635,6 +640,10 @@
+@@ -635,6 +640,10 @@ void screen_init_mode(void)
  /* Initialize the video address (mode is already set) */
  void screen_init_address(void)
  {
@@ -1068,7 +1630,7 @@
      LONG vram_size;
      UBYTE *screen_start;
  
-@@ -818,6 +827,8 @@
+@@ -818,6 +827,8 @@ void screen_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez)
      *planes = 1;
      *hz_rez = 720;
      *vt_rez = 364;
@@ -1077,9 +1639,11 @@
  #else
      atari_get_current_mode_info(planes, hz_rez, vt_rez);
  #endif
+diff --git a/emutos.ld b/emutos.ld
+index 6c221a3..281588e 100644
 --- a/emutos.ld
 +++ b/emutos.ld
-@@ -50,6 +50,14 @@
+@@ -50,6 +50,14 @@ MEMORY
  #if CONF_WITH_STATIC_ALT_RAM
      altram : ORIGIN = STATIC_ALT_RAM_ADDRESS, LENGTH = 1M
  #endif
@@ -1094,7 +1658,7 @@
  }
  
  /* Region used as read/write memory */
-@@ -60,12 +68,18 @@
+@@ -60,12 +68,18 @@ REGION_ALIAS("REGION_RAM", stram)
  #endif
  
  /* Regions used by EmuTOS sections */
@@ -1115,7 +1679,7 @@
  
  SECTIONS
  {
-@@ -103,6 +117,12 @@
+@@ -103,6 +117,12 @@ SECTIONS
       */
      .low_stram : SUBALIGN(2)
      {
@@ -1128,9 +1692,12 @@
          __low_stram_start = .;
          obj/lowstram.o(.bss COMMON)
          obj/lineavars.o(.bss COMMON)
---- a/include/atos.h
+diff --git a/include/atos.h b/include/atos.h
+new file mode 100644
+index 0000000..4ec8ab1
+--- /dev/null
 +++ b/include/atos.h
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,173 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -1212,7 +1779,41 @@
 +       with the ATOS video card active no ST vertical blank reaches the CPU -
 +       measured, _hz_200 stayed at 0 and the world sat in `stop #0x2300`. */
 +    void (*consume_ticks)(void);
++    /* ATOS's 256 vectors as saved by the host before the jump.  The windowed
++       world takes the interrupt vectors from here (ATOS keeps every chip). */
++    ULONG *host_vectors;
++    /* Fast RAM for the world's programs (alt-RAM pool, Mxalloc/TT-flagged PRGs).
++       0 = none.  tt_policy 1 = load and Malloc every program in alt-RAM even
++       without the PRG header TT flags (speed); 0 = honour the flags (TOS). */
++    ULONG altram_base;
++    ULONG altram_size;
++    ULONG tt_policy;
++    /* Directory drive H: - a directory of the ATOS volume served at GEMDOS
++       level (bdos/hostfs.c).  NULL = no such drive.  op: see ATOS_FS_*. */
++    LONG (*fs)(ULONG op, ULONG a, ULONG b, ULONG c, ULONG d);
 +} atos_host_t;
++
++/* Host directory drive operations.  Paths are absolute inside the drive
++   ("\DIR\FILE.EXT", upper case); the host adds its root and refuses "..". */
++#define ATOS_FS_OPEN   1    /* a=path b=mode(0 read)        -> slot >= 0 or error */
++#define ATOS_FS_READ   2    /* a=slot b=buffer c=length     -> bytes read          */
++#define ATOS_FS_SEEK   3    /* a=slot b=offset c=whence     -> new position        */
++#define ATOS_FS_CLOSE  4    /* a=slot                       -> 0                   */
++#define ATOS_FS_LIST   5    /* a=dir path b=index c=entry*  -> 0 or ENMFIL         */
++#define ATOS_FS_STAT   6    /* a=path c=entry*              -> 0 or EFILNF/EPTHNF  */
++#define ATOS_FS_FREE   7    /* c=ULONG[4] (free, total, bps, spc) -> 0             */
++#define ATOS_FS_CREATE 8  /* a=path -> slot (new empty file, writable) */
++#define ATOS_FS_WRITE  9  /* a=slot b=buf c=len */
++#define ATOS_FS_DELETE 10 /* a=path */
++#define ATOS_FS_MKDIR  11 /* a=path */
++#define ATOS_FS_RMDIR  12 /* a=path */
++#define ATOS_FS_RENAME 13 /* a=old b=new */
++typedef struct {
++    ULONG size;
++    ULONG attr;
++    ULONG datetime;         /* FAT (date << 16) | time */
++    char name[14];          /* "NAME.EXT" */
++} atos_fs_entry_t;
 +
 +/*
 + * Where the host puts its table.  A fixed address instead of an entry-point
@@ -1270,51 +1871,10 @@
 +#endif
 +
 +#endif /* ATOS_H */
---- a/include/config.h
-+++ b/include/config.h
-@@ -624,6 +624,30 @@
- #endif
- 
- /*
-+ * Defaults for the ATOS machine (TOS-box world: EmuTOS runs as a thread inside
-+ * ATOS and gets its "hardware" from the host, so all Atari chips are disabled).
-+ *
-+ * What stays: BIOS/XBIOS dispatch, GEMDOS, VDI, AES, the desktop.  What goes:
-+ * Shifter/Videl, MFP, IKBD, DMA, ACSI/IDE/SCSI, DSP, blitter, TT/Falcon
-+ * extensions.  bios/atos.c provides the replacements through the host API
-+ * table in include/atos.h - screen, timer/VBL, IKBD bytes and disk.
-+ */
-+#ifdef MACHINE_ATOS
-+/* Bring-up configuration: keep the full Atari support compiled in so the world
-+   can run on a real ST/STE while the ATOS-specific hosts are developed.  Only
-+   the pieces that need the host (memory, screen, disk, tick) are replaced by
-+   the hooks in bios/atos.c. */
-+# ifndef CONF_ATARI_HARDWARE
-+#  define CONF_ATARI_HARDWARE 1
-+# endif
-+# undef  INITINFO_DURATION
-+# define INITINFO_DURATION 0
-+# ifndef ALWAYS_SHOW_INITINFO
-+#  define ALWAYS_SHOW_INITINFO 0
-+# endif
-+#endif
-+
-+/*
-  * Defaults for the M548x machine
-  */
- #ifdef MACHINE_M548X
---- a/Makefile
-+++ b/Makefile
-@@ -305,7 +305,7 @@
-              mfp.c midi.c mouse.c natfeat.S natfeats.c nvram.c panicasm.S \
-              parport.c screen.c serport.c sound.c videl.c vt52.c xhdi.c \
-              pmmu030.c 68040_pmmu.S \
--             amiga.c amiga2.S spi_vamp.c \
-+             amiga.c amiga2.S spi_vamp.c atos.c atos_pmstate.S atos_selfhost.c atos_selfdisk.c atos_selftick.S \
-              lisa.c lisa2.S \
-              delay.c delayasm.S sd.c memory2.c bootparams.c scsi.c nova.c \
-              dsp.c dsp2.S \
---- a/util/atos_pmstate.S
+diff --git a/util/atos_pmstate.S b/util/atos_pmstate.S
+new file mode 100644
+index 0000000..0d5130f
+--- /dev/null
 +++ b/util/atos_pmstate.S
 @@ -0,0 +1,23 @@
 +/*
@@ -1340,9 +1900,11 @@
 +        .dc.l   0xf0394c00,0x03F0041c   /* pmove %tt0,(0x03F0041c).l */
 +        .dc.l   0xf0394e00,0x03F00420   /* pmove %tt1,(0x03F00420).l */
 +        rts
+diff --git a/util/memset.S b/util/memset.S
+index 09bc15f..2253014 100644
 --- a/util/memset.S
 +++ b/util/memset.S
-@@ -59,6 +59,50 @@
+@@ -59,6 +59,50 @@ _memset:
  // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
  // and we do not read the stack args any more.
  memset:
@@ -1393,7 +1955,7 @@
          move.l   a0,d1
          btst     #0,d1
          jeq      even
-@@ -176,3 +220,15 @@
+@@ -176,3 +220,15 @@ end:
          move.l   (sp)+,d7
          move.l   4(sp),d0              // return the address.
          rts
@@ -1409,3 +1971,38 @@
 +        .space  4
 +        .text
 +#endif
+diff --git a/vdi/vdi_text.c b/vdi/vdi_text.c
+index 6838012..f57c4a6 100644
+--- a/vdi/vdi_text.c
++++ b/vdi/vdi_text.c
+@@ -18,6 +18,7 @@
+ #include "vdistub.h"
+ #include "lineavars.h"
+ #include "biosext.h"
++#include "tosvars.h"
+ 
+ 
+ /*
+@@ -1315,6 +1316,22 @@ void vdi_vst_load_fonts(Vwk * vwk)
+     vwk->scrtchp = (WORD *) ULONG_AT(&control[7]);
+ 
+     first_font = (Fonthead *) ULONG_AT(&control[10]);
++#ifdef MACHINE_ATOS
++    /*
++     * Without GDOS nobody fills CONTRL[7-11]: a program that calls
++     * vst_load_fonts() unconditionally passes garbage (Papillon 3.04: a font
++     * pointer of 0x6104487A, bus error on a 32-bit bus).  TOS without GDOS
++     * simply reports no fonts; do the same for any pointer outside RAM.
++     */
++    {
++        ULONG p = (ULONG)first_font;
++        if ((p & 1) || p == 0 ||
++            (p >= (ULONG)phystop && !(ramvalid == RAMVALID_MAGIC && p >= 0x01000000UL && p < (ULONG)ramtop))) {
++            INTOUT[0] = 0;
++            return;
++        }
++    }
++#endif
+     vwk->loaded_fonts = first_font;
+ 
+     /* Find out how many distinct font id numbers have just been linked in. */
