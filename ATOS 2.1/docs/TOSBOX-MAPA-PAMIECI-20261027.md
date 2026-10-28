@@ -553,3 +553,33 @@ To domyka bisection z §18–20: `memset`/`bzero` (ślad pusty) → asemblerowy 
 **Następny krok:** kanarek na wejściu `Gemdos()` (`0x7E700`), a potem w
 `dos_init`/inicializacji pamięci GEMDOS-u — tam trzeba szukać ręcznej pętli
 (w `bdos`), bo `memset`/`bzero` są wykluczone pomiarem.
+
+
+## 22. Sprostowanie §21: to NIE GEMDOS — kanarki 0x7E5xx-0x7E8xx nigdy nie zostały zapisane
+
+§21 wyciągnął wniosek „czyszczenie jest w fazie GEMDOS" z kanarków
+`0x7E500`/`0x7E600`. **Ten wniosek jest błędny i wycofuję go.**
+
+Powód: świat **nie dochodzi** do `Drvmap()`/`init_default_environment()`/
+`Gemdos()` — zatrzymuje się na `boot_stage = 3`, czyli w `bios_init`
+(`screen_init_address`). Kanarki zapisywane w `biosmain` **po** `bios_init`
+w ogóle nie zostały wykonane, więc ich zera znaczą „nie zapisano", a nie
+„wymazano". Kanarki `0x7E700`/`0x7E800` (GEMDOS) są w tej samej sytuacji.
+
+**Co wiadomo pewnie** (kanarki zapisane PRZED zatrzymaniem się świata):
+
+| kanarek | kiedy zapisany | stan |
+|---|---|---|
+| `0x7E000` | `machine_detect` (pierwszy kod C) | wymazany |
+| `0x7E100` | `screen_init_mode` | wymazany |
+| `0x7E200` | `screen_init_address` | wymazany |
+| `0x7E300` | `bmem_init` | wymazany |
+
+Kolejność w `bios_init`: `machine_detect` → `bmem_init` → (`screen_init` →
+`screen_init_mode` → `screen_init_address`). Wszystkie cztery są zapisane
+i wszystkie wymazane — więc czyszczenie jest **po `bmem_init`**, w wąskim
+oknie do `screen_init_address` (albo powtarza się cyklicznie).
+
+**Następny krok:** kanarek zapisany w `screen_init_mode` a odczytany zaraz po
+`screen_init_address` (dwa punkty w jednym przebiegu: zapis → sprawdzenie)
+rozstrzygnie, czy czyszczenie jest między nimi, czy powtarzalne.

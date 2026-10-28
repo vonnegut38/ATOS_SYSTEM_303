@@ -316,6 +316,9 @@ static long ni(void)
 
 void osinit_before_xmaddalt(void)
 {
+#ifdef MACHINE_ATOS_THREAD
+    *((volatile unsigned short *)0x7E700u) = 0xC7DEu;	/* GEMDOS osinit entered */
+#endif
     /* take over the handling of TRAP #1 */
     Setexc(0x21, (long)enter);
 
@@ -335,6 +338,9 @@ void osinit_before_xmaddalt(void)
 
 void osinit_after_xmaddalt(void)
 {
+#ifdef MACHINE_ATOS_THREAD
+    *((volatile unsigned short *)0x7E800u) = 0xC8DEu;	/* after xmaddalt */
+#endif
     /* Set up initial process. Required by Malloc() */
     run = &initial_basepage;
     run->p_flags = PF_STANDARD;
