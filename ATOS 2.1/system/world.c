@@ -79,6 +79,11 @@ typedef struct {
     volatile uint32_t ticks_taken;
     volatile uint32_t vdi_calls, vdi_opcode, aes_calls;
     void (*consume_ticks)(void);
+    /* ATOS's own exception/interrupt vectors, as saved by world_enter().  The
+       windowed world (MACHINE_ATOS_WINDOW) copies the INTERRUPT vectors back
+       from here, so the chips stay ATOS's and only exceptions/traps are the
+       world's. */
+    uint32_t *host_vectors;
 } world_host_t;
 
 /* Diagnostics readable from a test (and from the BIOS symbol table). */
@@ -97,6 +102,9 @@ volatile uint32_t world_jump_log[4];
 volatile uint32_t g_world_tt_bytes;
 volatile uint32_t g_world_running;	/* set only after a successful handover */
 volatile uint32_t g_world_load_calls;	/* how many times world_load() was entered */
+
+/* ATOS page 0, saved while the world owns it (2 KB: vectors + TOS sysvars). */
+static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
 
 static void world_flush(void) { }
 static void world_set_color(uint32_t index, uint32_t rgb) { (void)index; (void)rgb; }
@@ -133,6 +141,7 @@ static void world_table_build(void)
     t->write_sectors = world_write_sectors;
     t->disk_sectors = 0;
     t->consume_ticks = 0;		/* published by the world, never by us */
+    t->host_vectors = (uint32_t *)(uintptr_t)atos_page0;	/* filled by world_enter() */
     t->pending_ticks = 0;
     t->boot_stage = 0;
     t->ticks_taken = 0;
@@ -148,8 +157,6 @@ static void world_table_build(void)
  * file that holds the payload, `entry` is where its first instruction is.
  * The kernel only copies sectors - it does not interpret the image.
  */
-/* ATOS page 0, saved while the world owns it (2 KB: vectors + TOS sysvars). */
-static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
 
 extern void world_jump(void *entry, void *stack);
 extern void world_trap(void);

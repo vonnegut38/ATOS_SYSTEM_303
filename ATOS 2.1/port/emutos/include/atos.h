@@ -79,6 +79,9 @@ typedef struct atos_host {
        with the ATOS video card active no ST vertical blank reaches the CPU -
        measured, _hz_200 stayed at 0 and the world sat in `stop #0x2300`. */
     void (*consume_ticks)(void);
+    /* ATOS's 256 vectors as saved by the host before the jump.  The windowed
+       world takes the interrupt vectors from here (ATOS keeps every chip). */
+    ULONG *host_vectors;
 } atos_host_t;
 
 /*

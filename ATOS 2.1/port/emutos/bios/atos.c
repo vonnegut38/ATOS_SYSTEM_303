@@ -82,8 +82,12 @@ void atos_screen_init_mode(void)
      * inside a vsync loop (boot_stage stayed at 2).  When the world owns the
      * machine these are exactly the vectors EmuTOS expects.
      */
+#ifndef MACHINE_ATOS_WINDOW
     VEC_VBL = int_vbl;
     VEC_HBL = int_hbl;
+#endif
+    /* Windowed world: no interrupt of its own reaches it - ATOS's Timer C ISR
+       calls consume_ticks(), which runs the VBL work in the world's context. */
     atos_host->consume_ticks = atos_ticks_consume;
 #endif
     V_REZ_HZ = (UWORD)atos_host->hz_rez;
@@ -130,6 +134,45 @@ void atos_screen_init_address(void)
         ;
 #endif
 }
+
+#ifdef MACHINE_ATOS_WINDOW
+/*
+ * atos_window_take_host_irqs - give the interrupt vectors back to ATOS
+ *
+ * vecs_init() (called just before machine_detect) pointed every vector at the
+ * world's panic handlers.  In the windowed world ATOS owns the chips, so their
+ * interrupts must keep reaching ATOS's handlers: autovectors 24..31 and the
+ * device vectors 64..255 (MFP and above) are copied back from the host's saved
+ * page 0.  Exceptions and traps (2..23, 32..63: bus error, TRAP #1/#13/#14,
+ * Line-A/F...) stay the world's.  ATOS's Timer C ISR then delivers the clock
+ * through world_tick_isr() -> consume_ticks().
+ */
+static void atos_window_take_host_irqs(void)
+{
+    const ULONG *src = atos_host->host_vectors;
+    volatile ULONG *autov = (volatile ULONG *)0x60UL;	/* vectors 24..31 */
+    volatile ULONG *devv = (volatile ULONG *)0x100UL;	/* vectors 64..255 */
+    UWORD i;
+
+    if (src == NULL)
+        return;
+    for (i = 0; i < 8u; i++)
+        autov[i] = src[24u + i];
+    for (i = 0; i < 192u; i++)
+        devv[i] = src[64u + i];
+    /*
+     * Except HBL (level 2, vector 26) and VBL (level 4, vector 28).  ATOS runs
+     * at IPL 5 and never takes them; its saved vectors point at a ROM stub
+     * that spins (bra.s *, 0xE00208).  The world lowers the IPL, so the first
+     * Shifter VBL used to land there - measured: vector 28 taken at
+     * biosmain+0x19c, then PC stuck at 0xE00208 with only Timer C alive.
+     * The world's clock comes from Timer C via consume_ticks, so both are
+     * simply acknowledged.
+     */
+    autov[2] = (ULONG)just_rte;
+    autov[4] = (ULONG)just_rte;
+}
+#endif
 
 /*
  * atos_machine_detect - replace the hardware probing of machine_detect()
@@ -191,6 +234,9 @@ void atos_machine_detect(void)
         ramtop = NULL;
         ramvalid = 0;
     }
+#ifdef MACHINE_ATOS_WINDOW
+    atos_window_take_host_irqs();
+#endif
     atos_host->boot_stage = 1;
 #ifdef ATOS_STOP_AFTER_MACHINE_DETECT
     for (;;)			/* definitive stop: lower bound of the wipe */

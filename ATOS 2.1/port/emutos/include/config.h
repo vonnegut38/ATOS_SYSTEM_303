@@ -633,10 +633,20 @@
  * table in include/atos.h - screen, timer/VBL, IKBD bytes and disk.
  */
 #ifdef MACHINE_ATOS
-/* Bring-up configuration: keep the full Atari support compiled in so the world
-   can run on a real ST/STE while the ATOS-specific hosts are developed.  Only
-   the pieces that need the host (memory, screen, disk, tick) are replaced by
-   the hooks in bios/atos.c. */
+/*
+ * Two builds of the world:
+ *  - MACHINE_ATOS_WINDOW: the windowed world.  ATOS owns every chip; the world
+ *    gets screen, tick, IKBD bytes and sectors only through the host table, so
+ *    all Atari hardware support is compiled out (CONF_ATARI_HARDWARE 0).
+ *    Acceptance (docs/TOSBOX-ANALIZA-ec4eaec-20261028.md sec. 8-9): the
+ *    io_write trace shows no I/O write with a PC inside the world image.
+ *  - otherwise (bring-up / exclusive mode): full Atari support, the world
+ *    takes over MFP, FDC/DMA, ACIA, PSG and the Shifter.
+ */
+# ifdef MACHINE_ATOS_WINDOW
+#  undef  CONF_ATARI_HARDWARE
+#  define CONF_ATARI_HARDWARE 0
+# endif
 # ifndef CONF_ATARI_HARDWARE
 #  define CONF_ATARI_HARDWARE 1
 # endif

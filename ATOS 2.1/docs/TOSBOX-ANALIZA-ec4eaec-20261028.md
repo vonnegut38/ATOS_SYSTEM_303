@@ -270,3 +270,187 @@ Warunki do sprawdzenia przed startem prac:
   adresy w §2/§6b są z innego builda.
 - Sprostowania §16→§17 i §21→§22 są dobrze oznaczone; po tej analizie §18–§22
   wymagają jednej wspólnej adnotacji: „pomiary w BSS jądra, wynik nierozróżnialny”.
+
+---
+
+## 7. Aktualizacja po §23–§25: dlaczego zapisy świata do ST „nie lądują” (2026-10-28, 13:05)
+
+§25 pokazał, że zapisy świata pod `0x1000–0x1F000` nie są widoczne
+w `memdump`, a zapis w TT jest. Przyczyna jest najpewniej w `bios/memory.S`:
+
+- świat jest RAM-TOS-em (`TARGET_PRG` ⇒ `EMUTOS_LIVES_IN_RAM = 1`),
+- dlatego **cały** `memconf` (razem z poprawką `MACHINE_ATOS` z `2948e94`)
+  jest w `#if !EMUTOS_LIVES_IN_RAM` — **dla świata nie kompiluje się wcale**,
+- świat idzie ścieżką `memchk`, która robi:
+
+  ```asm
+  move.b  memctrl.w, d6           ; bajt 0x424 ze strony 0 odziedziczonej po ATOS-ie
+  ...
+  move.b  d6, 0xffff8001.w        ; CONF_WITH_ST_MMU: zapis do kontrolera pamięci ST
+  ```
+
+ATOS nie jest TOS-em i nie ustawia `memctrl` (`0x424`) — najpewniej jest tam 0,
+czyli „2 banki po 128 KB”. Hatari (`stMemory.c`,
+`STMemory_MMU_Config_WriteByte` → `memory_map_Standard_RAM`) po takim zapisie
+**przemapowuje banki ST**: dostęp CPU do ST trafia pod inne adresy fizyczne,
+a debuggerowy `memdump` czyta RAM fizycznie, bez tej translacji. TT nie
+przechodzi przez kontroler ST, więc działa. To tłumaczy naraz:
+
+- kanarki w ST „nie lądują”, a `0x03F00400` w TT przeżywa (§25),
+- `0x8000 = 0x4153` — dane świata spod innego adresu logicznego,
+- pułapkę pod `0x3F00`, która „nie była wykonywalna” (§11): CPU pobierał
+  instrukcje spod przemapowanego adresu,
+- martwy ATOS po przejęciu: jego dane w ST są dla CPU w innym miejscu.
+
+**Poprawka (wprowadzona w drzewie, niezacommitowana):** w `memory.S` dla
+`MACHINE_ATOS` zapis `move.b d6,0xffff8001.w` w ścieżce `memchk` jest
+wyłączony, a `d6 = 0` (fałszywy `memctrl`, sprzęt nietknięty). Wymaga
+dopisania do `port/patches/0001-machine-atos.patch`.
+
+**Weryfikacja bez przebudowy:** `work/probe-mmuconf.command` uruchamia
+obecny obraz (`world-go.img`) z `--trace mem` i wypisuje każdy zapis
+`$ffff8001` z PC. Zapis z `pc=30xxxxx` (obraz świata) = potwierdzenie.
+Po przebudowie z poprawką ten sam skrypt powinien nie pokazać żadnego zapisu
+świata, a kanarki z §25 powinny być widoczne pod swoimi adresami.
+
+Wniosek ogólny dla trybu okienkowego: każdy zapis świata do rejestrów
+`$FFxxxx` jest potencjalnie destrukcyjny dla ATOS-a. Dopóki nie ma izolacji
+MMU (§5.3), w buildzie `MACHINE_ATOS` należy wyszukać i wyłączyć wszystkie
+zapisy do I/O w ścieżce startu (`grep -n "0xffff8" bios/*.S bios/*.c`).
+
+---
+
+## 8. POTWIERDZONE pomiarem: świat przeprogramowuje kontroler pamięci ST (2026-10-28, 14:10)
+
+Przebieg `work/probe-mmuconf.command` (konfiguracja jak `run-tf536.sh`:
+Mega ST, 68030/32 MHz, TF536, 4 MB ST + 64 MB TT, VOFA/ET4000 mono, IDE;
+obraz `world-go.img`), Hatari `--trace mem,io_write,cpu_exception`.
+Surowy ślad: `work/probe-mmuconf.trace` (18 816 linii).
+
+```
+8:   mmu write memory config ff8001 val=0x0a  2048+2048 KB  pc=e0010c   <- ROM ATOS (poprawnie)
+10:  mmu write memory config ff8001 val=0x0a  2048+2048 KB  pc=e00198   <- ROM ATOS
+310: IO write.b $ffff8001 = $00 pc=3000954                              <- ŚWIAT (_boot/memchk)
+311: mmu write memory config ff8001 val=0x00  128+128 KB    pc=3000954
+```
+
+Od linii 311 Hatari mapuje ST jako 2 × 128 KB: każdy dostęp CPU do ST trafia
+gdzie indziej niż `memdump`. To wyjaśnia §11, §15–§25 w całości (kanarki,
+„niewykonywalne” `0x3F00`, zera w zmiennych jądra, martwy ATOS).
+Poprawka z §7 (`memory.S`, ścieżka `memchk`) jest dokładnie na tę instrukcję.
+
+### Pozostałe zapisy świata do sprzętu ATOS-a (PC w `0x030xxxxx`)
+
+| rejestry | ile | co to jest | skutek dla ATOS-a |
+|---|---|---|---|
+| `$fffffa01–$fffffa2d` | ~70 + 8129× `$fffffa11` | pełna inicjalizacja MFP + jego ISR | Timer C/D, maski i wektory ATOS-a nadpisane |
+| `$ffff8604/$ffff8606` | 20 | DMA + FDC: `D0` (force int), `0B` (restore), `13` (seek) | świat steruje stacją dyskietek ATOS-a |
+| `$ffff8800/$ffff8802` | 4 | PSG port A (wybór napędu) | jw. |
+| `$fffffc00–$fffffc04` | 6 | reset ACIA IKBD i MIDI | ATOS traci klawiaturę/mysz |
+
+Potem (linia 685) PC świata przechodzi z `0x0300d602` do ST (`0x569a8`, czyli
+w kod jądra ATOS-a widziany przez złą mapę banków), „ślizga się” do `0x3FFFFE`,
+bus error na `0x400000`, a świat kończy w pętli `0x030146e8` z działającymi
+przerwaniami MFP/VBL. To skutek przemapowania, nie osobny błąd.
+
+### Wniosek dla trybu okienkowego
+
+Ślad daje gotową listę rzeczy do wyłączenia w buildzie `MACHINE_ATOS`
+(albo wprost `CONF_ATARI_HARDWARE = 0`): kontroler pamięci, MFP, FDC/DMA,
+PSG, ACIA. Ten sam probe po każdej zmianie powinien pokazywać **zero** linii
+`IO write` z PC świata — to jest mierzalne kryterium kroku 3 z §5.5.
+
+---
+
+## 9. Weryfikacja poprawki `memory.S` (2026-10-28, 14:20)
+
+Ten sam probe, obraz `world-probe.img` zbudowany z poprawką §7
+(commit `1616543`), bez `--mmu on`:
+
+| pomiar | przed (`world-go.img`) | po (`world-probe.img`) |
+|---|---|---|
+| zapis `$ffff8001` ze świata | **`$00`, pc=`3000954`** | brak (tylko 2× ROM `0x0a`) |
+| kanarek ST `0x10000` | 0 | **`C0DE`** |
+| znaczniki `0x3F10–0x3F17` | — | **`A711 A712 A713 A714`** (doszedł do `biosmain`) |
+| PC na końcu | pętla `0x030146e8` po ślizgu przez ST do `0x400000` | `0x0300aa34` (pętla oczekiwania w świecie, SR=2300) |
+| ślizg PC przez ST | tak (linia 685 śladu) | nie |
+
+Uwaga do sprostowania w `7b4df41` („artefakt `--mmu on`”): przebieg
+`world-go.img` z §8 był **bez** `--mmu on` i pokazał zapis `$ffff8001 = 0`
+z PC świata. Flaga `--mmu on` mogła dokładać własne efekty w §23–§25, ale
+przyczyną zerowego ST w buildach sprzed `1616543` był ten zapis; usunęła go
+poprawka w `memchk`.
+
+### Co świat nadal robi ze sprzętem ATOS-a (z PC w obrazie świata)
+
+| rejestry | ile | znaczenie |
+|---|---|---|
+| `$fffffa01–2d` | ~80 + 4402× ISRB | MFP: init, Timer C/D, własne ISR |
+| `$ffff8604/8606`, `$ffff8609/0b/0d` | 54 + 73 + 24 | FDC + **adres DMA** — świat odpala transfery DMA stacji dyskietek |
+| `$ffff8800/8802` | 13 + 13 | PSG port A (wybór napędu) |
+| `$fffffc00–04` | 6 + 16× `$fffffc02` | reset ACIA i **komendy do IKBD** (tryb myszy itp.) |
+| `$ffff8240` | 2 | paleta Shiftera |
+
+To jest lista „do wyłączenia” dla trybu okienkowego (§5.5 krok 3).
+W `config.h` jeden przełącznik `CONF_ATARI_HARDWARE = 0` wyłącza je wszystkie
+(`CONF_WITH_MFP`, `_FDC`, `_ACSI`, `_IKBD_ACIA`, `_MIDI_ACIA`, `_YM2149`,
+`_ATARI_VIDEO`, `_ST_MMU`, …). W zamian EmuTOS potrzebuje od warstwy
+`atos.c`: zegara (już jest `atos_ticks_consume`), bajtów IKBD (jest w
+`atos.h`), ekranu (jest) i dysku (jest `atos_rw`). Kryterium: probe pokazuje
+**0** linii `IO write` z PC świata, a `boot_stage`/znaczniki rosną jak teraz.
+
+---
+
+## 10. Tryb okienkowy `MACHINE_ATOS_WINDOW` — pierwsze pomiary (2026-10-28, 14:45)
+
+Pętla: `work/build-and-probe.command` (build świata w kopii `port/emutos`,
+`make emutos.img ELF=1 DEF='-DTARGET_PRG -DMACHINE_ATOS -DMACHINE_ATOS_THREAD
+[-DMACHINE_ATOS_WINDOW]'`, `make TOS=1 build/system/KERNEL.SYS`, instalacja
+obu do kopii `world-probe.img`, probe z `--trace mem,io_write,cpu_exception`).
+
+| | `thread` | `window` |
+|---|---|---|
+| `emutos.img` | 575 KB | 475 KB |
+| zapisy I/O z PC świata | ~6 500 | **0** |
+| `kernel_timer_ticks` t=45→50 s | 0x31 → 0x31 (ATOS martwy) | 0x6E0 → 0x870 (**ATOS żyje**) |
+| `ticks_taken` świata | 0 | 0x653 → 0x7E3 |
+
+Zmiany:
+- `config.h`: `MACHINE_ATOS_WINDOW` ⇒ `CONF_ATARI_HARDWARE 0`,
+- `atos.c`: w oknie bez `VEC_VBL/VEC_HBL`; `atos_window_take_host_irqs()`
+  oddaje ATOS-owi autowektory 24–31 i wektory urządzeń 64–255 z
+  `host_vectors` (nowe pole tablicy hosta = `atos_page0` w `world.c`).
+
+Znaleziony problem: po starcie świat obniża IPL i pierwszy VBL (wektor 28)
+idzie w zapisany wektor ATOS-a = stub ROM-u `bra.s *` pod `0xE00208`
+(`biosmain+0x19c`). Timer C ATOS-a dalej działa i woła `consume_ticks`, więc
+`ticks_taken` rośnie, ale główny kod świata stoi. Poprawka: wektory 26 (HBL)
+i 28 (VBL) w oknie → `just_rte` świata. Kryterium następnego przebiegu: PC
+na końcu w obrazie świata (nie `0xE00208`), `vdi_calls` > 0.
+
+---
+
+## 11. KAMIEŃ MILOWY: pulpit GEM świata w trybie okienkowym (2026-10-28, 15:00)
+
+Po poprawce wektorów 26/28 → `just_rte` (§10), przebieg `build-and-probe`
+(wariant `window`), Mega ST + TF536 + 64 MB TT + VOFA/ET4000:
+
+- zapisy I/O z PC świata: **0**,
+- `kernel_timer_ticks` (ISR Timer C ATOS-a) rośnie: 0x6D8 → 0x868 w 5 s,
+- `ticks_taken` świata rośnie: 0x64A → 0x7DB,
+- PC w obrazie świata (AES: `_ctlmgr`, `_insert_process`, `_stop_until_interrupt`),
+- **bufor ekranu świata (`0x85D00`) zawiera pulpit EmuTOS**: menu
+  Desk/File/View/Options, tło, kosz, drukarka, kursor myszy
+  (`work/bp-window-screen.png`, zrzut z pamięci przez `savebin`).
+
+Co jeszcze NIE działa (następne kroki):
+1. **Główna pętla ATOS-a stoi** — po `world_enter` CPU należy do świata,
+   ATOS żyje tylko w przerwaniach (Timer C, IKBD). Potrzebne przełączanie
+   kontekstu: świat jako wątek, powrót do ATOS-a z ISR Timer C
+   (strona 0 i VBR jak persona `tos_async_*`).
+2. **Ekran nie trafia na ekran ATOS-a** — `flush`/`set_color` w `world.c` to
+   zaślepki; trzeba podpiąć `kgfx_blit_mono` do okna WM.
+3. **Brak dysku C:** — `read_sectors` zwraca EREADF (stąd brak ikon napędów).
+4. **Brak wejścia** — `ikbd_read` zwraca 0.
+5. Burza HBL (~1,8 mln/45 s): świat schodzi do IPL 0; do rozważenia
+   maskowanie HBL (IPL 3 jak w TOS) dla wydajności.
