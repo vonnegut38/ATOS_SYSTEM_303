@@ -383,3 +383,28 @@ robi `mfp_init()` i instaluje własne handlery Timer C/VBL — więc przejmuje M
 i ISR ATOS-a przestaje być wołany. Potrzebny jest build pośredni: tyle wsparcia
 Atari, żeby wystartował, ale **bez** przejmowania MFP/VBL/IKBD — wtedy zegar
 przychodzi z ATOS-a przez `pending_ticks`.
+
+
+## 15. Przegląd z 28.10 — co naprawione, co zmierzone (P1)
+
+Wdrożone z listy przeglądu:
+
+| # | problem | stan |
+|---|---|---|
+| 1 | `SR=0x2700` tylko w drzewie roboczym | **commit `3f80b34`** — repo odtwarza działające przejście |
+| 2 | `membot = _end_os_stram` → świat widzi jądro jako wolne | **naprawione** w `biosmem.c` (`MACHINE_ATOS`): `membot = st_base`, `memtop = st_base + st_size` |
+| 3 | obraz i tablica w stercie TT jądra | **naprawione**: `kmem_init` kończy pulę TT na `0x03000000` — okno świata jest zarezerwowane z konstrukcji |
+| 4 | próg 4 MB nie pasuje do stałych adresów | **naprawione**: wymagane `WORLD_TT_REQUIRED` ≈ 47,5 MB (okno musi realnie pokrywać `0x03F00800`); mniejsze konfiguracje = odmowa |
+| 5 | `frclock` rosło dopiero po `vblsem` | **naprawione**: `++frclock` **przed** testem semafora (jak w `int_vbl`), inaczej `vsync()` nie kończy się nigdy |
+| 6 | `consume_ticks` nie zerowane, tick bez kontraktu | **naprawione**: zerowane w `world_table_build`, `world_tick_isr` sprawdza `g_world_running` (ustawiane tylko w `world_enter`) |
+
+**Nowy, zmierzony fakt (potwierdza uwagę o własności pamięci):**
+
+- bez markera `\SYSTEM\WORLD.GO`: `reason=0 stage=3 entry=0x3000830 tt_bytes=0x4000000` ✓
+- z markerem (świat przejmuje maszynę): te **same** zmienne jądra czytają **zera**
+
+Czyli świat nadal **zeruje pamięć poza swoją pulą** (zmienne jądra pod `0x7ECxx`),
+mimo `membot = st_base`. To jest teraz główny trop: trzeba znaleźć, kto pisze
+w `0x7E000–0x80000` (kandydaci: test pamięci `meminit`, czyszczenie ekranu pod
+`v_bas_ad`, `Mxalloc`), bo dopóki świat dotyka pamięci jądra, żadna izolacja
+nie jest prawdziwa.

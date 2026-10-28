@@ -25,6 +25,16 @@ int kmem_init(uint32_t st_total,uint32_t tt_total,uint32_t kernel_end)
     {uint32_t tt_end=0x01000000UL+tt_total;
      /* Leave the top 16 MB of 64 MB TT-RAM for the TOS personality TPA. */
      if(tt_end>0x04000000UL&&tt_total>=0x03000000UL)tt_end=0x04000000UL;
+     /*
+      * The TOS world lives at FIXED addresses in TT-RAM: its image at
+      * 0x03000800 and its host table at 0x03F00000 (see
+      * docs/TOSBOX-MAPA-PAMIECI-20261027.md).  Without this cap the kernel heap
+      * covered exactly that range and a later ATOS allocation could overwrite
+      * the running world - the loader wrote the image without any reservation.
+      * The pool therefore stops where the world's window begins; TT above
+      * 0x03000000 belongs to the world, not to the kernel.
+      */
+     if(tt_end>0x03000000UL)tt_end=0x03000000UL;
      pool_init(&tt_pool,0x01000000UL,tt_end,tt_total);}
     return st_pool.first!=0;
 }

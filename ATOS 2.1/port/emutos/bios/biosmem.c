@@ -15,6 +15,9 @@
 #define DBG_BALLOC 0
 
 #include "emutos.h"
+#ifdef MACHINE_ATOS
+#include "atos.h"
+#endif
 #include "biosmem.h"
 #include "tosvars.h"
 #include "bios.h"
@@ -63,6 +66,20 @@ void bmem_init(void)
     KDEBUG(("_end_os_stram = %p\n", _end_os_stram));
 
     /* Start of available ST-RAM */
+#ifdef MACHINE_ATOS
+    /*
+     * The world does not own the machine's ST-RAM: the host hands it one block
+     * (atos_host.st_base/st_size).  Taking membot from _end_os_stram would
+     * describe everything from the world's own BSS to the pool end as free,
+     * which includes the ATOS kernel in between - the allocator would happily
+     * hand that memory out.  Both ends therefore come from the host table.
+     */
+    membot = (UBYTE *)(ULONG)atos_host->st_base;
+    end_os = membot;
+    KDEBUG(("       membot = %p (from host)\n", membot));
+    memtop = (UBYTE *)(ULONG)(atos_host->st_base + atos_host->st_size);
+    KDEBUG(("       memtop = %p (from host)\n", memtop));
+#else
     end_os = _end_os_stram;
     membot = end_os;
     KDEBUG(("       membot = %p\n", membot));
@@ -71,6 +88,7 @@ void bmem_init(void)
     /* The screen buffer will be allocated later */
     memtop = phystop;
     KDEBUG(("       memtop = %p\n", memtop));
+#endif
 
 #if CONF_WITH_STATIC_ALT_RAM
     KDEBUG(("_static_altram_start = %p\n", _static_altram_start));

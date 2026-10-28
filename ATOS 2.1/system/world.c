@@ -41,6 +41,7 @@
 /* Window reserved for the world in TT-RAM (see the memory map document). */
 #define WORLD_LOW_BSS_START 0x4000u	/* world's .low_stram (linker places it here) */
 #define WORLD_LOW_BSS_END   0x8000u	/* linker ASSERT keeps it below 32 KB */
+#define WORLD_TT_REQUIRED  (WORLD_TABLE_ADDR + 0x800u - 0x01000000u)	/* ~47.5 MB */
 #define WORLD_WINDOW_MIN   0x03000000u
 #define WORLD_WINDOW_MAX   0x03F00000u
 
@@ -89,6 +90,7 @@ volatile uint32_t world_trap_seen;
 volatile uint32_t world_jump_log[4];
 /* TT-RAM available to the world, set by the kernel before world_load(). */
 volatile uint32_t g_world_tt_bytes;
+volatile uint32_t g_world_running;	/* set only after a successful handover */
 
 static void world_flush(void) { }
 static void world_set_color(uint32_t index, uint32_t rgb) { (void)index; (void)rgb; }
@@ -122,6 +124,7 @@ static void world_table_build(void)
     t->read_sectors = world_read_sectors;
     t->write_sectors = world_write_sectors;
     t->disk_sectors = 0;
+    t->consume_ticks = 0;		/* published by the world, never by us */
     t->pending_ticks = 0;
     t->boot_stage = 0;
     t->ticks_taken = 0;
@@ -164,7 +167,10 @@ void world_tick_isr(void)
 {
     world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
 
-    if (g_world_load_stage != 3u)
+    /* "Image loaded" is not "world is running": page 0, VBR and the world's own
+       handlers only belong to it after world_enter(), so the flag is set there
+       and nowhere else. */
+    if (!g_world_running)
         return;
     ++t->pending_ticks;
     if (t->consume_ticks != 0)
@@ -224,9 +230,11 @@ int world_enter(void)
     }
 
 #ifdef WORLD_PROBE_KERNEL
+    g_world_running = 1;
     world_jump((void *)(uintptr_t)world_probe,
                (void *)(uintptr_t)WORLD_TEXT_ADDR);	/* experiment: kernel target */
 #else
+    g_world_running = 1;
     world_jump((void *)(uintptr_t)g_world_entry,
                (void *)(uintptr_t)(WORLD_TEXT_ADDR + g_world_image_size - 16u));
 #endif
@@ -248,7 +256,13 @@ int world_load(const char *name)
     g_world_load_stage = 0;
     g_world_load_reason = 0;
 
-    if (g_world_tt_bytes < 4u * 1024u * 1024u) {
+    /*
+     * The image and the table live at fixed addresses, so the machine must have
+     * TT-RAM that actually covers them: the window ends at 0x03F00800 (table +
+     * its padding).  A 4 MB TT machine (0x01000000-0x01400000) cannot host this
+     * layout at all - refusing is honest, pretending to load is not.
+     */
+    if (g_world_tt_bytes < WORLD_TT_REQUIRED) {
         g_world_load_reason = 8;		/* no TT-RAM: refuse to start */
         g_world_load_stage = 1;
         return -1;

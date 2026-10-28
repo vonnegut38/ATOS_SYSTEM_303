@@ -295,12 +295,19 @@ void atos_ticks_consume(void)
     for (i = 0; i < (int)ticks; ++i) {
         hz_200 += 4;			/* 50 Hz host tick = 4 x 200 Hz units */
 
+        /*
+         * frclock counts EVERY frame, before the semaphore test: vsync() waits
+         * on frclock to change, so incrementing it only for "VBL enabled" ticks
+         * (vblsem == 0) left vsync() spinning forever.  EmuTOS's int_vbl does
+         * the same - frclock first, then the semaphore.
+         */
+        ++frclock;
+
         if (--vblsem < 0) {		/* same handshake as vectors.S */
             ++vblsem;
             continue;
         }
 
-        ++frclock;
         ++vbclock;
 
         if (vblqueue != NULL) {
