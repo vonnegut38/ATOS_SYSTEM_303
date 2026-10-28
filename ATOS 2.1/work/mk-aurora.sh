@@ -10,6 +10,8 @@ OUT="$W/atos-aurora.img"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 cp "$W/atos-merged.img" "$OUT"
 put() { python3 "$P/tools/install_boot_sys.py" "$OUT" "$@" > /dev/null; }
 put "$P/build/system/KERNEL.SYS"
+# swiat TOS z ostatniego testu "full" (jadro i swiat musza byc z tej samej wersji)
+python3 "$P/tools/img_get.py" "$W/bp-full.img" '\SYSTEM\WORLD.IMG' "$T/WORLD.IMG" > /dev/null; put "$T/WORLD.IMG" --data
 put "$P/build/system/DESKTOP.APP" --directory SYSTEM/APP
 put "$W/theme/ICONS.DAT" --data
 put "$W/theme/WALL.DAT" --data

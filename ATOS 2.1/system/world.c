@@ -515,7 +515,9 @@ static uint8_t *world_surface;
 static char world_title[13] = "TOS";	/* tytul okna = nazwa programu (dock, pasek) */
 static uint32_t world_present_at;
 static uint32_t world_kill_at;			/* when the user closed the window */
-#define WORLD_KILL_GIVEUP 400u			/* ticks: then the window comes back */
+#define WORLD_KILL_GIVEUP 1200u			/* ticks: then the window comes back */
+static void world_kill_request(int on);
+static uint32_t world_kill_poke;
 volatile uint32_t g_world_kills_given_up;
 static volatile int world_kill_pending;		/* 1: window closed by the user, program running; 2: Pterm0 injected */
 volatile uint32_t g_world_window_closed, g_world_window_ended, g_world_kills_asked, g_world_kills_done;
@@ -546,7 +548,10 @@ void world_present(void)
         if (!kernel_wm_client_origin(world_surface, &ox, &oy)) {
             world_surface = 0;
             ++g_world_window_closed;
-            if (world_prog_running()) { world_kill_pending = 1; world_kill_at = kernel_timer_ticks; ++g_world_kills_asked; }
+            if (world_prog_running()) {
+                world_kill_pending = 1; world_kill_at = kernel_timer_ticks; ++g_world_kills_asked;
+                world_kill_request(1);		/* AES side: Pterm0 at the next AES return */
+            }
             return;
         }
         if (!world_prog_running()) {
@@ -1203,6 +1208,13 @@ static int world_folder_writable(void)
     return 0;
 }
 
+/* mailbox pad[1] = seq: "end this program" for the world's AES (hostfs.c) */
+static void world_kill_request(int on)
+{
+    world_mailbox_t *mb = WORLD_MAILBOX_T;
+    mb->pad[1] = on ? mb->seq : 0;
+}
+
 static int world_prog_running(void)
 {
     world_mailbox_t *mb = WORLD_MAILBOX_T;
@@ -1229,14 +1241,23 @@ static void world_kill_try(void)
 
     if (!world_kill_pending)
         return;
-    if (!world_prog_running()) { world_kill_pending = 0; return; }
+    if (!world_prog_running()) { world_kill_pending = 0; world_kill_request(0); return; }
     if (world_kill_pending != 1)
         return;					/* Pterm0 on its way: wait for done */
+    /* A GEM program asleep in the AES (evnt_multi, form_alert) only comes
+       back on an event: give it a Return now and then.  The AES finishes the
+       call and the world's trap #2 exit (atos_aes_kill_check) turns the return
+       into Pterm0 before the program sees the key. */
+    if ((uint32_t)(kernel_timer_ticks - world_kill_poke) > 60u) {
+        world_kill_poke = kernel_timer_ticks;
+        if (world_ikbd_room(2)) { world_ikbd_put(0x1C); world_ikbd_put(0x9C); }
+    }
     if ((uint32_t)(kernel_timer_ticks - world_kill_at) > WORLD_KILL_GIVEUP) {
         /* A GEM program sleeping in evnt_multi never runs its own code, so
            it cannot be stopped from outside safely.  Bring its window back:
            the user quits it from its own menu, like on a real ST. */
         world_kill_pending = 0;
+        world_kill_request(0);
         ++g_world_kills_given_up;
         return;
     }
@@ -1276,7 +1297,12 @@ int32_t world_request_run(const char *atos_path)
 
     if (!g_world_enabled || !atos_path || !atos_path[0])
         return -1;
-    if (mb->seq != mb->done) { ++g_world_run_refused; return -0x2b1; }	/* one program at a time */
+    if (mb->seq != mb->done) {			/* one program at a time: */
+        extern int kernel_wm_activate_pid(uint32_t pid);
+        ++g_world_run_refused;			/* show the one that runs */
+        if (world_surface) (void)kernel_wm_activate_pid(WORLD_WM_PID);
+        return -0x2b1;
+    }
     for (i = 0; atos_path[i]; ++i)
         if (atos_path[i] == '\\') cut = i;
     if (atos_path[0] != '\\' || cut >= sizeof world_fs_root || i - cut > 13u)
@@ -1299,6 +1325,8 @@ int32_t world_request_run(const char *atos_path)
         if (!k) { world_title[0] = 'T'; world_title[1] = 'O'; world_title[2] = 'S'; world_title[3] = 0; }
     }
     mb->tail[0] = 0; mb->tail[1] = 0;
+    mb->pad[1] = 0;
+    world_kill_pending = 0;
     ++mb->seq;
     ++g_world_runs;
     if (world_surface) {			/* bring the TOS window forward */

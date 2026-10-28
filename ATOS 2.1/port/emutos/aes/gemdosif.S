@@ -275,6 +275,17 @@ trapaes:
         move.l  a0,usp
         jbsr    _enable_interrupts      // restore interrupt mask
 
+#ifdef MACHINE_ATOS_WINDOW
+        /* ATOS closed the program's window: the AES call has completed, the
+           AES is consistent - send the program to Pterm0 instead of back to
+           its own code (bdos/hostfs.c atos_aes_kill_check). */
+        movem.l d0-d1/a0-a1,-(sp)
+        pea     16(sp)                  // the trap frame: SR, PC
+        jsr     _atos_aes_kill_check
+        addq.l  #4,sp
+        movem.l (sp)+,d0-d1/a0-a1
+#endif
+
 #if CONF_DEBUG_AES_STACK
         lea     -16(sp),sp
         movem.l d0-d1/a0-a1,(sp)

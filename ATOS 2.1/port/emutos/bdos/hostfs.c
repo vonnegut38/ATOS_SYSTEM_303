@@ -371,4 +371,35 @@ int hostfs_rename(const char *p1, const char *p2, long *rc)
     *rc = fs(ATOS_FS_RENAME, (ULONG)a, (ULONG)b, 0, 0);
     return 1;
 }
+/*
+ * Window closed on the ATOS desktop while the program waits in the AES
+ * (evnt_multi, form_alert ...): the host sets mailbox pad[1] = seq and wakes
+ * the AES with a key.  When that AES call returns to the PROGRAM (user mode,
+ * PC inside its TPA) we send it to the host's Pterm0 stub instead - exactly as
+ * if it had called Pterm0 itself; sh_ldapp then cleans up after it.
+ */
+#define ATOS_MAILBOX   ((volatile ULONG *)0x03F00600UL)  /* magic,seq,done,rc,agent,pad[3] */
+#define ATOS_RUN_MAGIC 0x52554E21UL
+#define ATOS_KILL_STUB 0x03F00780UL
+void atos_aes_kill_check(UWORD *frame);
+void atos_aes_kill_check(UWORD *frame)
+{
+    volatile ULONG *mb = ATOS_MAILBOX;
+    ULONG pc;
+    if (mb[0] != ATOS_RUN_MAGIC || mb[6] == 0 || mb[6] != mb[1] || mb[1] == mb[2])
+        return;
+    if (frame[0] & 0x2000)
+        return;                             /* returning to supervisor code */
+    pc = ((ULONG)frame[1] << 16) | frame[2];
+    if (!run || pc < (ULONG)run->p_lowtpa || pc >= (ULONG)run->p_hitpa)
+        return;                             /* not the program (agent, ACC) */
+    {
+        volatile UWORD *stub = (volatile UWORD *)ATOS_KILL_STUB;
+        stub[0] = 0x4267; stub[1] = 0x4E41; stub[2] = 0x60FE;   /* clr.w -(sp); trap #1; bra.s * */
+    }
+    frame[1] = (UWORD)(ATOS_KILL_STUB >> 16);
+    frame[2] = (UWORD)ATOS_KILL_STUB;
+    mb[6] = 0;                              /* request served */
+    KDEBUG(("atos: program closed from the ATOS desktop -> Pterm0\n"));
+}
 #endif /* MACHINE_ATOS_WINDOW */
