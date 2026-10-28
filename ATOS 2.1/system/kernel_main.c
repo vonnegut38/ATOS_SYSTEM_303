@@ -534,6 +534,9 @@ void kernel_main(const boot_handoff_t *h)
        wczytywane do TT-RAM (w ST-RAM jest tylko 4 MB).  Brak pliku nie zatrzymuje
        startu - pulpit rysuje sie wtedy bez ikon.  Stan ladownia trafia do
        \SYSTEM\ICONLOG.TXT, bo bledy startu znikaja z ekranu po pierwszym flushu. */
+    /* LOOK.CFG (motyw AURORA): dock, cien etykiet, tapeta-obraz - przed
+       ICONS.DAT, bo decyduje o rozmiarze drugiego cache'u ikon (pasek). */
+    if(fat_mounted){extern void kgfx_look_load(void);kgfx_look_load();}
     if(fat_mounted&&!kgfx_icons_loaded()){
         static const char icons_path[]="\\SYSTEM\\ICONS.DAT";
         uint32_t icons_size=0;uint8_t icons_attr=0;int icons_state=0;uint32_t icons_got=0;

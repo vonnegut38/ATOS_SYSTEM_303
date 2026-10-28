@@ -52,6 +52,18 @@ static void *icon_alloc_table,*icon_alloc_data;   /* do zwolnienia przy zmianie 
    Wskazniki tabeli 16 px wskazuja do wlasnego bufora danych, wiec zmiana
    glownego rozmiaru ich nie rusza. */
 #define ICON_SMALL_PX 16u
+/* Rozmiar drugiego cache'u ikon (pasek na dole): 16 px, albo 32 px gdy
+   \SYSTEM\LOOK.CFG zamawia duzy, wysrodkowany dock (motyw AURORA). */
+static uint16_t icon_small_px=ICON_SMALL_PX;
+void kgfx_icons_small_px(uint16_t px){if(px==16u||px==32u)icon_small_px=px;}
+uint16_t kgfx_icons_small_size(void){return icon_small_px;}
+/* 1 = etykiety ikon pulpitu z ciemnym cieniem 1 px (jasna tapeta-obraz). */
+uint8_t kgfx_label_shadow;
+/* Tapeta-obraz (wzor 5): piksele 8 bpp z \SYSTEM\WALL.DAT, indeksy palety
+   absolutne (dzielona paleta ikon 20..235), skalowane do ekranu. */
+static const uint8_t *wall_img;static uint16_t wall_w,wall_h;
+void kgfx_wall_image(const uint8_t *pix,uint16_t w,uint16_t h){wall_img=pix;wall_w=w;wall_h=h;}
+int kgfx_wall_image_ready(void){return wall_img!=0;}
 static icon_color_t icon_small_table[ICON_COLOR_COUNT];
 static uint16_t icon_small_count;
 uint32_t kdbg_icon_small;   /* ile ikon w cache 16 px (diagnostyka) */
@@ -644,6 +656,22 @@ void kgfx_pattern_fill(int32_t x,int32_t y,int32_t width,int32_t height,unsigned
     if(pattern==0u){kgfx_fill_rect(x,y,width,height,base);return;}
     surface=active_surface();
     if(!surface.chunky){kgfx_fill_rect(x,y,width,height,base);return;}
+    if(pattern==5u){                     /* tapeta-obraz (WALL.DAT) */
+        static uint16_t xmap[2048];
+        volatile uint8_t *px=(volatile uint8_t *)surface.words;
+        uint32_t pitch=(uint32_t)surface.line_words*2u,gw,gh;int32_t o;
+        if(!wall_img||!wall_w||!wall_h){kgfx_fill_rect(x,y,width,height,base);return;}
+        gw=graphics.width?graphics.width:1u;gh=graphics.height?graphics.height:1u;
+        if(width>2048)width=2048;
+        for(o=0;o<width;++o)xmap[o]=(uint16_t)(((uint32_t)(x+o)*wall_w)/gw);
+        for(yy=0;yy<height;++yy){
+            const uint8_t *srow=wall_img+(((uint32_t)(y+yy)*wall_h)/gh)*wall_w;
+            volatile uint8_t *dst=px+(uint32_t)(y+yy)*pitch+(uint32_t)x;
+            for(o=0;o<width;++o)dst[o]=srow[xmap[o]];
+        }
+        mark_dirty(x,y,width,height);
+        return;
+    }
     for(ty=0;ty<16u;++ty)for(tx=0;tx<16u;++tx){
         uint8_t on=0;
         switch(pattern){
@@ -1360,6 +1388,16 @@ void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
             surface_pixel_set(&s,(uint16_t)(x+px),(uint16_t)(y+py),
                 (uint8_t)(ICON_PAL_BASE+ic->pixels[(uint32_t)py*icon_px+px]));
     }
+    /* label shadow first (AURORA: light wallpaper), then the glyphs */
+    for(k=0;kgfx_label_shadow&&label&&k<(int32_t)len;k++){
+        glyph=emutos_system_font[(uint8_t)label[k]];
+        for(py=0;py<16u;py++)for(px=0;px<8u;px++){
+            int32_t tx=x+((int32_t)icon_px-(int32_t)len*8)/2+k*8+(int32_t)px+1,ty=y+(int32_t)icon_px+(int32_t)py+1;
+            if(tx<cx||ty<cy||tx>=cx+cw||ty>=cy+ch)continue;
+            if(glyph[py]&(uint8_t)(0x80u>>px))
+                surface_pixel_set(&s,(uint16_t)tx,(uint16_t)ty,0u);
+        }
+    }
     /* label: white glyphs on the transparent desktop, same as theme_icon */
     for(k=0;label&&k<(int32_t)len;k++){
         glyph=emutos_system_font[(uint8_t)label[k]];
@@ -1430,6 +1468,9 @@ static int icons_lzss(const uint8_t *src,uint32_t size,uint8_t *out,uint32_t raw
     }
     return o==raw;
 }
+/* Rozpakowanie LZSS dla innych danych (WALL.DAT) - ten sam format co ICONS.DAT. */
+int kgfx_lzss_unpack(const uint8_t *src,uint32_t size,uint8_t *out,uint32_t raw)
+{return icons_lzss(src,size,out,raw,0u);}
 
 void kgfx_icons_unload(void)
 {
@@ -1458,7 +1499,7 @@ int kgfx_icons_small_prepare(const void *blob,uint32_t size)
     if(icon_small_count)return 1;                 /* juz przygotowane */
     if(!blob||!size)return 0;
     kgfx_icons_unload();
-    kgfx_icons_request(ICON_SMALL_PX);
+    kgfx_icons_request(icon_small_px);
     if(!kgfx_icons_load(blob,size)){             /* brak sekcji 16 px */
         kgfx_icons_request(main_px);
         (void)kgfx_icons_load(blob,size);
@@ -1480,7 +1521,7 @@ int kgfx_icons_small_ready(void){return icon_small_count!=0;}
 void kgfx_icon_small_draw(int32_t x,int32_t y,uint8_t id)
 {
     const icon_color_t *ic;surface_t s;cursor_guard_t guard;
-    int32_t cx=x,cy=y,cw=(int32_t)ICON_SMALL_PX,ch=(int32_t)ICON_SMALL_PX;
+    int32_t cx=x,cy=y,cw=(int32_t)icon_small_px,ch=(int32_t)icon_small_px;
     uint16_t px,py;
     if(id>=icon_small_count)return;
     ic=&icon_small_table[id];
@@ -1489,11 +1530,11 @@ void kgfx_icon_small_draw(int32_t x,int32_t y,uint8_t id)
     if(!s.chunky)return;
     if(!clip_rect(&cx,&cy,&cw,&ch))return;
     guard=cursor_guard_begin(cx,cy,cw,ch);
-    for(py=0;py<ICON_SMALL_PX;py++)for(px=0;px<ICON_SMALL_PX;px++){
+    for(py=0;py<icon_small_px;py++)for(px=0;px<icon_small_px;px++){
         if(x+(int32_t)px<cx||y+(int32_t)py<cy||x+(int32_t)px>=cx+cw||y+(int32_t)py>=cy+ch)continue;
-        if(ic->mask[((uint32_t)py*ICON_SMALL_PX+px)>>3]&(uint8_t)(0x80u>>(px&7u)))
+        if(ic->mask[((uint32_t)py*icon_small_px+px)>>3]&(uint8_t)(0x80u>>(px&7u)))
             surface_pixel_set(&s,(uint16_t)(x+px),(uint16_t)(y+py),
-                (uint8_t)(ICON_PAL_BASE+ic->pixels[(uint32_t)py*ICON_SMALL_PX+px]));
+                (uint8_t)(ICON_PAL_BASE+ic->pixels[(uint32_t)py*icon_small_px+px]));
     }
     cursor_guard_end(guard);
     mark_dirty(cx,cy,cw,ch);

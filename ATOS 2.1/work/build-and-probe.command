@@ -10,6 +10,24 @@
 # bp-<variant>.trace and the summary build-and-probe.result.txt.
 set -u
 cd "$(dirname "$0")"; WORK=$(pwd); P=$(cd .. && pwd)
+# work/.launch: start the interactive ATOS + TOS window for the user instead
+# of a test run (Hatari detached, the watcher keeps listening).
+# work/.probeimg: only screenshot the given images (one path per line).
+if [ -f "$WORK/.probeimg" ]; then
+  while read -r im; do
+    [ -z "$im" ] && continue; t=$(basename "$im" .img)
+    cp "$im" "$WORK/pi-$t.img"
+    PROBE_TAG="pi-$t" python3 "$WORK/probe_mmuconf.py" "$WORK/pi-$t.img" > /dev/null 2>&1
+    rm -f "$WORK/pi-$t.img"
+  done < "$WORK/.probeimg"
+  rm -f "$WORK/.probeimg"; exit 0
+fi
+if [ -f "$WORK/.launch" ]; then
+  L=$(tr -cd 'A-Za-z0-9_.-' < "$WORK/.launch"); rm -f "$WORK/.launch"
+  case "$L" in URUCHOM-*.command) ;; *) L=URUCHOM-ATOS-TOS.command ;; esac
+  open "$WORK/$L"
+  exit 0
+fi
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/cross-mint/bin:$PATH"
 for d in "$HOME"/cross-mint/*/bin "$HOME"/cross-mint/*/*/bin; do [ -d "$d" ] && PATH="$d:$PATH"; done
 MAKE=$(command -v gmake || command -v make)

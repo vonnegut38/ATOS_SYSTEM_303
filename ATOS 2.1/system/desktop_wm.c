@@ -418,6 +418,14 @@ static void paint_run(void)
     add(GUI_TEXT,(int16_t)(158+(int)run_len*8),146,0,0,0,"_");
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
 }
+/* Tlo pod elementem pulpitu: wzor tapety (te same wspolrzedne ekranu) albo
+   jednolity kolor, gdy tapety nie ma. */
+static void add_bg(int16_t x,int16_t y,uint16_t w,uint16_t h)
+{
+    int32_t wp=painted_wall>0?painted_wall:(int32_t)wall_sel;
+    if(wp>0)add(GUI_PATTERN,x,y,w,h,(uint16_t)wp,0);
+    else add(GUI_BG,x,y,w,h,0,0);
+}
 static void paint(void)
 {
     unsigned i;int full_background=bg_dirty;
@@ -448,8 +456,8 @@ static void paint(void)
         bg_dirty=0;}
     /* Clear transient desktop UI before icons so their backgrounds are ready. */
     if(!full_background){
-        add(GUI_BG,8,20,31u*8u,16,0,0);
-        if(old_run)add(GUI_BG,150,120,340,56,0,0);
+        add_bg(8,20,31u*8u,16);
+        if(old_run)add_bg(150,120,340,56);
     }
     /* The RUN prompt must stay above application windows, exactly like the
        pull-down menus.  With a game window on top it was invisible and the
@@ -1627,7 +1635,7 @@ static void ctx_close_popup(void)
     (void)gfx(GFX_OVERLAY,0,0,0);
     ctx_open=0;
     n=0;
-    add(GUI_BG,ctx_x,ctx_y,CTX_W,h,0,0);
+    add_bg(ctx_x,ctx_y,CTX_W,h);
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
     paint();
 }
@@ -2238,9 +2246,13 @@ static void cell_rect(int i,int16_t *x,int16_t *y,uint16_t *w,uint16_t *h)
 }
 static void clear_cell(int i)
 {
-    int16_t x,y;uint16_t w,h;
+    int16_t x,y;uint16_t w,h;int32_t wp;
     cell_rect(i,&x,&y,&w,&h);
-    add(GUI_BG,x,y,w,h,0,0);
+    /* Z tapeta komorke trzeba odtworzyc WZOREM (te same wspolrzedne ekranu),
+       nie jednolitym tlem - inaczej ikona po najechaniu zostawiala plame. */
+    wp=painted_wall>0?painted_wall:(int32_t)wall_sel;
+    if(wp>0)add(GUI_PATTERN,x,y,w,h,(uint16_t)wp,0);
+    else add(GUI_BG,x,y,w,h,0,0);
 }
 /* Hover repaint: clear and redraw ONLY the old and new cells.  Redrawing every
    icon made the batch damage span the whole icon area on every pointer move,
@@ -2265,7 +2277,7 @@ static void paint_icons(int clear_cells)
         int16_t lx=(int16_t)(dx+(icon_px-96)/2);
         int16_t x0=(lx<dx)?lx:dx;
         int16_t x1=(int16_t)(((lx+96)>(dx+icon_px))?(lx+96):(dx+icon_px));
-        add(GUI_BG,x0,dy,(uint16_t)(x1-x0),(uint16_t)(icon_px+16),0,0);
+        add_bg(x0,dy,(uint16_t)(x1-x0),(uint16_t)(icon_px+16));
     }
     dirty_count=0;
     /* Clear ALL cells first: a long label can cross the grid cell boundary. */
@@ -2413,7 +2425,7 @@ static int parse_wh(const char *s,unsigned *w,unsigned *h)
    Wczesniej parser bral JEDNA cyfre i obcinal wszystko powyzej 3 do 0, wiec
    zapisane przez edytor WALL=4 wczytywalo sie jako SOLID i tapeta CUSTOM nie
    rysowala sie po restarcie - mimo poprawnego kafelka w jadrze. */
-#define WALL_PATTERN_MAX 4u
+#define WALL_PATTERN_MAX 5u   /* 5 = tapeta-obraz \SYSTEM\WALL.DAT (AURORA) */
 static unsigned parse_wall(const char *s)
 {
     unsigned v=0;int any=0;

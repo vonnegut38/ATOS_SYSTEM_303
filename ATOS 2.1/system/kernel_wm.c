@@ -1062,10 +1062,12 @@ static int __attribute__((unused)) desk_click(int16_t mx,int16_t my)
    klik uruchamia program, najechanie pokazuje etykiete nad paskiem.
    PRAWA strona: ikony URUCHOMIONYCH aplikacji (widoczne lub zminimalizowane),
    z mala zebatka; klik przywraca okno, a nie uruchamia drugiej kopii. */
-#define DOCK_H 24
-#define DOCK_ICON 16
-#define DOCK_SLOT 24
-#define DOCK_HAMBURGER 22
+/* dock_big (LOOK.CFG DOCK=CENTER, motyw AURORA): wysrodkowany pasek 44 px
+   z ikonami 32 px; inaczej dotychczasowy pelny pas 24 px z ikonami 16 px. */
+#define DOCK_H (dock_big?44:24)
+#define DOCK_ICON (dock_big?32:16)
+#define DOCK_SLOT (dock_big?40:24)
+#define DOCK_HAMBURGER (dock_big?30:22)
 /* Odstep prawej grupy od krawedzi paska: bylo 4 px i ikona "dotykala" ramki. */
 #define DOCK_RIGHT_PAD 10
 #define DOCK_MAX_SHORT 8u
@@ -1094,7 +1096,11 @@ static unsigned dock_short_count;
 static uint8_t dock_short_state;    /* 0 = jeszcze nie czytane, 1 = wczytane */
 static uint8_t dock_cfg[768];       /* LAUNCH.CFG jest maly; czytamy leniwie */
 static uint8_t dock_open;
-static uint8_t dock_dirty=1u;        /* pasek do przerysowania (stan/zmiana) */
+static uint8_t dock_big;            /* LOOK.CFG: DOCK=CENTER */
+static uint8_t dock_dirty=1u;
+void kernel_wm_dock_style(int big,int open){dock_big=big?1u:0u;dock_open=open?1u:0u;dock_dirty=1u;}
+/* dock_dirty (pasek do przerysowania) zadeklarowany wyzej, przy dock_big;
+   pierwsze rysowanie i tak wymusza kompozycja startowa. */
 static unsigned dock_state_sig_cache; /* sygnatura okien widocznych w pasku */
 static uint8_t dock_press_active,dock_press_part;
 static uint32_t dock_press_pid;
@@ -1128,6 +1134,18 @@ static int dock_height(void){return DOCK_H;}
 static void dock_geometry(wm_rect_t *r)
 {
     int h=dock_height();
+    if(dock_big){
+        int w=h;
+        if(dock_open){
+            w=DOCK_HAMBURGER+2+(int)dock_short_count*DOCK_SLOT+
+              (dock_run_count?(8+(int)dock_run_count*DOCK_SLOT):0)+DOCK_RIGHT_PAD;
+            if(w<h)w=h;
+            if(w>(int)wm.screen_w-16)w=(int)wm.screen_w-16;
+            r->x=(int16_t)(((int)wm.screen_w-w)/2);
+        }else r->x=8;
+        r->y=(int16_t)(wm.screen_h-h-4);r->w=(uint16_t)w;r->h=(uint16_t)h;
+        return;
+    }
     int w=dock_open?(wm.screen_w-16):h;
     r->x=8;r->y=(int16_t)(wm.screen_h-h-2);r->w=(uint16_t)w;r->h=(uint16_t)h;
 }
@@ -1524,6 +1542,9 @@ static void dock_redraw_request(void)
     dock_dirty=1u;
     if(!wm_ready)return;
     dock_geometry(&r);
+    if(dock_big){       /* szerokosc zalezy od liczby ikon: caly pas na dole */
+        r.x=0;r.w=(uint16_t)wm.screen_w;r.y=(int16_t)(wm.screen_h-DOCK_H-8);r.h=(uint16_t)(DOCK_H+8);
+    }
     wm_damage_add(&wm,r);
     wm_force_compose=1u;
 }
@@ -1926,7 +1947,7 @@ static void dock_menu_paint(void)
             ink=WM_PAPER;paper=(wm_bpp==8u)?NC_BRIGHT:WM_INK;
         }
         if(dock_menu_icon[i]!=0xFFu)
-            dock_icon_draw(&d,(int16_t)(row.x+3),ry,dock_menu_icon[i]);
+            if(!dock_big)dock_icon_draw(&d,(int16_t)(row.x+3),ry,dock_menu_icon[i]);   /* 32 px nie miesci sie w wierszu */
         kgfx_text((int32_t)(row.x+(dock_menu_icon[i]!=0xFFu?22:4)),(int32_t)ry,
                   dock_menu_text[i],ink,paper,0);
     }
@@ -1951,9 +1972,19 @@ static void dock_draw(void)
     dock_geometry(&r);++kdbg_dock_draws;
     d.data=wm_framebuffer;d.pitch=wm_pitch;d.w=(uint16_t)wm.screen_w;
     d.h=(uint16_t)wm.screen_h;d.bpp=wm_bpp;
-    wm_fill_rect(&d,&r,(wm_bpp==8u)?DOCK_BG:WM_PAPER);
+    if(dock_big&&wm_bpp==8u){
+        /* jasna, srebrna tafla z cienka ramka (rampa motywu + wpis 3) */
+        wm_rect_t e;
+        wm_fill_rect(&d,&r,(uint8_t)(kgfx_theme_ramp_base()+1u));
+        e=(wm_rect_t){r.x,r.y,r.w,1};wm_fill_rect(&d,&e,3u);
+        e=(wm_rect_t){r.x,(int16_t)(r.y+r.h-1),r.w,1};wm_fill_rect(&d,&e,3u);
+        e=(wm_rect_t){r.x,r.y,1,r.h};wm_fill_rect(&d,&e,3u);
+        e=(wm_rect_t){(int16_t)(r.x+r.w-1),r.y,1,r.h};wm_fill_rect(&d,&e,3u);
+        e=(wm_rect_t){(int16_t)(r.x+1),(int16_t)(r.y+1),(uint16_t)(r.w-2),1};
+        wm_fill_rect(&d,&e,(uint8_t)kgfx_theme_ramp_base());
+    }else wm_fill_rect(&d,&r,(wm_bpp==8u)?DOCK_BG:WM_PAPER);
     for(k=0;k<3;++k){
-        c=(wm_rect_t){(int16_t)(r.x+5),(int16_t)(r.y+6+k*5),12,2};
+        c=(wm_rect_t){(int16_t)(r.x+(dock_big?9:5)),(int16_t)(r.y+(r.h-12)/2+k*5),12,2};
         wm_fill_rect(&d,&c,WM_INK);   /* czarne kreski na jasnym tle (i w mono) */
     }
     hover=dock_hover_target();
@@ -1962,10 +1993,10 @@ static void dock_draw(void)
         for(i=0;i<dock_short_count;++i){
             wm_rect_t s;dock_slot_rect(i,&s);
             if((int)i==hover&&wm_bpp==8u)wm_fill_rect(&d,&s,NC_BRIGHT);
-            dock_icon_draw(&d,(int16_t)(s.x+4),(int16_t)(s.y+4),dock_short[i].icon);
+            dock_icon_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2),dock_short[i].icon);
             /* [>] na skrocie programu, ktory juz dziala (widoczny lub
                zminimalizowany) - klik przywroci okno, nie uruchomi kopii. */
-            if(dock_short_running[i])dock_badge_draw(&d,(int16_t)(s.x+4),(int16_t)(s.y+4));
+            if(dock_short_running[i])dock_badge_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2));
         }
         /* Separator lewa/prawa: cienka kreska w przerwie miedzy ostatnim
            skrotem a pierwsza ikona uruchomionej aplikacji (jesli jest miejsce). */
@@ -1983,8 +2014,8 @@ static void dock_draw(void)
         for(i=0;i<dock_run_count;++i){
             wm_rect_t s;dock_run_rect(i,&s);
             if(hover==100+(int)i&&wm_bpp==8u)wm_fill_rect(&d,&s,NC_BRIGHT);
-            dock_icon_draw(&d,(int16_t)(s.x+4),(int16_t)(s.y+4),dock_run[i].icon);
-            dock_badge_draw(&d,(int16_t)(s.x+4),(int16_t)(s.y+4));
+            dock_icon_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2),dock_run[i].icon);
+            dock_badge_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2));
         }
     }else if(dock_hidden_any){
         /* Zwiniety pasek: [>] na hamburgerze, gdy jakas aplikacja jest UKRYTA
