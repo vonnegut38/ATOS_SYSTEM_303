@@ -96,6 +96,7 @@ volatile uint32_t world_jump_log[4];
 /* TT-RAM available to the world, set by the kernel before world_load(). */
 volatile uint32_t g_world_tt_bytes;
 volatile uint32_t g_world_running;	/* set only after a successful handover */
+volatile uint32_t g_world_load_calls;	/* how many times world_load() was entered */
 
 static void world_flush(void) { }
 static void world_set_color(uint32_t index, uint32_t rgb) { (void)index; (void)rgb; }
@@ -258,6 +259,7 @@ int world_load(const char *name)
     uint32_t size = 0, got = 0;
     uint32_t entry, base, end;
 
+    ++g_world_load_calls;
     g_world_entry = 0;
     g_world_image_size = 0;
     g_world_load_stage = 0;

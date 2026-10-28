@@ -429,3 +429,28 @@ bez markera, a `0/0` po przejęciu, mimo że obszar nie jest nadpisywany.
 Najbardziej prawdopodobne: `world_load()` jest wołany **drugi raz** (hook po
 starcie pulpitu) i zeruje `stage/reason/entry` na wejściu, po czym kończy się
 wcześniej. Do sprawdzenia licznikiem wywołań, nie kolejną hipotezą.
+
+
+## 17. Sprostowanie: świat JEDNAK czyści `0x7E000–0x80000`
+
+Poprzednia „korekta" (§16) była **błędna i wycofuję ją**. Test kontrolny był
+wadliwy: w przebiegu, w którym wzorzec `0x5A5A` przetrwał, `boot_stage = 0` —
+świat **wcale nie wystartował**, więc nic nie mogło go nadpisać.
+
+Powtórzone poprawnie (świat startuje, `boot_stage = 3`):
+
+```
+guard 0x7E000 po 20 s : 0000000000000000   ← wzorzec starty
+world_load_calls      : 0                  ← licznik też wyzerowany
+```
+
+Czyli świat **zeruje cały ten obszar** w trakcie swojego startu, razem ze
+zmiennymi jądra i licznikiem wywołań loadera. To dokładnie ten problem
+własności pamięci, o którym pisał przegląd — tyle że objaw jest silniejszy,
+niż zakładałem.
+
+**Nie znaleziony jeszcze winowajca.** Kandydaci: czyszczenie `[0x800, membot)`
+przy `biosmem` (membot = `0x8D500`, więc zakres obejmuje `0x7E000`), albo
+inicjalizacja BSS w świecie. W świecie jest już włączane `ATOS_MEMSET_TRACE`
+(`util/memset.S`) — następny krok to przebieg z tym śladem i odfiltrowanie
+wywołań obejmujących `0x7E000`.
