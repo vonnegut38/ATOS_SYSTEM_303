@@ -89,6 +89,7 @@ typedef struct {
        world's. */
     uint32_t *host_vectors;
     uint32_t altram_base, altram_size, tt_policy;
+    int32_t (*fs)(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 } world_host_t;
 
 /* Diagnostics readable from a test (and from the BIOS symbol table). */
@@ -124,6 +125,9 @@ static int32_t world_ikbd_read(uint8_t *buffer, uint32_t max);
 static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer);
 static int32_t world_write_sectors(uint32_t lba, uint32_t count, uint8_t *buffer);
 static uint32_t world_disk_sectors(void);
+static char world_fs_root[64];	/* root of drive H: on the ATOS volume */
+static int32_t world_fs(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
+static void world_fs_init(void);
 /* \SYSTEM\WORLD.TT present = every world program in fast RAM (tt_policy 1). */
 static uint32_t world_tt_policy(void)
 {
@@ -166,6 +170,8 @@ static void world_table_build(void)
     t->altram_size = WORLD_ALTRAM_END - WORLD_ALTRAM_BASE;
     t->tt_policy = world_tt_policy();
     t->screen = (uint8_t *)(uintptr_t)WORLD_TT_SCREEN;
+    world_fs_init();
+    t->fs = world_fs_root[0] ? world_fs : 0;
     t->pending_ticks = 0;
     t->boot_stage = 0;
     t->ticks_taken = 0;
@@ -806,4 +812,157 @@ int world_mouse(uint32_t buttons, int32_t x, int32_t y)
     } while (dx != 0 || dy != 0);
     world_mouse_buttons = buttons & 3u;
     return 1;
+}
+
+
+/*
+ * ---- drive H: of the world: a directory of the ATOS volume ----------------
+ *
+ * The world asks at GEMDOS level (port/emutos/bdos/hostfs.c); paths arrive
+ * absolute inside the drive.  The root is world_fs_root (later: the folder of
+ * the program the user double-clicked; for now \SYSTEM\WORLD.H or \TOS).
+ * Everything outside the root is unreachable: ".." is resolved by the world
+ * and refused here again.  Step 1: read only.
+ */
+#define WORLD_FS_FILES 16u
+#define WORLD_FS_PATH  192u
+static struct {
+    uint8_t used;
+    uint32_t size, pos;
+    fat_cursor_t cur;
+    char path[WORLD_FS_PATH];
+} world_files[WORLD_FS_FILES];
+volatile uint32_t g_world_fs_calls, g_world_fs_errors;
+
+typedef struct {			/* = atos_fs_entry_t of the world */
+    uint32_t size, attr, datetime;
+    char name[14];
+} world_fs_entry_t;
+
+static void world_fs_init(void)
+{
+    uint32_t size = 0, i, n = 0; uint8_t attr = 0;
+    char buf[64];
+    world_fs_root[0] = 0;
+    if (kfat_stat_path("\\SYSTEM\\WORLD.H", &size, &attr) == FAT_FILE_FOUND && size > 0 && size < sizeof buf &&
+        kfat_read_path_at("\\SYSTEM\\WORLD.H", 0, buf, sizeof buf - 1, &n) == FAT_FILE_FOUND) {
+        for (i = 0; i < n && buf[i] >= ' ' && i < sizeof world_fs_root - 1; ++i)
+            world_fs_root[i] = buf[i];
+        world_fs_root[i] = 0;
+    } else if (kfat_stat_path("\\TOS", &size, &attr) == FAT_FILE_FOUND && (attr & 0x10u)) {
+        world_fs_root[0] = '\\'; world_fs_root[1] = 'T'; world_fs_root[2] = 'O'; world_fs_root[3] = 'S'; world_fs_root[4] = 0;
+    }
+    for (i = 0; i < WORLD_FS_FILES; ++i) world_files[i].used = 0;
+}
+
+/* root + inner path into out; 0 = refused (no "..", must start with '\'). */
+static int world_fs_join(const char *inner, char *out, uint32_t cap)
+{
+    uint32_t n = 0, i;
+    if (!inner || inner[0] != '\\') return 0;
+    for (i = 0; inner[i]; ++i)
+        if (inner[i] == '.' && inner[i + 1] == '.') return 0;
+    for (i = 0; world_fs_root[i] && n < cap - 1; ++i) out[n++] = world_fs_root[i];
+    if (inner[1] == 0) { if (n == 0) out[n++] = '\\'; out[n] = 0; return 1; }
+    if (n && out[n - 1] == '\\') --n;
+    for (i = 0; inner[i] && n < cap - 1; ++i) out[n++] = inner[i];
+    if (inner[i]) return 0;
+    out[n] = 0;
+    return 1;
+}
+
+struct world_list_ctx { uint32_t want, at; world_fs_entry_t *out; const char *match; int found; };
+
+static int world_list_cb(const char *name, uint32_t size, uint32_t attributes, uint32_t datetime, void *context)
+{
+    struct world_list_ctx *c = (struct world_list_ctx *)context;
+    uint32_t i;
+    if (c->match) {				/* STAT: look for one name */
+        for (i = 0; c->match[i] && name[i] && c->match[i] == name[i]; ++i) ;
+        if (c->match[i] || name[i]) return 1;
+    } else if (c->at++ != c->want)
+        return 1;
+    c->out->size = size; c->out->attr = attributes; c->out->datetime = datetime;
+    for (i = 0; name[i] && i < 13u; ++i) c->out->name[i] = name[i];
+    c->out->name[i] = 0;
+    c->found = 1;
+    return 0;
+}
+
+static int32_t world_fs_do(uint32_t op, uint32_t a, uint32_t b, uint32_t c)
+{
+    char path[WORLD_FS_PATH];
+    uint32_t i;
+    switch (op) {
+    case 1: {						/* OPEN */
+        uint32_t size = 0; uint8_t attr = 0;
+        if (b != 0) return -36;				/* EACCDN: read only */
+        if (!world_fs_join((const char *)a, path, sizeof path)) return -34;
+        if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND) return -33;
+        if (attr & 0x10u) return -33;
+        for (i = 0; i < WORLD_FS_FILES && world_files[i].used; ++i) ;
+        if (i == WORLD_FS_FILES) return -35;		/* ENHNDL */
+        world_files[i].used = 1; world_files[i].size = size; world_files[i].pos = 0;
+        world_files[i].cur.valid = 0;
+        { uint32_t k; for (k = 0; path[k]; ++k) world_files[i].path[k] = path[k]; world_files[i].path[k] = 0; }
+        return (int32_t)i;
+    }
+    case 2: {						/* READ */
+        uint32_t got = 0, len = c;
+        if (a >= WORLD_FS_FILES || !world_files[a].used) return -37;
+        if (world_files[a].pos >= world_files[a].size) return 0;
+        if (len > world_files[a].size - world_files[a].pos) len = world_files[a].size - world_files[a].pos;
+        if (kfat_read_cursor(world_files[a].path, world_files[a].pos, (void *)b, len, &got,
+                             &world_files[a].cur) != FAT_FILE_FOUND) return -11;
+        world_files[a].pos += got;
+        return (int32_t)got;
+    }
+    case 3: {						/* SEEK */
+        int32_t base, np;
+        if (a >= WORLD_FS_FILES || !world_files[a].used) return -37;
+        base = c == 0 ? 0 : c == 1 ? (int32_t)world_files[a].pos : (int32_t)world_files[a].size;
+        np = base + (int32_t)b;
+        if (np < 0 || (uint32_t)np > world_files[a].size) return -64;	/* ERANGE */
+        world_files[a].pos = (uint32_t)np;
+        return np;
+    }
+    case 4:						/* CLOSE */
+        if (a >= WORLD_FS_FILES || !world_files[a].used) return -37;
+        world_files[a].used = 0;
+        return 0;
+    case 5: case 6: {					/* LIST, STAT */
+        struct world_list_ctx ctx;
+        char dir[WORLD_FS_PATH]; const char *leaf = 0;
+        if (!world_fs_join((const char *)a, path, sizeof path)) return -34;
+        ctx.want = b; ctx.at = 0; ctx.out = (world_fs_entry_t *)c; ctx.match = 0; ctx.found = 0;
+        if (op == 6) {				/* parent directory + leaf name */
+            uint32_t k, cut = 0;
+            for (k = 0; path[k]; ++k) { dir[k] = path[k]; if (path[k] == '\\') cut = k; }
+            dir[cut ? cut : 1] = 0; leaf = path + cut + 1; ctx.match = leaf;
+            if (kfat_list_path(dir, world_list_cb, &ctx) != FAT_FILE_FOUND) return -34;
+            return ctx.found ? 0 : -33;
+        }
+        if (kfat_list_path(path, world_list_cb, &ctx) != FAT_FILE_FOUND) return -34;
+        return ctx.found ? 0 : -49;			/* ENMFIL */
+    }
+    case 7: {						/* FREE */
+        uint32_t *v = (uint32_t *)c, fr = 0;
+        (void)kfat_free_clusters(&fr);
+        v[0] = fr; v[1] = fr + 1u; v[2] = 512u; v[3] = 8u;
+        return 0;
+    }
+    }
+    return -32;						/* EINVFN */
+}
+
+static int32_t world_fs(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    int32_t r; uint16_t sr;
+    (void)d;
+    ++g_world_fs_calls;
+    sr = world_host_call_enter();
+    r = world_fs_do(op, a, b, c);
+    world_host_call_leave(sr);
+    if (r < 0) ++g_world_fs_errors;
+    return r;
 }

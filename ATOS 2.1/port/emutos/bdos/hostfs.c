@@ -1,0 +1,333 @@
+/*
+ * hostfs.c - drive H: of the windowed TOS world: a directory of the ATOS volume
+ *
+ * The world never mounts the ATOS volume at sector level (two FAT drivers on
+ * one partition would corrupt it).  Instead GEMDOS calls that name drive H:
+ * are answered here through the host table (atos_host->fs), at file level, by
+ * ATOS's own FAT code.  The hooks sit at the top of the x* functions of BDOS,
+ * so Pexec (xopen/xread/xlseek/xclose) loads programs from H: too.
+ *
+ * Step 1: read only.  Handles are HOSTFS_FH0 + host slot.
+ *
+ * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
+ */
+#ifdef ATOS_KLOG
+#define ENABLE_KDEBUG
+#endif
+#include "emutos.h"
+#ifdef MACHINE_ATOS_WINDOW
+#include "atos.h"
+#include "fs.h"
+#include "gemerror.h"
+#include "bdosstub.h"
+#include "string.h"
+#include "hostfs.h"
+
+#define HOSTFS_MAXPATH 128
+
+static char cwd[HOSTFS_MAXPATH] = "\\";      /* current directory on H: */
+
+int hostfs_present(void)
+{
+    return atos_host->fs != NULL;
+}
+
+static int up(int c)
+{
+    return (c >= 'a' && c <= 'z') ? c - 'a' + 'A' : c;
+}
+
+/* Does 'name' refer to H:?  Explicit "H:" or no drive while H: is current. */
+static int on_hostfs(const char *name)
+{
+    if (!hostfs_present() || !name)
+        return 0;
+    if (name[0] && name[1] == ':')
+        return up(name[0]) == 'A' + HOSTFS_DRIVE;
+    return run->p_curdrv == HOSTFS_DRIVE;
+}
+
+/*
+ * Make an absolute, upper-case path inside H: from 'name' (with or without
+ * drive, relative to cwd).  "." is dropped, ".." goes up but never above the
+ * root of the drive.  Returns 0 or EPTHNF.
+ */
+static int hpath(const char *name, char *out)
+{
+    char tmp[HOSTFS_MAXPATH * 2];
+    int n = 0, i;
+    const char *p;
+
+    if (name[0] && name[1] == ':')
+        name += 2;
+    if (name[0] == '\\') {
+        tmp[0] = 0;
+    } else {
+        strcpy(tmp, cwd);
+    }
+    n = strlen(tmp);
+    if (n == 0 || tmp[n - 1] != '\\')
+        tmp[n++] = '\\';
+    for (p = name; *p && n < (int)sizeof tmp - 1; ++p)
+        tmp[n++] = (char)up(*p);
+    tmp[n] = 0;
+
+    /* normalise components */
+    n = 0;
+    out[n++] = '\\';
+    for (p = tmp; *p; ) {
+        const char *c;
+        int len;
+        while (*p == '\\') ++p;
+        if (!*p) break;
+        c = p;
+        while (*p && *p != '\\') ++p;
+        len = (int)(p - c);
+        if (len == 1 && c[0] == '.')
+            continue;
+        if (len == 2 && c[0] == '.' && c[1] == '.') {
+            if (n > 1) {                     /* drop last component */
+                --n;
+                while (n > 1 && out[n - 1] != '\\') --n;
+                if (n > 1) --n;              /* the separator */
+                if (n == 0) n = 1;
+            }
+            continue;
+        }
+        if (n > 1) out[n++] = '\\';
+        if (n + len >= HOSTFS_MAXPATH)
+            return (int)EPTHNF;
+        for (i = 0; i < len; ++i)
+            out[n++] = c[i];
+    }
+    out[n] = 0;
+    return 0;
+}
+
+int hostfs_owns(const char *name)
+{
+    return on_hostfs(name);
+}
+
+static LONG fs(ULONG op, ULONG a, ULONG b, ULONG c, ULONG d)
+{
+    return atos_host->fs(op, a, b, c, d);
+}
+
+/* ---- files -------------------------------------------------------------- */
+
+int hostfs_is_handle(int h)
+{
+    return h >= HOSTFS_FH0 && h < HOSTFS_FH0 + HOSTFS_FILES;
+}
+
+int hostfs_open(const char *name, int mode, long *rc)
+{
+    char p[HOSTFS_MAXPATH];
+    LONG r;
+
+    if (!on_hostfs(name))
+        return 0;
+    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
+    if ((mode & 3) != 0) { *rc = EACCDN; return 1; }    /* step 1: read only */
+    r = fs(ATOS_FS_OPEN, (ULONG)p, 0, 0, 0);
+    KDEBUG(("hostfs_open(%s -> %s, %d) = %ld\n", name, p, mode, (long)r));
+    *rc = (r < 0) ? r : (long)(HOSTFS_FH0 + r);
+    return 1;
+}
+
+int hostfs_create(const char *name, long *rc)
+{
+    if (!on_hostfs(name))
+        return 0;
+    *rc = EACCDN;                                        /* step 1: read only */
+    return 1;
+}
+
+long hostfs_read(int h, long len, void *buf)
+{
+    return fs(ATOS_FS_READ, (ULONG)(h - HOSTFS_FH0), (ULONG)buf, (ULONG)len, 0);
+}
+
+long hostfs_lseek(long n, int h, int whence)
+{
+    return fs(ATOS_FS_SEEK, (ULONG)(h - HOSTFS_FH0), (ULONG)n, (ULONG)whence, 0);
+}
+
+long hostfs_close(int h)
+{
+    return fs(ATOS_FS_CLOSE, (ULONG)(h - HOSTFS_FH0), 0, 0, 0);
+}
+
+/* ---- directory search (Fsfirst / Fsnext) -------------------------------- */
+
+/* The DTA keeps the search: dt_offset_drive = HOSTFS_DTA_MAGIC | index,
+   dt_name = the 8.3 pattern, dt_attr = attributes; the directory itself goes
+   into a small table indexed by DTA address. */
+#define HOSTFS_DTA_MAGIC 0x48000000L
+#define HOSTFS_SEARCHES  8
+static struct { DTAINFO *dta; char dir[HOSTFS_MAXPATH]; } srch[HOSTFS_SEARCHES];
+static UWORD srch_next;
+
+static int wild_match(const char *pat, const char *name)
+{
+    /* GEMDOS semantics on 8.3 names: '*' matches the rest of base or ext,
+       '?' one character; "*.*" matches names without extension too. */
+    char pb[9], pe[4], nb[9], ne[4];
+    int i, j;
+    for (j = 0; j < 2; ++j) {
+        const char *s = j ? name : pat;
+        char *b = j ? nb : pb, *e = j ? ne : pe;
+        int k = 0;
+        while (*s && *s != '.' && k < 8) b[k++] = (char)up(*s++);
+        b[k] = 0;
+        while (*s && *s != '.') ++s;
+        k = 0;
+        if (*s == '.') { ++s; while (*s && k < 3) e[k++] = (char)up(*s++); }
+        e[k] = 0;
+    }
+    for (j = 0; j < 2; ++j) {
+        const char *p = j ? pe : pb, *n = j ? ne : nb;
+        int max = j ? 3 : 8;
+        for (i = 0; i < max; ++i) {
+            if (p[i] == '*') break;
+            if (p[i] == 0) { if (n[i] != 0) return 0; break; }
+            if (n[i] == 0) { if (p[i] != '?') return 0; continue; }
+            if (p[i] != '?' && p[i] != n[i]) return 0;
+        }
+    }
+    return 1;
+}
+
+static long fill_next(DTAINFO *dt, int slot)
+{
+    atos_fs_entry_t e;
+    long idx = dt->dt_offset_drive & 0x00FFFFFFL;
+
+    for (;;) {
+        if (fs(ATOS_FS_LIST, (ULONG)srch[slot].dir, (ULONG)idx, (ULONG)&e, 0) < 0) {
+            dt->dt_offset_drive = -1L;
+            return ENMFIL;
+        }
+        ++idx;
+        if ((e.attr & FA_VOL) || ((e.attr & (FA_SUBDIR | FA_SYSTEM | FA_HIDDEN)) & ~dt->dt_attr))
+            continue;
+        if (!wild_match(dt->dt_name, e.name))
+            continue;
+        dt->dt_offset_drive = HOSTFS_DTA_MAGIC | idx;
+        dt->dt_fattr = (char)e.attr;
+        dt->dt_td.time = (UWORD)(e.datetime & 0xFFFF);
+        dt->dt_td.date = (UWORD)(e.datetime >> 16);
+        dt->dt_fileln = (long)e.size;
+        strcpy(dt->dt_fname, e.name);
+        return E_OK;
+    }
+}
+
+int hostfs_sfirst(const char *name, int att, long *rc)
+{
+    char p[HOSTFS_MAXPATH];
+    DTAINFO *dt = (DTAINFO *)run->p_xdta;
+    char *last;
+    int slot, i;
+
+    if (!on_hostfs(name))
+        return 0;
+    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
+    last = p + strlen(p);
+    while (last > p && last[-1] != '\\') --last;
+    for (i = 0; i < 11 && last[i]; ++i) dt->dt_name[i] = last[i];
+    dt->dt_name[i] = 0;
+    if (last > p + 1) last[-1] = 0; else last[0] = 0;   /* p = directory */
+    if (!p[0]) strcpy(p, "\\");
+    for (slot = 0; slot < HOSTFS_SEARCHES; ++slot)
+        if (srch[slot].dta == dt) break;
+    if (slot == HOSTFS_SEARCHES)
+        slot = srch_next++ % HOSTFS_SEARCHES;
+    srch[slot].dta = dt;
+    strcpy(srch[slot].dir, p);
+    dt->dt_attr = (char)att;
+    dt->dt_offset_drive = HOSTFS_DTA_MAGIC;
+    dt->dt_cloffset = (UWORD)slot;
+    *rc = fill_next(dt, slot);
+    if (*rc == ENMFIL) *rc = EFILNF;
+    KDEBUG(("hostfs_sfirst(%s dir=%s pat=%s att=%x) = %ld\n", name, p, dt->dt_name, att, *rc));
+    return 1;
+}
+
+int hostfs_snext(long *rc)
+{
+    DTAINFO *dt = (DTAINFO *)run->p_xdta;
+    int slot;
+
+    if (!hostfs_present() || (dt->dt_offset_drive & 0xFF000000L) != HOSTFS_DTA_MAGIC)
+        return 0;
+    slot = dt->dt_cloffset;
+    if (slot >= HOSTFS_SEARCHES || srch[slot].dta != dt) { *rc = ENMFIL; return 1; }
+    *rc = fill_next(dt, slot);
+    return 1;
+}
+
+/* ---- current directory, drive --------------------------------------------- */
+
+int hostfs_chdir(const char *name, long *rc)
+{
+    char p[HOSTFS_MAXPATH];
+    atos_fs_entry_t e;
+
+    if (!on_hostfs(name))
+        return 0;
+    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
+    if (strcmp(p, "\\") && (fs(ATOS_FS_STAT, (ULONG)p, 0, (ULONG)&e, 0) < 0 || !(e.attr & FA_SUBDIR))) {
+        *rc = EPTHNF;
+        return 1;
+    }
+    strcpy(cwd, p);
+    *rc = E_OK;
+    KDEBUG(("hostfs_chdir(%s) -> %s\n", name, cwd));
+    return 1;
+}
+
+int hostfs_getdir(char *buf, int drv, long *rc)
+{
+    int d = (drv == 0) ? run->p_curdrv : drv - 1;
+    if (!hostfs_present() || d != HOSTFS_DRIVE)
+        return 0;
+    strcpy(buf, strcmp(cwd, "\\") ? cwd : "");   /* GEMDOS: no leading root for "\" */
+    *rc = E_OK;
+    return 1;
+}
+
+int hostfs_getfree(long *buf, int drv, long *rc)
+{
+    ULONG v[4];
+    int d = (drv == 0) ? run->p_curdrv : drv - 1;
+    if (!hostfs_present() || d != HOSTFS_DRIVE)
+        return 0;
+    if (fs(ATOS_FS_FREE, 0, 0, (ULONG)v, 0) < 0) { *rc = EDRIVE; return 1; }
+    buf[0] = (long)v[0]; buf[1] = (long)v[1]; buf[2] = (long)v[2]; buf[3] = (long)v[3];
+    *rc = E_OK;
+    return 1;
+}
+
+/* Fattrib (get only), Fdelete, Dcreate, Ddelete, Frename: read only for now. */
+int hostfs_chmod(const char *name, int wrt, long *rc)
+{
+    char p[HOSTFS_MAXPATH];
+    atos_fs_entry_t e;
+    if (!on_hostfs(name))
+        return 0;
+    if (wrt) { *rc = EACCDN; return 1; }
+    if (hpath(name, p) || fs(ATOS_FS_STAT, (ULONG)p, 0, (ULONG)&e, 0) < 0) { *rc = EFILNF; return 1; }
+    *rc = (long)(e.attr & 0xFF);
+    return 1;
+}
+
+int hostfs_write_op(const char *name, long *rc)
+{
+    if (!on_hostfs(name))
+        return 0;
+    *rc = EACCDN;
+    return 1;
+}
+#endif /* MACHINE_ATOS_WINDOW */

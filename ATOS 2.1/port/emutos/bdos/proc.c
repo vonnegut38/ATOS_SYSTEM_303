@@ -14,10 +14,14 @@
  */
 
 /* #define ENABLE_KDEBUG */
+#ifdef ATOS_KLOG
+#define ENABLE_KDEBUG
+#endif
 
 #include "emutos.h"
 #ifdef MACHINE_ATOS
 #include "atos.h"
+#include "hostfs.h"
 #endif
 #include "bdosdefs.h"
 #include "fs.h"
@@ -258,6 +262,9 @@ long xexec(WORD flag, char *path, char *tail, char *env)
 
     /* we now need to load a file */
     KDEBUG(("BDOS xexec: trying to find %s\n",path));
+#ifdef MACHINE_ATOS_WINDOW
+    if (!hostfs_owns(path))             /* H: is checked by xopen() below */
+#endif
     if (ixsfirst(path,0,0L)) {
         KDEBUG(("BDOS xexec: command %s not found!!!\n",path));
         return EFILNF;      /*  file not found      */

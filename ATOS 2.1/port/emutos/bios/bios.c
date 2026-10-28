@@ -20,6 +20,9 @@
 /* #define ENABLE_KDEBUG */
 
 #include "emutos.h"
+#ifdef MACHINE_ATOS
+#include "atos.h"
+#endif
 #include "biosext.h"
 #include "bios.h"
 #include "../bdos/bdosstub.h"
@@ -848,6 +851,9 @@ void biosmain(void)
        the inherited _bootdev say nothing about the world.  Its boot drive is
        the host disk (C:) whenever there is one. */
     bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
+    /* Drive H: = directory of the ATOS volume (bdos/hostfs.c). */
+    if (atos_host->fs != NULL)
+        drvbits |= 1UL << 7;
 #endif
 
 #if INITINFO_DURATION == 0

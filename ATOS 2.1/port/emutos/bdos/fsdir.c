@@ -131,6 +131,7 @@
 #include "time.h"
 #include "mem.h"
 #include "gemerror.h"
+#include "hostfs.h"
 #include "biosbind.h"
 #include "string.h"
 #include "bdosstub.h"
@@ -210,6 +211,9 @@ long xmkdir(char *s)
     DND *dn;
     int h,cl,plen;
     long rc;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_write_op(s, &hrc)) return hrc; }
+#endif
 
     if ((h = rc = ixcreat(s,FA_SUBDIR)) < 0)
         return rc;
@@ -305,6 +309,9 @@ long xrmdir(char *p)
     OFD *fd,*f2;                    /* M01.01.03 */
     long pos;
     const char *s;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_write_op(p, &hrc)) return hrc; }
+#endif
 
     d = findit(p,&s,1);
     if (!d)                                 /* M01.01.1214.01 */
@@ -408,6 +415,9 @@ long xchmod(char *p, int wrt, UBYTE mod)
     DND *dn;                                /*  M01.01.03   */
     const char *s;
     long pos;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_chmod(p, wrt, &hrc)) return hrc; }
+#endif
 
     dn = findit(p,&s,0);
     if (!dn)                                /* M01.01.1214.01 */
@@ -527,6 +537,10 @@ long xsfirst(char *name, int att)
 {
     long result;
     DTAINFO *dt;                            /* M01.01.1209.01 */
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_sfirst(name, att, &result))
+        return result;
+#endif
 
     dt = (DTAINFO *)(run->p_xdta);          /* M01.01.1209.01 */
 
@@ -658,6 +672,9 @@ long xsnext(void)
 {
     FCB *fcb;
     DTAINFO *dt;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_snext(&hrc)) return hrc; }
+#endif
 
     dt = (DTAINFO *)run->p_xdta;            /* M01.01.1209.01 */
 
@@ -688,6 +705,12 @@ long xgsdtof(DOSTIME *buf, int h, int wrt)
 {
     OFD *f = getofd(h);
     DFD *dfd;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_is_handle(h)) {          /* no date/time from the host yet */
+        if (!wrt) { buf->time = 0; buf->date = 0; }
+        return E_OK;
+    }
+#endif
 
     if (!f)
         return EIHNDL;
@@ -911,6 +934,9 @@ long xrename(int n, char *p1, char *p2)
     UWORD filetime, filedate;
     CLNO clust;
     LONG fileln;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_write_op(p1, &hrc) || hostfs_write_op(p2, &hrc)) return hrc; }
+#endif
 
     if (!ixsfirst(p2,FA_SUBDIR,(DTAINFO *)0L))       /* check if new path exists */
         return EACCDN;
@@ -1118,6 +1144,9 @@ long xchdir(char *p)
     DND *dnd;
     int olddir, newdir, dlog;
     const char *s;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_chdir(p, &hrc)) return hrc; }
+#endif
 
     if (contains_wildcard_characters(p))
         return EPTHNF;
@@ -1234,6 +1263,9 @@ long xgetdir(char *buf, int drv)
     DND *p;
     int n;
     int len;                                            /* M01.01.1024.02 */
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_getdir(buf, drv, &hrc)) return hrc; }
+#endif
 
     drv = (drv == 0) ? run->p_curdrv : drv-1;
 

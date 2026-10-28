@@ -59,15 +59,15 @@ if a.autorun:
     name = a.autorun.upper().replace("/", "\\")
     gem = "00" if name.endswith((".TOS", ".TTP")) else "01"
     inf = ("#R 02\r\n"
-           "#Z %s C:\\%s@\r\n"
+           "#Z %s %s@\r\n"
            "#E 1A E0 00 00 60\r\n"
            "#W 00 00 02 06 26 0C 00 @\r\n#W 00 00 02 08 26 0C 00 @\r\n"
            "#W 00 00 02 0A 26 0C 00 @\r\n#W 00 00 02 0D 26 0C 00 @\r\n"
-           "#M 00 00 00 FF C DISK C@ @\r\n"
+           "#M 00 00 00 FF C DISK C@ @\r\n#M 00 01 00 FF H ATOS H@ @\r\n"
            "#F FF 07 @ *.*@\r\n#N FF 07 @ *.*@\r\n#D FF 02 @ *.*@\r\n"
            "#Y 06 FF *.GTP@ @\r\n#G 06 FF *.APP@ @\r\n#G 06 FF *.PRG@ @\r\n"
            "#P 06 FF *.TTP@ @\r\n#F 06 FF *.TOS@ @\r\n"
-           "#T 00 07 03 FF   TRASH@ @\r\n") % (gem, name)
+           "#T 00 07 03 FF   TRASH@ @\r\n") % (gem, name if name[1:2] == ":" else "C:\\" + name)
     infp = a.image.with_name("EMUDESK.INF")
     infp.write_bytes(inf.encode("ascii"))
     a.files.append(infp)

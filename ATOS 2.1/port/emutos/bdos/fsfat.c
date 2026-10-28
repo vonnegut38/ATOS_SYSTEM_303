@@ -14,6 +14,7 @@
 #include "asm.h"
 #include "fs.h"
 #include "gemerror.h"
+#include "hostfs.h"
 #include "bdosstub.h"
 
 /*
@@ -339,6 +340,9 @@ long xgetfree(long *buf, int drv)
     CLNO i, free;
     WORD n;
     DMD *dm;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_getfree(buf, drv, &hrc)) return hrc; }
+#endif
 
     drv = (drv ? drv-1 : run->p_curdrv);
 

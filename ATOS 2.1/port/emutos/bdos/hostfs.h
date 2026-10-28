@@ -1,0 +1,24 @@
+/* hostfs.h - drive H: of the windowed TOS world (see hostfs.c) */
+#ifndef HOSTFS_H
+#define HOSTFS_H
+#ifdef MACHINE_ATOS_WINDOW
+#define HOSTFS_DRIVE 7              /* H: */
+#define HOSTFS_FH0   0x3F00         /* first file handle served by the host */
+#define HOSTFS_FILES 16
+int hostfs_present(void);
+int hostfs_owns(const char *name);
+int hostfs_is_handle(int h);
+int hostfs_open(const char *name, int mode, long *rc);
+int hostfs_create(const char *name, long *rc);
+long hostfs_read(int h, long len, void *buf);
+long hostfs_lseek(long n, int h, int whence);
+long hostfs_close(int h);
+int hostfs_sfirst(const char *name, int att, long *rc);
+int hostfs_snext(long *rc);
+int hostfs_chdir(const char *name, long *rc);
+int hostfs_getdir(char *buf, int drv, long *rc);
+int hostfs_getfree(long *buf, int drv, long *rc);
+int hostfs_chmod(const char *name, int wrt, long *rc);
+int hostfs_write_op(const char *name, long *rc);
+#endif
+#endif

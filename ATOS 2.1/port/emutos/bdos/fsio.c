@@ -13,6 +13,7 @@
 #include "emutos.h"
 #include "fs.h"
 #include "gemerror.h"
+#include "hostfs.h"
 #include "biosbind.h"
 #include "string.h"
 #include "tosvars.h"
@@ -321,6 +322,10 @@ long eof(int h)
 long xlseek(long n, int h, int flg)
 {
     OFD *f;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_is_handle(h))
+        return hostfs_lseek(n, h, flg);
+#endif
 
     f = getofd(h);
     if (!f)
@@ -441,6 +446,10 @@ long xread(int h, long len, void *ubufr)
 {
     OFD *p;
     long ret;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_is_handle(h))
+        return hostfs_read(h, len, ubufr);
+#endif
 
     p = getofd(h);
     if (p)
@@ -529,6 +538,10 @@ long xwrite(int h, long len, void *ubufr)
 {
     OFD *p;
     long ret;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_is_handle(h))
+        return EACCDN;                  /* step 1: H: is read only */
+#endif
 
     p = getofd(h);
 

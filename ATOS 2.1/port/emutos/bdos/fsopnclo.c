@@ -53,6 +53,7 @@
 #include "asm.h"
 #include "fs.h"
 #include "gemerror.h"
+#include "hostfs.h"
 #include "string.h"
 #include "mem.h"
 #include "time.h"
@@ -84,6 +85,10 @@ static long opnfil(FCB *f, DND *dn, int mod);
 long xcreat(char *name, UBYTE attr)
 {
     long rc;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_create(name, &rc))
+        return rc;
+#endif
 
     rc = ixcreat(name, attr & ~FA_SUBDIR);
 
@@ -224,6 +229,10 @@ long ixcreat(char *name, UBYTE attr)
 long xopen(char *name, int mod)
 {
     long rc;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_open(name, mod, &rc))
+        return rc;
+#endif
 
     rc = ixopen(name, mod&VALID_FOPEN_BITS);
 
@@ -431,6 +440,10 @@ long xclose(int h)
     FTAB *ftab;
     OFD *fd;
     long rc;
+#ifdef MACHINE_ATOS_WINDOW
+    if (hostfs_is_handle(h))
+        return hostfs_close(h);
+#endif
 
     if (h < 0)
         return E_OK;    /* always a good close on a character device */
@@ -626,6 +639,9 @@ static long ixunlink(char *name)
 long xunlink(char *name)
 {
     long rc;
+#ifdef MACHINE_ATOS_WINDOW
+    { long hrc; if (hostfs_write_op(name, &hrc)) return hrc; }
+#endif
 
     rc = ixunlink(name);
 

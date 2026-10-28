@@ -88,7 +88,26 @@ typedef struct atos_host {
     ULONG altram_base;
     ULONG altram_size;
     ULONG tt_policy;
+    /* Directory drive H: - a directory of the ATOS volume served at GEMDOS
+       level (bdos/hostfs.c).  NULL = no such drive.  op: see ATOS_FS_*. */
+    LONG (*fs)(ULONG op, ULONG a, ULONG b, ULONG c, ULONG d);
 } atos_host_t;
+
+/* Host directory drive operations.  Paths are absolute inside the drive
+   ("\DIR\FILE.EXT", upper case); the host adds its root and refuses "..". */
+#define ATOS_FS_OPEN   1    /* a=path b=mode(0 read)        -> slot >= 0 or error */
+#define ATOS_FS_READ   2    /* a=slot b=buffer c=length     -> bytes read          */
+#define ATOS_FS_SEEK   3    /* a=slot b=offset c=whence     -> new position        */
+#define ATOS_FS_CLOSE  4    /* a=slot                       -> 0                   */
+#define ATOS_FS_LIST   5    /* a=dir path b=index c=entry*  -> 0 or ENMFIL         */
+#define ATOS_FS_STAT   6    /* a=path c=entry*              -> 0 or EFILNF/EPTHNF  */
+#define ATOS_FS_FREE   7    /* c=ULONG[4] (free, total, bps, spc) -> 0             */
+typedef struct {
+    ULONG size;
+    ULONG attr;
+    ULONG datetime;         /* FAT (date << 16) | time */
+    char name[14];          /* "NAME.EXT" */
+} atos_fs_entry_t;
 
 /*
  * Where the host puts its table.  A fixed address instead of an entry-point
