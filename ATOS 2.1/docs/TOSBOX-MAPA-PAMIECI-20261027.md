@@ -454,3 +454,32 @@ przy `biosmem` (membot = `0x8D500`, więc zakres obejmuje `0x7E000`), albo
 inicjalizacja BSS w świecie. W świecie jest już włączane `ATOS_MEMSET_TRACE`
 (`util/memset.S`) — następny krok to przebieg z tym śladem i odfiltrowanie
 wywołań obejmujących `0x7E000`.
+
+
+## 18. Ślad `memset`/`bzero` — wynik NEGATYWNY (2026-10-28)
+
+Do `util/memset.S` dodany filtr (`ATOS_MEMSET_TRACE`): zapisuje **pierwsze**
+wywołanie, którego bufor dotyka `0x70000–0x80000` (adres, wywołujący, rozmiar).
+`bzero_nobuiltin` wchodzi do `memset`, więc ślad obejmuje oba.
+
+Zmierzone po pełnym starcie świata (`boot_stage = 3`):
+
+```
+_memset_hit: dest=0x0 caller=0x0 size=0x0 count=0x0
+```
+
+**Czyli żadne `memset`/`bzero` nie dotyka tego obszaru.** Sprawdzone też zakresy,
+jakie świat czyści w `memory.S`:
+
+```
+__low_stram_start = 0x4800   __low_stram_end = 0x5940
+__bss             = 0x03040064   __ebss         = 0x0304DFC4
+```
+
+— oba poza `0x7E000`. Zatem winowajcą nie jest prymityw czyszczenia, tylko coś
+innego (pętla inline w starcie albo mechanizm poza ścieżką C).
+
+**Następny krok (tani i rozstrzygający):** kanarek zapisany w
+`atos_machine_detect()` (pierwszy kod C świata) pod `0x7E000` — jeśli po
+osiągnięciu `boot_stage = 3` zniknie, to wołający jest później (bdos/AES);
+jeśli zniknie natychmiast — pisze go asemblerowy start.

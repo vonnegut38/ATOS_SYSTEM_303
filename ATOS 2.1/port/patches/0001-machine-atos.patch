@@ -1164,20 +1164,28 @@
               dsp.c dsp2.S \
 --- a/util/memset.S
 +++ b/util/memset.S
-@@ -59,6 +59,37 @@
+@@ -59,6 +59,45 @@
  // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
  // and we do not read the stack args any more.
  memset:
 +#ifdef ATOS_MEMSET_TRACE
-+        /* Record the last 8 memset() calls (dest, caller, size) in RAM.  No
-+           skipping and no stack changes: the code below runs exactly as
-+           before, so whatever faults faults for the real reason, and the ring
-+           shows the calls that led to it. */
-+        move.l   a0,_memset_ring+0
++        /* Record only the memsets that touch the ATOS kernel's own RAM window
++           (0x70000-0x80000): the world wipes that area during its boot, and the
++           first such call names the culprit (return address in _memset_hit+4).
++           d1 is scratch here, exactly as the earlier unfiltered trace used it. */
++        cmpa.l   #0x70000,a0
++        bls.s    9f
++        cmpa.l   #0x80000,a0
++        bcc.s    9f
++        tst.l    _memset_hit_n
++        bne.s    8f
++        move.l   a0,_memset_hit+0
 +        move.l   4(sp),d1
-+        move.l   d1,_memset_ring+4
-+        move.l   d0,_memset_ring+8
-+        addq.l   #1,_memset_ring_n
++        move.l   d1,_memset_hit+4
++        move.l   d0,_memset_hit+8
++8:
++        addq.l   #1,_memset_hit_n
++9:
 +#endif
 +#ifdef ATOS_ROMWRITE_GUARD
 +        /* Diagnostic (find a memset that would write into ROM): record the
@@ -1202,3 +1210,19 @@
          move.l   a0,d1
          btst     #0,d1
          jeq      even
+@@ -176,3 +215,15 @@
+         move.l   (sp)+,d7
+         move.l   4(sp),d0              // return the address.
+         rts
++
++#if defined(ATOS_MEMSET_TRACE)
++        .section .bss
++        .align  2
++        .globl  _memset_hit
++_memset_hit:
++        .space  12
++        .globl  _memset_hit_n
++_memset_hit_n:
++        .space  4
++        .text
++#endif
