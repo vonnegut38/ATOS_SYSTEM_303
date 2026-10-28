@@ -713,6 +713,7 @@ void kernel_main(const boot_handoff_t *h)
             timer_service->poll();
             world_service();	/* TOS world: one slice, back at the next tick */
             world_present();	/* ... and its screen into the TOS window */
+            world_test_autorun();	/* test hook: \SYSTEM\WORLD.RUN */
             /* GUI command line: execute a queued shell line in the shell's own
                context, then stop capturing its output for the caller. */
             if(shell->run_pending())kconsole_capture_end();

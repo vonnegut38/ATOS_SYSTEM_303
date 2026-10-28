@@ -4167,7 +4167,9 @@ static int32_t tos_run_program_impl(const char *path)
 }
 int32_t kernel_tos_run_program(const char *path)
 {
-    int32_t rc=tos_run_program_impl(path);
+    int32_t rc;
+    {extern int32_t world_request_run(const char *);int32_t wr=world_request_run(path);if(wr!=-1)return wr;}
+    rc=tos_run_program_impl(path);
     kdbg_tos_last_rc=(uint32_t)rc;
     return rc;
 }
@@ -4234,6 +4236,8 @@ static void tos_async_entry(void)
 int32_t kernel_tos_start_async(const char *path)
 {
     unsigned i;uint32_t size=0u;uint8_t attr=0;
+    /* The TOS world (EmuTOS in a window) runs TOS programs when it is up. */
+    {extern int32_t world_request_run(const char *);int32_t wr=world_request_run(path);if(wr!=-1)return wr;}
     if(tos_async_state||tos_active)return -0x2b1;
     if(tos_cpu_type>3u)return -0x2ff; /* cache/FPU context for 040+ is not implemented */
     if(!path||!*path)return -1;

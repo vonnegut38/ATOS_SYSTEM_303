@@ -641,7 +641,16 @@ static WORD sh_ldapp(SHELL *psh)
         /* by default, run the desktop after a normal application */
         if (psh->sh_nextapp == NORMAL_APP)
         {
+#ifdef MACHINE_ATOS_WINDOW
+            /* Windowed world: the "desktop" is the ATOS launcher agent - the
+               autorun program (ATOSRUN.PRG, sh_cdir\sh_desk).  Programs the
+               user double-clicks on the ATOS desktop are started by it with
+               shel_write(), so they run exactly as a TOS desktop starts them,
+               and the agent comes back when they quit. */
+            psh->sh_nextapp = AUTORUN_APP;
+#else
             psh->sh_nextapp = DESKTOP_APP;
+#endif
             psh->sh_isgem = TRUE;
         }
 

@@ -18,6 +18,9 @@ void world_service(void);
 void world_present(void);
 /* Input routing (kernel_exception.c): the TOS window's pseudo pid. */
 int world_owns_pid(uint32_t pid);
+/* Double-click on a TOS program: run it in the world (-1 = world not running). */
+int32_t world_request_run(const char *atos_path);
+void world_test_autorun(void);
 int world_keyboard(void);
 int world_mouse(uint32_t buttons, int32_t x, int32_t y);
 /* 50 Hz tick forwarded from ATOS Timer C (interrupt context). */

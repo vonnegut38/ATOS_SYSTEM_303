@@ -166,7 +166,7 @@ long hostfs_close(int h)
    into a small table indexed by DTA address. */
 #define HOSTFS_DTA_MAGIC 0x48000000L
 #define HOSTFS_SEARCHES  8
-static struct { DTAINFO *dta; char dir[HOSTFS_MAXPATH]; } srch[HOSTFS_SEARCHES];
+static struct { DTAINFO *dta; char dir[HOSTFS_MAXPATH]; char pat[14]; } srch[HOSTFS_SEARCHES];
 static UWORD srch_next;
 
 static int wild_match(const char *pat, const char *name)
@@ -212,7 +212,7 @@ static long fill_next(DTAINFO *dt, int slot)
         ++idx;
         if ((e.attr & FA_VOL) || ((e.attr & (FA_SUBDIR | FA_SYSTEM | FA_HIDDEN)) & ~dt->dt_attr))
             continue;
-        if (!wild_match(dt->dt_name, e.name))
+        if (!wild_match(srch[slot].pat, e.name))
             continue;
         dt->dt_offset_drive = HOSTFS_DTA_MAGIC | idx;
         dt->dt_fattr = (char)e.attr;
@@ -236,22 +236,32 @@ int hostfs_sfirst(const char *name, int att, long *rc)
     if (hpath(name, p)) { *rc = EPTHNF; return 1; }
     last = p + strlen(p);
     while (last > p && last[-1] != '\\') --last;
-    for (i = 0; i < 11 && last[i]; ++i) dt->dt_name[i] = last[i];
-    dt->dt_name[i] = 0;
+    {   char pat[14];                   /* 8.3 pattern: up to 12 characters */
+        for (i = 0; i < 13 && last[i]; ++i) pat[i] = last[i];
+        pat[i] = 0;
+        for (slot = 0; slot < HOSTFS_SEARCHES; ++slot)
+            if (srch[slot].dta == dt) break;
+        if (slot == HOSTFS_SEARCHES)
+            slot = srch_next++ % HOSTFS_SEARCHES;
+        strcpy(srch[slot].pat, pat);
+        for (i = 0; i < 11 && pat[i]; ++i) dt->dt_name[i] = pat[i];
+        dt->dt_name[i] = 0;
+    }
     if (last > p + 1) last[-1] = 0; else last[0] = 0;   /* p = directory */
     if (!p[0]) strcpy(p, "\\");
-    for (slot = 0; slot < HOSTFS_SEARCHES; ++slot)
-        if (srch[slot].dta == dt) break;
-    if (slot == HOSTFS_SEARCHES)
-        slot = srch_next++ % HOSTFS_SEARCHES;
     srch[slot].dta = dt;
     strcpy(srch[slot].dir, p);
     dt->dt_attr = (char)att;
+    if (att == FA_VOL) {                /* volume label search: H: has none */
+        dt->dt_offset_drive = -1L;
+        *rc = EFILNF;
+        return 1;
+    }
     dt->dt_offset_drive = HOSTFS_DTA_MAGIC;
     dt->dt_cloffset = (UWORD)slot;
     *rc = fill_next(dt, slot);
     if (*rc == ENMFIL) *rc = EFILNF;
-    KDEBUG(("hostfs_sfirst(%s dir=%s pat=%s att=%x) = %ld\n", name, p, dt->dt_name, att, *rc));
+    KDEBUG(("hostfs_sfirst(%s dir=%s pat=%s att=%x) = %ld\n", name, p, srch[slot].pat, att, *rc));
     return 1;
 }
 

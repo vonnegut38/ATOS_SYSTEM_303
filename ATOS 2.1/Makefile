@@ -1744,6 +1744,15 @@ build/system/tosvdi.o: system/tosvdi.c
 	@mkdir -p $(@D)
 	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
 
+# ATOSRUN.PRG: launcher agent inside the windowed TOS world (see system/atosrun.c).
+build/system/atosrun.o: system/atosrun.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
+build/system/ATOSRUN.PRG: build/system/atosrun.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/atosrun.elf build/system/tos_start.o build/system/atosrun.o
+	python3 tools/mk_tosprg.py build/system/atosrun.elf build/system/ATOSRUN.PRG
+
 # TOSBENCH.PRG: speed of a TOS environment (same binary on a reference ST and in the ATOS world).
 build/system/tosbench.o: system/tosbench.c
 	@mkdir -p $(@D)

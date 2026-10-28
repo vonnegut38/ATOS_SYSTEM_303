@@ -33,10 +33,10 @@ if [ $krc -ne 0 ]; then
   grep -n -E ": error:|undefined reference|\*\*\*" "$WORK/bp-kernel.build.log" | head -30
   echo "przerywam: jadro sie nie buduje"; exit 1
 fi
-( cd "$P" && "$MAKE" TOS=1 build/system/TOSBENCH.PRG ) >> "$WORK/bp-kernel.build.log" 2>&1 || echo "TOSBENCH.PRG build FAILED"
+( cd "$P" && "$MAKE" TOS=1 build/system/TOSBENCH.PRG build/system/ATOSRUN.PRG ) >> "$WORK/bp-kernel.build.log" 2>&1 || echo "TOSBENCH.PRG build FAILED"
 KTICKS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kernel_timer_ticks"{print $1}')
 echo "kernel_timer_ticks @ 0x$KTICKS"
-KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_fs_calls"||$3=="g_world_fs_errors"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"{printf "%s=%s ", $3, $1}')
+KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_fs_calls"||$3=="g_world_fs_errors"||$3=="g_world_runs"||$3=="g_world_run_refused"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"{printf "%s=%s ", $3, $1}')
 echo "ksyms: $KSYMS"
 TMPB="${TMPDIR:-/tmp}/atos-world-build"
 
@@ -88,8 +88,13 @@ PY
     # The world's own C: (a disk image in a file, see system/world.c).
     cp "$P/../SYSINF833.PRG" "$B/SYSINFO.PRG" 2>/dev/null
     DISKFILES=(); for f in "$B/SYSINFO.PRG" "$P/build/system/TOSPROBE.PRG" "$P/build/system/TOSDEMO.PRG" "$P/build/system/TOSCOL.PRG"; do [ -f "$f" ] && DISKFILES+=("$f"); done
-    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "${DISKFILES[@]}" --autorun "$(cat "$WORK/.autorun" 2>/dev/null || echo SYSINFO.PRG)"
+    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "${DISKFILES[@]}" "$P/build/system/ATOSRUN.PRG" --autorun "$(cat "$WORK/.autorun" 2>/dev/null || echo ATOSRUN.PRG)"
     python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/TOSDISK.IMG" --data > /dev/null && echo "TOSDISK.IMG installed"
+    # TOS programs on the ATOS volume, for double-click tests: \TOS\<name>
+    for t in KOBOLD=AtariSoft/unpacked/KOBOLD35 PIXART=AtariSoft/unpacked/PIXART_E.452 PAPILLON=AtariSoft/unpacked/PAPILLON.304_SP1_German; do
+      python3 "$P/tools/install_tree.py" "$IMG" "\\TOS\\${t%%=*}" "$P/../${t#*=}" > /dev/null 2>&1 || echo "tree ${t%%=*} FAILED"
+    done
+    python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/SYSINFO.PRG" --directory TOS > /dev/null 2>&1
     echo "full image: atos-v2.img + current build + WORLD.GO"
   else
   cp -c "$BASE" "$IMG" 2>/dev/null || cp "$BASE" "$IMG"
@@ -107,15 +112,18 @@ done
 if [ -f "$WORK/.programs" ] && [ -f "$WORK/bp-full.img" ]; then
   echo; echo "######## TOS programs"
   B="$TMPB/progs"; mkdir -p "$B"
-  while IFS='|' read -r tag tree auto atree; do
+  while IFS='|' read -r tag tree auto atree runpath; do
     [ -z "$tag" ] && continue
     IMG="$WORK/bp-prog.img"
     cp -c "$WORK/bp-full.img" "$IMG" 2>/dev/null || cp "$WORK/bp-full.img" "$IMG"
     d=${tree%%=*}; h=${tree#*=}
     TREEARG=(); [ "$tree" != "-" ] && TREEARG=(--tree "$d=$P/../$h")
-    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "$B/../full/SYSINFO.PRG" "$P/build/system/TOSBENCH.PRG" ${TREEARG[@]+"${TREEARG[@]}"} --autorun "$auto" > "$WORK/prog-$tag.disk.log" 2>&1 \
+    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "$B/../full/SYSINFO.PRG" "$P/build/system/TOSBENCH.PRG" "$P/build/system/ATOSRUN.PRG" ${TREEARG[@]+"${TREEARG[@]}"} --autorun "$auto" > "$WORK/prog-$tag.disk.log" 2>&1 \
       || { echo "$tag: disk FAILED"; tail -3 "$WORK/prog-$tag.disk.log"; continue; }
     python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/TOSDISK.IMG" --data > /dev/null
+    if [ -n "${runpath:-}" ]; then   # simulated double-click on the ATOS desktop
+      printf '%s\n' "$runpath" > "$B/WORLD.RUN"; python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/WORLD.RUN" --data > /dev/null
+    fi
     if [ -n "${atree:-}" ]; then   # program on the ATOS volume, under \TOS\DIR (drive H: of the world)
       ad=${atree%%=*}; ah=${atree#*=}
       python3 "$P/tools/install_tree.py" "$IMG" "\\TOS\\$ad" "$P/../$ah" > "$WORK/prog-$tag.atos.log" 2>&1 || echo "$tag: ATOS tree FAILED"

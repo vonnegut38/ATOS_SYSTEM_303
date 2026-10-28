@@ -128,6 +128,10 @@ static uint32_t world_disk_sectors(void);
 static char world_fs_root[64];	/* root of drive H: on the ATOS volume */
 static int32_t world_fs(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 static void world_fs_init(void);
+static void world_mailbox_init(void);
+#define WORLD_MAILBOX_ADDR 0x03F00600u
+#define WORLD_RUN_MAGIC 0x52554E21u	/* 'RUN!' */
+extern volatile uint32_t g_world_runs;
 /* \SYSTEM\WORLD.TT present = every world program in fast RAM (tt_policy 1). */
 static uint32_t world_tt_policy(void)
 {
@@ -171,7 +175,8 @@ static void world_table_build(void)
     t->tt_policy = world_tt_policy();
     t->screen = (uint8_t *)(uintptr_t)WORLD_TT_SCREEN;
     world_fs_init();
-    t->fs = world_fs_root[0] ? world_fs : 0;
+    t->fs = world_fs;
+    world_mailbox_init();
     t->pending_ticks = 0;
     t->boot_stage = 0;
     t->ticks_taken = 0;
@@ -519,6 +524,10 @@ void world_present(void)
     if ((uint32_t)(kernel_timer_ticks - world_present_at) < WORLD_PRESENT_TICKS)
         return;
     world_present_at = kernel_timer_ticks;
+    /* No window until the first program is started (boot screen and the
+       launcher agent's idle screen are not worth showing). */
+    if (world_surface == 0 && g_world_runs == 0)
+        return;
     if (world_surface == 0) {
         uint16_t sw = kvideo_mode_width();
         int16_t x = (int16_t)(sw > 640u ? (sw - 640u) / 2u : 0u);
@@ -849,7 +858,7 @@ static void world_fs_init(void)
         for (i = 0; i < n && buf[i] >= ' ' && i < sizeof world_fs_root - 1; ++i)
             world_fs_root[i] = buf[i];
         world_fs_root[i] = 0;
-    } else if (kfat_stat_path("\\TOS", &size, &attr) == FAT_FILE_FOUND && (attr & 0x10u)) {
+    } else {				/* default sandbox: \TOS (may not exist) */
         world_fs_root[0] = '\\'; world_fs_root[1] = 'T'; world_fs_root[2] = 'O'; world_fs_root[3] = 'S'; world_fs_root[4] = 0;
     }
     for (i = 0; i < WORLD_FS_FILES; ++i) world_files[i].used = 0;
@@ -965,4 +974,85 @@ static int32_t world_fs(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_
     world_host_call_leave(sr);
     if (r < 0) ++g_world_fs_errors;
     return r;
+}
+
+
+/*
+ * ---- run requests: double-click on the ATOS desktop -> program in the world --
+ *
+ * Mailbox at 0x03F00600 (inside the reserved 2 KB of the host table), read by
+ * the agent ATOSRUN.TOS in the world (system/atosrun.c).  A request points
+ * drive H: at the program's folder (that folder is the program's whole world:
+ * its sandbox) and asks the agent to Pexec H:\NAME.EXT.
+ */
+typedef struct {
+    volatile uint32_t magic, seq, done;
+    volatile int32_t rc;
+    volatile uint32_t agent;
+    uint32_t pad[3];
+    char path[128];
+    char tail[128];
+} world_mailbox_t;
+#define WORLD_MAILBOX_T ((world_mailbox_t *)(uintptr_t)WORLD_MAILBOX_ADDR)
+volatile uint32_t g_world_runs, g_world_run_refused;
+
+static void world_mailbox_init(void)
+{
+    world_mailbox_t *mb = WORLD_MAILBOX_T;
+    mb->seq = 0; mb->done = 0; mb->rc = 0; mb->agent = 0;
+    mb->path[0] = 0; mb->tail[0] = 0; mb->tail[1] = 0;
+    mb->magic = WORLD_RUN_MAGIC;
+}
+
+/* -1 = the world does not take TOS programs (caller uses the old persona). */
+int32_t world_request_run(const char *atos_path)
+{
+    world_mailbox_t *mb = WORLD_MAILBOX_T;
+    uint32_t i, cut = 0, n;
+
+    if (!g_world_enabled || !atos_path || !atos_path[0])
+        return -1;
+    if (mb->seq != mb->done) { ++g_world_run_refused; return -0x2b1; }	/* one program at a time */
+    for (i = 0; atos_path[i]; ++i)
+        if (atos_path[i] == '\\') cut = i;
+    if (atos_path[0] != '\\' || cut >= sizeof world_fs_root || i - cut > 13u)
+        return -0x2b0;
+    /* sandbox: the program's folder becomes drive H: */
+    for (i = 0; i < cut; ++i) world_fs_root[i] = atos_path[i];
+    world_fs_root[cut ? cut : 0] = 0;
+    if (cut == 0) { world_fs_root[0] = '\\'; world_fs_root[1] = 0; }
+    for (i = 0; i < WORLD_FS_FILES; ++i) world_files[i].used = 0;
+    mb->path[0] = 'H'; mb->path[1] = ':'; mb->path[2] = '\\';
+    for (n = 3, i = cut + 1; atos_path[i] && n < sizeof mb->path - 1; ++i)
+        mb->path[n++] = (char)((atos_path[i] >= 'a' && atos_path[i] <= 'z') ? atos_path[i] - 32 : atos_path[i]);
+    mb->path[n] = 0;
+    mb->tail[0] = 0; mb->tail[1] = 0;
+    ++mb->seq;
+    ++g_world_runs;
+    if (world_surface) {			/* bring the TOS window forward */
+        extern int kernel_wm_activate_pid(uint32_t pid);
+        extern void kernel_gui_focus_set(uint32_t);
+        (void)kernel_wm_activate_pid(WORLD_WM_PID);
+        kernel_gui_focus_set(WORLD_WM_PID);
+    }
+    return 0;
+}
+
+/* Test hook: \SYSTEM\WORLD.RUN holds an ATOS path that is "double-clicked"
+   once the agent listens (automated tests cannot click). */
+void world_test_autorun(void)
+{
+    static int done;
+    uint32_t size = 0, n = 0; uint8_t attr = 0;
+    char buf[96];
+    if (done || !g_world_enabled || WORLD_MAILBOX_T->agent != WORLD_RUN_MAGIC)
+        return;
+    done = 1;
+    if (kfat_stat_path("\\SYSTEM\\WORLD.RUN", &size, &attr) != FAT_FILE_FOUND || size == 0 || size >= sizeof buf)
+        return;
+    if (kfat_read_path_at("\\SYSTEM\\WORLD.RUN", 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND)
+        return;
+    while (n && (unsigned char)buf[n - 1] < ' ') --n;
+    buf[n] = 0;
+    (void)world_request_run(buf);
 }
