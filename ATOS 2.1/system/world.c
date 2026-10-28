@@ -102,6 +102,12 @@ volatile uint32_t world_jump_log[4];
 volatile uint32_t g_world_tt_bytes;
 volatile uint32_t g_world_running;	/* set only after a successful handover */
 volatile uint32_t g_world_load_calls;	/* how many times world_load() was entered */
+/* Windowed world as a time-sliced context of the kernel main loop. */
+volatile uint32_t g_world_in_slice;	/* 1 while the CPU runs the world (Timer C reads it) */
+volatile uint32_t g_world_enabled;	/* world_start() done: the main loop gives it slices */
+volatile uint32_t g_world_slices;	/* diagnostics: slices run */
+volatile uint32_t world_started;	/* first slice jumps to the entry point */
+volatile uint32_t world_kernel_sp, world_saved_sp, world_saved_usp;	/* see world_jump.S */
 
 /* ATOS page 0, saved while the world owns it (2 KB: vectors + TOS sysvars). */
 static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
@@ -188,7 +194,10 @@ void world_tick_isr(void)
     if (!g_world_running)
         return;
     ++t->pending_ticks;
-    if (t->consume_ticks != 0)
+    /* The consumer is world code (VBL queue, etv_timer): it may only run while
+       page 0 and the CPU are the world's, i.e. inside a slice.  Outside one the
+       ticks just accumulate and are caught up at the next slice. */
+    if (g_world_in_slice && t->consume_ticks != 0)
         t->consume_ticks();
 }
 
@@ -359,4 +368,158 @@ int world_load(const char *name)
 
     g_world_load_stage = 3;
     return 0;
+}
+
+
+/*
+ * ---- the world as a time slice of the kernel main loop ------------------
+ *
+ * Page 0 (vectors + TOS sysvars, 0x008..0x7FF) belongs to whoever runs: the
+ * kernel and the world each have their own copy and the switch swaps them.
+ * 0x000..0x007 is ROM on Atari hardware and is never touched.  The world's
+ * interrupt vectors are refreshed from the kernel's copy on every switch, so a
+ * driver that installs a vector later (MIDI.SYS...) still gets its interrupts
+ * while the world runs.  HBL (26) and VBL (28) stay the world's own: the
+ * kernel never takes them (it runs at IPL 5+), its saved vectors point at a
+ * ROM spin loop.
+ */
+static uint8_t world_page0[0x800] __attribute__((aligned(4)));
+
+static void page0_copy(uint8_t *dst, const uint8_t *src)
+{
+    uint32_t *d = (uint32_t *)(void *)(dst + 8), *e = (uint32_t *)(void *)(dst + 0x800);
+    const uint32_t *q = (const uint32_t *)(const void *)(src + 8);
+    while (d < e)
+        *d++ = *q++;
+}
+
+/* Called with interrupts masked, kernel page 0 live. */
+void world_page0_to_world(void)
+{
+    uint32_t *wv = (uint32_t *)(void *)world_page0;
+    const uint32_t *kv = (const uint32_t *)(const void *)atos_page0;
+    uint32_t i;
+
+    page0_copy(atos_page0, (const uint8_t *)0);
+    for (i = 24u; i < 32u; ++i)
+        if (i != 26u && i != 28u)
+            wv[i] = kv[i];
+    for (i = 64u; i < 256u; ++i)
+        wv[i] = kv[i];
+    page0_copy((uint8_t *)0, world_page0);
+}
+
+/* Called with interrupts masked, world page 0 live. */
+void world_page0_to_atos(void)
+{
+    page0_copy(world_page0, (const uint8_t *)0);
+    page0_copy((uint8_t *)0, atos_page0);
+}
+
+extern void world_run_slice(void);
+
+/*
+ * world_start - make the loaded world runnable as a slice of the main loop.
+ * Its first page 0 is the kernel's, with every exception vector pointing at
+ * world_trap until the world's own vecs_init() replaces them.
+ */
+int world_start(void)
+{
+    uint32_t *wv = (uint32_t *)(void *)world_page0;
+    uint32_t i;
+
+    if (g_world_load_stage != 3u || g_world_entry == 0u)
+        return -1;
+    page0_copy(atos_page0, (const uint8_t *)0);
+    page0_copy(world_page0, atos_page0);
+    for (i = 2u; i < 32u; ++i)
+        wv[i] = (uint32_t)(uintptr_t)world_trap;
+    world_started = 0;
+    g_world_running = 1;
+    g_world_enabled = 1;
+    return 0;
+}
+
+/* One slice: the world runs until the next kernel Timer C tick. */
+void world_service(void)
+{
+    if (!g_world_enabled)
+        return;
+    ++g_world_slices;
+    world_run_slice();
+}
+
+/*
+ * ---- the world's screen in an ATOS window --------------------------------
+ *
+ * The world draws into its own 640x400 mono buffer (host->screen).  The main
+ * loop calls world_present(): a few times a second, and only when the buffer
+ * changed, it expands the buffer into a WM client surface the same way the
+ * TOS persona does (kgfx_blit_mono through the planar override) and marks it
+ * dirty, so the compositor shows the world in a normal decorated window.
+ */
+#define WORLD_WM_PID     0x7fff0002UL	/* pseudo owner, next to TOS_ASYNC_PID */
+#define WORLD_WM_HANDLE  1u
+#define WORLD_PAL_PAPER  236u		/* TOS client palette range (tos_prg.c) */
+#define WORLD_PAL_INK    237u
+#define WORLD_PRESENT_TICKS 4u		/* at most every 4 kernel ticks */
+
+extern void kernel_wm_set_window(uint32_t pid,uint16_t handle,int16_t x,int16_t y,uint16_t w,uint16_t h);
+extern void kernel_wm_set_title(uint32_t pid,uint16_t handle,const char *title);
+extern uint8_t *kernel_wm_app_surface(uint32_t pid,uint16_t handle);
+extern void kernel_wm_app_dirty(uint8_t *surface,int32_t l,int32_t t,int32_t r,int32_t b);
+extern void kgfx_blit_mono(const uint8_t *source,int32_t dx,int32_t dy,int32_t width,int32_t height,
+                           int32_t stride,uint8_t ink,uint8_t paper);
+extern int kgfx_set_palette(uint8_t index,uint16_t color);
+extern uint16_t kvideo_mode_width(void);
+extern uint8_t *kgfx_planar_surface_override;
+extern uint16_t kgfx_planar_surface_pitch;
+extern volatile uint32_t kernel_timer_ticks;
+
+volatile uint32_t g_world_presents;	/* diagnostics: frames pushed to the window */
+static uint8_t *world_surface;
+static uint32_t world_present_at;
+static uint8_t world_shadow[32000];
+
+void world_present(void)
+{
+    world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
+    const uint8_t *src;
+    uint8_t *saved_override;
+    uint16_t saved_pitch;
+    uint32_t i, changed = 0;
+
+    if (!g_world_enabled || !world_started || t->screen == 0)
+        return;
+    if ((uint32_t)(kernel_timer_ticks - world_present_at) < WORLD_PRESENT_TICKS)
+        return;
+    world_present_at = kernel_timer_ticks;
+    if (world_surface == 0) {
+        uint16_t sw = kvideo_mode_width();
+        int16_t x = (int16_t)(sw > 640u ? (sw - 640u) / 2u : 0u);
+        kernel_wm_set_window(WORLD_WM_PID, WORLD_WM_HANDLE, x, 40, 640, 400 + 16);
+        kernel_wm_set_title(WORLD_WM_PID, WORLD_WM_HANDLE, "TOS");
+        world_surface = kernel_wm_app_surface(WORLD_WM_PID, WORLD_WM_HANDLE);
+        if (world_surface == 0)
+            return;
+        (void)kgfx_set_palette(WORLD_PAL_PAPER, 0xFFFu);
+        (void)kgfx_set_palette(WORLD_PAL_INK, 0x000u);
+        changed = 1;
+    }
+    src = t->screen;
+    for (i = 0; i < sizeof world_shadow; ++i)
+        if (world_shadow[i] != src[i]) { changed = 1; break; }
+    if (!changed)
+        return;
+    for (; i < sizeof world_shadow; ++i)
+        world_shadow[i] = src[i];
+    saved_override = kgfx_planar_surface_override;
+    saved_pitch = kgfx_planar_surface_pitch;
+    kgfx_planar_surface_override = world_surface;
+    kgfx_planar_surface_pitch = kvideo_mode_width();
+    kgfx_blit_mono(world_shadow, 0, 0, 640, 400, 80, WORLD_PAL_INK, WORLD_PAL_PAPER);
+    kgfx_planar_surface_override = saved_override;
+    kgfx_planar_surface_pitch = saved_pitch;
+    kernel_wm_app_dirty(world_surface, 0, 0, 640, 400);
+    ++g_world_presents;
 }

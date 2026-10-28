@@ -7,7 +7,7 @@ echo "Nasluchiwacz build-and-probe: czekam na work/.run-request (zamknij okno, a
 while true; do
   if [ -f .run-request ]; then
     v=$(tr -cd 'a-z ' < .run-request | head -c 40)
-    case "$v" in *thread*) v=thread ;; *both*) v="thread window" ;; *) v=window ;; esac
+    case "$v" in *full*) v=full ;; *thread*) v=thread ;; *both*) v="thread window" ;; *) v=window ;; esac
     rm -f .run-request .run-done
     echo "$(date '+%T') start: $v" | tee .run-running
     ./build-and-probe.command $v > /dev/null 2>&1

@@ -64,3 +64,69 @@ world_trap:
         move.l  12(%sp),(%a0)+
         move.l  16(%sp),(%a0)+
 1:      bra.s   1b
+
+/*
+ * world_run_slice - run the windowed world until the next kernel Timer C tick
+ *
+ * void world_run_slice(void);   (called from the kernel main loop, supervisor)
+ *
+ * Saves the kernel context on the kernel stack, swaps page 0 to the world's and
+ * resumes the world: the first time at its entry point, afterwards with the rte
+ * frame that world_timer_c left on the world's own stack.  world_timer_c is
+ * what returns here: it swaps page 0 back, reloads world_kernel_sp and does the
+ * rts of this function.
+ */
+        .globl  world_run_slice
+world_run_slice:
+        movem.l %d2-%d7/%a2-%a6,-(%sp)
+        move.w  %sr,-(%sp)
+        move.l  %usp,%a0
+        move.l  %a0,-(%sp)
+        ori.w   #0x0700,%sr
+        move.l  %sp,world_kernel_sp
+        jsr     world_page0_to_world
+        move.l  #1,g_world_in_slice
+        tst.l   world_started
+        bne.s   2f
+        move.l  #1,world_started
+        move.l  g_world_entry,%a0
+        jmp     (%a0)                   /* world sets its own SP, SR, vectors */
+2:      move.l  world_saved_usp,%a0
+        move.l  %a0,%usp
+        move.l  world_saved_sp,%sp
+        movem.l (%sp)+,%d0-%d7/%a0-%a6
+        rte
+
+/*
+ * world_timer_c - kernel Timer C while the world owns the CPU
+ *
+ * kernel_timer_c branches here first thing when g_world_in_slice is set.  The
+ * interrupt frame is on the world's supervisor stack (the world runs in its own
+ * supervisor or user mode).  Order matters:
+ *   1. world page 0 still live: world_tick_isr() lets the world consume the
+ *      tick (VBL queue, etv_timer) in its own context;
+ *   2. the world's registers/USP/SSP are saved - the frame stays where it is
+ *      and world_run_slice resumes it with rte;
+ *   3. kernel page 0 back, then the kernel's own tick work (tick counter,
+ *      irq_dispatch) and return into the main loop through world_run_slice.
+ */
+        .globl  world_timer_c
+world_timer_c:
+        movem.l %d0-%d7/%a0-%a6,-(%sp)
+        bclr    #5,0xfffffa11
+        jsr     world_tick_isr
+        move.l  %usp,%a0
+        move.l  %a0,world_saved_usp
+        move.l  %sp,world_saved_sp
+        clr.l   g_world_in_slice
+        move.l  world_kernel_sp,%sp
+        jsr     world_page0_to_atos
+        addq.l  #1,kernel_timer_ticks
+        move.l  #4,-(%sp)
+        jsr     irq_dispatch
+        addq.l  #4,%sp
+        move.l  (%sp)+,%a0
+        move.l  %a0,%usp
+        move.w  (%sp)+,%sr
+        movem.l (%sp)+,%d2-%d7/%a2-%a6
+        rts

@@ -671,7 +671,7 @@ void kernel_main(const boot_handoff_t *h)
          {
              uint32_t go_size=0;uint8_t go_attr=0;
              if(kfat_stat_path("\\SYSTEM\\WORLD.GO",&go_size,&go_attr)==FAT_FILE_FOUND)
-                 (void)world_enter();
+                 (void)world_start();	/* windowed: slices from the main loop */
          }
          fb=kgfx_framebuffer(&pitch,&bpp);
 #if CONFIG_TOS
@@ -711,6 +711,8 @@ void kernel_main(const boot_handoff_t *h)
             uint32_t t_loop=kernel_user_hires_clock();
             uint32_t terminal_result;
             timer_service->poll();
+            world_service();	/* TOS world: one slice, back at the next tick */
+            world_present();	/* ... and its screen into the TOS window */
             /* GUI command line: execute a queued shell line in the shell's own
                context, then stop capturing its output for the caller. */
             if(shell->run_pending())kconsole_capture_end();

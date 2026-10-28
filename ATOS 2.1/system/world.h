@@ -11,6 +11,11 @@
 int world_load(const char *name);
 /* Hand the machine over to the loaded world (no return path yet). */
 int world_enter(void);
+/* Windowed world: make it runnable, then give it one slice per main-loop pass. */
+int world_start(void);
+void world_service(void);
+/* Show the world's screen in an ATOS window (main loop, rate-limited). */
+void world_present(void);
 /* 50 Hz tick forwarded from ATOS Timer C (interrupt context). */
 void world_tick_isr(void);
 

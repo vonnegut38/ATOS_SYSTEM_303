@@ -37,7 +37,7 @@ def note(s):
 h = None
 try:
     h = Hatari(P, log=P + "/work/%s.log" % TAG, window=False, image=IMG,
-               binary=HB, cfg=True, extra=E, render=False)
+               binary=HB, cfg=True, extra=E, render=True)
     time.sleep(45)
     note("== memory (debugger) ==")
     KT = os.environ.get("KTICKS")
@@ -45,13 +45,20 @@ try:
         note("-- %s --" % label)
         for name, addr, n in (("host: stage,ticks_taken,vdi,op,aes", 0x3F00040, 20),
                               ("host: pending_ticks 0x3F0003C", 0x3F0003C, 4)) + \
-                             ((("kernel_timer_ticks " + KT, int(KT, 16), 4),) if KT else ()):
+                             ((("kernel_timer_ticks " + KT, int(KT, 16), 4),) if KT else ()) + \
+                             tuple((n_, int(a_, 16), 4) for n_, a_ in
+                                   (x.split("=") for x in os.environ.get("KSYMS", "").split() if "=" in x)):
             txt = h.read_mem(hex(addr), str(n), settle=1.0)
             dump = [l for l in txt.splitlines() if re.match(r"^[0-9A-Fa-f]{8}:", l)]
             note("%-40s %s" % (name, " | ".join(dump[:2]) if dump else "(no output)"))
     snap("t=45s")
     time.sleep(5)
     snap("t=50s")
+    try:
+        shot = "/Users/xxx/Documents/Deepseek_test/atos2-tools/shots/world/%s-atos.png" % TAG
+        note("ATOS screen: %s -> %s" % (h.screenshot(shot, settle=1.0), shot))
+    except Exception as e:
+        note("ATOS screenshot failed: %s" % e)
     # The world's framebuffer: host table +0x10 is the screen pointer.
     try:
         txt = h.read_mem(hex(0x3F00010), "4", settle=1.0)

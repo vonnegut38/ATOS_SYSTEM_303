@@ -328,6 +328,13 @@ kernel_try_user_fault:
     rts
 
 kernel_timer_c:
+    /* Windowed TOS world running: its own path (world_jump.S) saves the world,
+       swaps page 0 back and returns to the main loop.  Must come first - the
+       interrupted context is neither a native process nor the TOS persona. */
+    tst.l g_world_in_slice
+    beq.s 6f
+    jmp world_timer_c             /* absolute: world_jump.S is far away */
+6:
 #if CONFIG_TOS
     /* The compatibility guest currently shares USP/SSP. Do not put the ISR
        register save and C call frames under its SP: packers keep a small
