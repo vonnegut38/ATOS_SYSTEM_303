@@ -5,6 +5,7 @@
 #include "kernel_sessions.h"
 #include "kernel_theme.h"
 #include "kernel_wm.h"
+#include "world.h"
 #include "system_report.h"
 #include "kernel_block.h"
 #include "kernel_partition.h"
@@ -1114,6 +1115,12 @@ int kernel_user_gui_keyboard_wake(void)
                  want=mouse_capture_pid;
              }else want=mouse_capture_pid?mouse_capture_pid:kernel_wm_pid_at(ev_x,ev_y);
              if(!want)want=(uint32_t)pid;
+             if(world_owns_pid(want)){   /* TOS world window: IKBD packets */
+                 if(!world_mouse(ev_buttons,ev_x,ev_y))return 0;
+                 ksessions_mouse_consume();
+                 if(!(ev_buttons&1u))mouse_capture_pid=0;
+                 return 1;
+             }
 #if CONFIG_TOS
              if(kernel_tos_async_owns(want)){
                  if(!kernel_tos_async_mouse(ev_buttons,ev_x,ev_y))return 0;
@@ -1183,6 +1190,7 @@ int kernel_user_gui_keyboard_wake(void)
        owner (desktop/shell) keeps it.  Resolved before the backpressure check so
        a busy owner cannot swallow a key that belongs to the focused app. */
     {uint32_t want=kgame_owns_screen()?(uint32_t)kgame_owner():(uint32_t)kernel_gui_focus_pid();
+     if(world_owns_pid(want))return world_keyboard();
 #if CONFIG_TOS
      if(kernel_tos_async_owns(want))return kernel_tos_async_keyboard();
 #endif

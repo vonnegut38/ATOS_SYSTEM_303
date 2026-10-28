@@ -295,6 +295,10 @@ void atos_panic_capture(const char *fmt, void *ap_arg)
  */
 LONG atos_rw(ULONG rw, ULONG sector, ULONG count, UBYTE *buffer)
 {
+    /* Only the direction matters here: callers add RW_NOMEDIACH, RW_NORETRIES
+       and RW_NOTRANSLATE (getbpb does), which used to fall through to EINVFN -
+       measured: the partition scan read LBA 0, the BPB read never arrived. */
+    rw &= RW_RW;
     if (rw == 0) {			/* read */
         if (atos_host->read_sectors == NULL)
             return EREADF;

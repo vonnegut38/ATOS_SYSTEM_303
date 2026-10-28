@@ -35,14 +35,14 @@ if [ $krc -ne 0 ]; then
 fi
 KTICKS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kernel_timer_ticks"{print $1}')
 echo "kernel_timer_ticks @ 0x$KTICKS"
-KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"{printf "%s=%s ", $3, $1}')
+KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"{printf "%s=%s ", $3, $1}')
 echo "ksyms: $KSYMS"
 TMPB="${TMPDIR:-/tmp}/atos-world-build"
 
 for v in $VARIANTS; do
   case $v in
     thread) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD" ;;
-    window|full) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD -DMACHINE_ATOS_WINDOW" ;;
+    window|full) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD -DMACHINE_ATOS_WINDOW $(cat "$WORK/.extradef" 2>/dev/null)" ;;
     *) echo "nieznany wariant $v"; continue ;;
   esac
   echo; echo "######## wariant: $v   DEF=$DEFS"
@@ -82,6 +82,11 @@ PY
     done
     cp "$P/build/system/VOFA.SYS" "$B/ET4000.SYS" && python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/ET4000.SYS" --directory SYSTEM/DRV > /dev/null
     printf 'go\n' > "$B/WORLD.GO"; python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/WORLD.GO" --data > /dev/null
+    # The world's own C: (a disk image in a file, see system/world.c).
+    cp "$P/../SYSINF833.PRG" "$B/SYSINFO.PRG" 2>/dev/null
+    DISKFILES=(); for f in "$B/SYSINFO.PRG" "$P/build/system/TOSPROBE.PRG" "$P/build/system/TOSDEMO.PRG" "$P/build/system/TOSCOL.PRG"; do [ -f "$f" ] && DISKFILES+=("$f"); done
+    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "${DISKFILES[@]}" --autorun "$(cat "$WORK/.autorun" 2>/dev/null || echo SYSINFO.PRG)"
+    python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/TOSDISK.IMG" --data > /dev/null && echo "TOSDISK.IMG installed"
     echo "full image: atos-v2.img + current build + WORLD.GO"
   else
   cp -c "$BASE" "$IMG" 2>/dev/null || cp "$BASE" "$IMG"

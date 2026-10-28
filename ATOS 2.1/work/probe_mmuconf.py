@@ -44,13 +44,14 @@ try:
     def snap(label):
         note("-- %s --" % label)
         for name, addr, n in (("host: stage,ticks_taken,vdi,op,aes", 0x3F00040, 20),
-                              ("host: pending_ticks 0x3F0003C", 0x3F0003C, 4)) + \
+                              ("host: pending_ticks 0x3F0003C", 0x3F0003C, 4),
+                              ("world: bootflags|shift|bootdev 3F00410", 0x3F00410, 4)) + \
                              ((("kernel_timer_ticks " + KT, int(KT, 16), 4),) if KT else ()) + \
-                             tuple((n_, int(a_, 16), 4) for n_, a_ in
+                             tuple((n_, int(a_, 16) + (0x446 if n_ == "world_page0" else 0), 64 if n_ in ("g_world_disk_log", "g_world_disk_peek") else 4) for n_, a_ in
                                    (x.split("=") for x in os.environ.get("KSYMS", "").split() if "=" in x)):
             txt = h.read_mem(hex(addr), str(n), settle=1.0)
             dump = [l for l in txt.splitlines() if re.match(r"^[0-9A-Fa-f]{8}:", l)]
-            note("%-40s %s" % (name, " | ".join(dump[:2]) if dump else "(no output)"))
+            note("%-40s %s" % (name, " | ".join(dump[:4]) if dump else "(no output)"))
     snap("t=45s")
     time.sleep(5)
     snap("t=50s")
@@ -59,6 +60,30 @@ try:
         note("ATOS screen: %s -> %s" % (h.screenshot(shot, settle=1.0), shot))
     except Exception as e:
         note("ATOS screenshot failed: %s" % e)
+    # Optional input test: work/.keys = Hatari keypress tokens (e.g. "57" = space).
+    try:
+        keys = Path(P + "/work/.keys").read_text().split()
+    except OSError:
+        keys = []
+    if keys:
+        for k in keys:
+            h.cmd("hatari-event keypress %s" % k, delay=0.6)
+        time.sleep(4)
+        shot2 = "/Users/xxx/Documents/Deepseek_test/atos2-tools/shots/world/%s-atos-keys.png" % TAG
+        note("ATOS screen after keys %s: %s -> %s" % (keys, h.screenshot(shot2, settle=1.0), shot2))
+        snap("after keys")
+    # World KDEBUG ring (ATOS_KLOG builds): 0x03F10000, 64 KB, position at +0xFFF0.
+    try:
+        kbin = "/Users/xxx/Documents/Deepseek_test/atos2-tools/shots/world/%s-klog.bin" % TAG
+        h.cmd("hatari-debug savebin %s 0x3F10000 65536" % kbin, delay=2.0)
+        raw = Path(kbin).read_bytes()
+        pos = int.from_bytes(raw[0xFFF0:0xFFF4], "big")
+        size = 0xFFF0
+        text = raw[:min(pos, size)] if pos <= size else raw[pos % size:size] + raw[:pos % size]
+        Path(P + "/work/%s-klog.txt" % TAG).write_bytes(text.replace(b"\0", b""))
+        note("world klog: %d bytes -> work/%s-klog.txt" % (pos, TAG))
+    except Exception as e:
+        note("klog dump failed: %s" % e)
     # The world's framebuffer: host table +0x10 is the screen pointer.
     try:
         txt = h.read_mem(hex(0x3F00010), "4", settle=1.0)

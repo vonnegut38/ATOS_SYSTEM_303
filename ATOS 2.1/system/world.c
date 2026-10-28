@@ -108,17 +108,17 @@ volatile uint32_t g_world_enabled;	/* world_start() done: the main loop gives it
 volatile uint32_t g_world_slices;	/* diagnostics: slices run */
 volatile uint32_t world_started;	/* first slice jumps to the entry point */
 volatile uint32_t world_kernel_sp, world_saved_sp, world_saved_usp;	/* see world_jump.S */
+volatile uint32_t g_world_in_host_call;	/* world is inside a kernel service: no preemption */
 
 /* ATOS page 0, saved while the world owns it (2 KB: vectors + TOS sysvars). */
 static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
 
 static void world_flush(void) { }
 static void world_set_color(uint32_t index, uint32_t rgb) { (void)index; (void)rgb; }
-static int32_t world_ikbd_read(uint8_t *buffer, uint32_t max) { (void)buffer; (void)max; return 0; }
-static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
-{ (void)lba; (void)count; (void)buffer; return -11; }   /* EREADF until wired */
-static int32_t world_write_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
-{ (void)lba; (void)count; (void)buffer; return -13; }   /* EWRPRO */
+static int32_t world_ikbd_read(uint8_t *buffer, uint32_t max);
+static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer);
+static int32_t world_write_sectors(uint32_t lba, uint32_t count, uint8_t *buffer);
+static uint32_t world_disk_sectors(void);
 
 /*
  * world_table_build - fill the host table at the fixed address.
@@ -145,7 +145,7 @@ static void world_table_build(void)
     t->ikbd_read = world_ikbd_read;
     t->read_sectors = world_read_sectors;
     t->write_sectors = world_write_sectors;
-    t->disk_sectors = 0;
+    t->disk_sectors = world_disk_sectors();	/* 0 = no C: for the world */
     t->consume_ticks = 0;		/* published by the world, never by us */
     t->host_vectors = (uint32_t *)(uintptr_t)atos_page0;	/* filled by world_enter() */
     t->pending_ticks = 0;
@@ -197,7 +197,7 @@ void world_tick_isr(void)
     /* The consumer is world code (VBL queue, etv_timer): it may only run while
        page 0 and the CPU are the world's, i.e. inside a slice.  Outside one the
        ticks just accumulate and are caught up at the next slice. */
-    if (g_world_in_slice && t->consume_ticks != 0)
+    if (g_world_in_slice && !g_world_in_host_call && t->consume_ticks != 0)
         t->consume_ticks();
 }
 
@@ -502,6 +502,7 @@ void world_present(void)
         world_surface = kernel_wm_app_surface(WORLD_WM_PID, WORLD_WM_HANDLE);
         if (world_surface == 0)
             return;
+        { extern void kernel_gui_focus_set(uint32_t); kernel_gui_focus_set(WORLD_WM_PID); }
         (void)kgfx_set_palette(WORLD_PAL_PAPER, 0xFFFu);
         (void)kgfx_set_palette(WORLD_PAL_INK, 0x000u);
         changed = 1;
@@ -522,4 +523,204 @@ void world_present(void)
     kgfx_planar_surface_pitch = saved_pitch;
     kernel_wm_app_dirty(world_surface, 0, 0, 640, 400);
     ++g_world_presents;
+}
+
+
+/*
+ * ---- the world's C: ------------------------------------------------------
+ *
+ * C: of the world is a whole AHDI disk image stored as one file on the ATOS
+ * volume (\SYSTEM\TOSDISK.IMG): two FAT drivers must never share one
+ * partition, so the world gets its own disk in a container.  EmuTOS sees a
+ * normal ACSI disk and does its own partition scan, BPB and FAT.
+ *
+ * The world calls these from its own slice.  While the kernel's FAT code
+ * runs, page 0 is the kernel's and g_world_in_host_call stops world_timer_c
+ * from preempting (the main loop must never re-enter the FAT layer).
+ */
+#define WORLD_DISK_PATH "\\SYSTEM\\TOSDISK.IMG"
+volatile uint32_t g_world_disk_reads, g_world_disk_writes, g_world_disk_errors;
+volatile uint32_t g_world_disk_log[16];	/* first 8 requests: (rw<<31)|lba, count */
+volatile uint32_t g_world_disk_peek[16];	/* first 4 reads: state, got, bytes 11..18 */
+static fat_cursor_t world_disk_cursor;
+
+static uint32_t world_disk_sectors(void)
+{
+    uint32_t size = 0; uint8_t attr = 0;
+    if (kfat_stat_path(WORLD_DISK_PATH, &size, &attr) != FAT_FILE_FOUND)
+        return 0;
+    world_disk_cursor.valid = 0;
+    return size / 512u;
+}
+
+static inline uint16_t world_sr_mask(void)
+{
+    uint16_t sr;
+    __asm__ __volatile__("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+    return sr;
+}
+static inline void world_sr_set(uint16_t sr)
+{
+    __asm__ __volatile__("move.w %0,%%sr" :: "d"(sr) : "memory");
+}
+
+/*
+ * Kernel code runs at IPL 5 or above: ATOS never takes HBL/VBL, and with its
+ * page 0 live those vectors point at a ROM spin loop.  The world may call in
+ * at IPL 0-3 (measured: VBL taken inside the FAT code, PC stuck at 0xE00208),
+ * so the call raises the mask to 5 and the caller's SR comes back on leave.
+ */
+static uint16_t world_host_call_enter(void)
+{
+    uint16_t sr = world_sr_mask();
+    g_world_in_host_call = 1;
+    world_page0_to_atos();
+    world_sr_set((uint16_t)((sr & 0x0700u) >= 0x0500u ? sr : ((sr & 0xF8FFu) | 0x0500u)));
+    return sr;
+}
+
+static void world_host_call_leave(uint16_t sr)
+{
+    (void)world_sr_mask();
+    world_page0_to_world();
+    g_world_in_host_call = 0;
+    world_sr_set(sr);
+}
+
+static int32_t world_read_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
+{
+    world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
+    uint32_t got = 0; enum fat_file_state st; uint16_t sr;
+
+    { uint32_t n = g_world_disk_reads + g_world_disk_writes + g_world_disk_errors;
+      if (n < 8u) { g_world_disk_log[2u*n] = lba; g_world_disk_log[2u*n+1u] = count; } }
+    if (!buffer || count == 0 || lba >= t->disk_sectors || count > t->disk_sectors - lba)
+        { ++g_world_disk_errors; return -11; }		/* EREADF */
+    sr = world_host_call_enter();
+    st = kfat_read_cursor(WORLD_DISK_PATH, lba * 512u, buffer, count * 512u, &got, &world_disk_cursor);
+    world_host_call_leave(sr);
+    if (lba >= 2u && g_world_disk_peek[12] == 0u) {	/* first data read */
+        g_world_disk_peek[12] = lba; g_world_disk_peek[13] = got | ((uint32_t)st << 24);
+        g_world_disk_peek[14] = ((uint32_t)buffer[0]<<24)|((uint32_t)buffer[1]<<16)|((uint32_t)buffer[2]<<8)|buffer[3];
+        g_world_disk_peek[15] = ((uint32_t)buffer[32]<<24)|((uint32_t)buffer[33]<<16)|((uint32_t)buffer[34]<<8)|buffer[35];
+    }
+    if (g_world_disk_reads < 3u) {
+        uint32_t k = 4u * g_world_disk_reads;
+        g_world_disk_peek[k] = (uint32_t)st; g_world_disk_peek[k+1u] = got;
+        g_world_disk_peek[k+2u] = ((uint32_t)buffer[11]<<24)|((uint32_t)buffer[12]<<16)|((uint32_t)buffer[13]<<8)|buffer[14];
+        g_world_disk_peek[k+3u] = ((uint32_t)buffer[15]<<24)|((uint32_t)buffer[16]<<16)|((uint32_t)buffer[19]<<8)|buffer[20];
+    }
+    ++g_world_disk_reads;
+    if (st != FAT_FILE_FOUND || got != count * 512u)
+        { ++g_world_disk_errors; return -11; }
+    return 0;
+}
+
+static int32_t world_write_sectors(uint32_t lba, uint32_t count, uint8_t *buffer)
+{
+    world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
+    uint32_t put = 0; enum fat_file_state st; uint16_t sr;
+
+    if (!buffer || count == 0 || lba >= t->disk_sectors || count > t->disk_sectors - lba)
+        { ++g_world_disk_errors; return -10; }		/* EWRITF */
+    sr = world_host_call_enter();
+    st = kfat_write_path_at(WORLD_DISK_PATH, lba * 512u, buffer, count * 512u, &put);
+    world_host_call_leave(sr);
+    ++g_world_disk_writes;
+    if (st != FAT_FILE_FOUND || put != count * 512u)
+        { ++g_world_disk_errors; return -10; }
+    return 0;
+}
+
+
+/*
+ * ---- input for the world: raw IKBD bytes ----------------------------------
+ *
+ * The kernel input path asks world_owns_pid() for the pointer/keyboard
+ * recipient; when it is the TOS window, events are turned into exactly what the
+ * IKBD would send - scancode bytes (bit 7 = release) and 3-byte relative mouse
+ * packets - and the world's own parser (atos_ikbd_poll -> kbd_int/mousevec)
+ * takes them in its slice.  Mouse: the world starts with the cursor at the
+ * screen centre; deltas are sent so its cursor follows the host pointer inside
+ * the client area.
+ */
+extern int kernel_user_keyboard_event(uint32_t *, uint32_t *, uint32_t *, uint32_t *);
+extern int kernel_wm_client_origin(uint8_t *surface, int32_t *x, int32_t *y);
+
+#define WORLD_IKBD_RING 256u
+static volatile uint8_t world_ikbd_ring[WORLD_IKBD_RING];
+static volatile uint32_t world_ikbd_head, world_ikbd_tail;
+static int32_t world_mouse_x = 320, world_mouse_y = 200;
+static uint32_t world_mouse_buttons;
+volatile uint32_t g_world_keys, g_world_mouse_packets;
+
+static int world_ikbd_room(uint32_t n)
+{
+    return (world_ikbd_tail - world_ikbd_head) + n <= WORLD_IKBD_RING;
+}
+
+static void world_ikbd_put(uint8_t b)
+{
+    world_ikbd_ring[world_ikbd_tail % WORLD_IKBD_RING] = b;
+    ++world_ikbd_tail;
+}
+
+/* World context (its slice / its tick consumer): only reads the ring. */
+static int32_t world_ikbd_read(uint8_t *buffer, uint32_t max)
+{
+    uint32_t n = 0;
+    while (n < max && world_ikbd_head != world_ikbd_tail) {
+        buffer[n++] = world_ikbd_ring[world_ikbd_head % WORLD_IKBD_RING];
+        ++world_ikbd_head;
+    }
+    return (int32_t)n;
+}
+
+int world_owns_pid(uint32_t pid)
+{
+    return g_world_enabled && pid == WORLD_WM_PID;
+}
+
+/* Keyboard event for the focused TOS window.  1 = consumed, 0 = try later. */
+int world_keyboard(void)
+{
+    uint32_t t = 0, sc = 0, m = 0, c = 0;
+    if (!world_ikbd_room(1u))
+        return 0;
+    if (!kernel_user_keyboard_event(&t, &sc, &m, &c))
+        return 0;
+    world_ikbd_put((uint8_t)((sc & 0x7Fu) | (t == 2u ? 0x80u : 0u)));
+    ++g_world_keys;
+    return 1;
+}
+
+/* Pointer event over (or captured by) the TOS window, screen coordinates. */
+int world_mouse(uint32_t buttons, int32_t x, int32_t y)
+{
+    int32_t ox = 0, oy = 0, tx, ty, dx, dy;
+    uint8_t head;
+
+    if (!world_surface || !kernel_wm_client_origin(world_surface, &ox, &oy))
+        return 1;				/* no window yet: drop it */
+    tx = x - ox; ty = y - oy;
+    tx = tx < 0 ? 0 : tx > 639 ? 639 : tx;
+    ty = ty < 0 ? 0 : ty > 399 ? 399 : ty;
+    dx = tx - world_mouse_x; dy = ty - world_mouse_y;
+    head = (uint8_t)(0xF8u | ((buttons & 1u) ? 2u : 0u) | ((buttons & 2u) ? 1u : 0u));
+    if (dx == 0 && dy == 0 && (buttons & 3u) == world_mouse_buttons)
+        return 1;
+    do {
+        int32_t sx = dx > 127 ? 127 : dx < -127 ? -127 : dx;
+        int32_t sy = dy > 127 ? 127 : dy < -127 ? -127 : dy;
+        if (!world_ikbd_room(3u))
+            return 0;
+        world_ikbd_put(head);
+        world_ikbd_put((uint8_t)(int8_t)sx);
+        world_ikbd_put((uint8_t)(int8_t)sy);
+        ++g_world_mouse_packets;
+        dx -= sx; dy -= sy;
+        world_mouse_x += sx; world_mouse_y += sy;
+    } while (dx != 0 || dy != 0);
+    world_mouse_buttons = buttons & 3u;
+    return 1;
 }

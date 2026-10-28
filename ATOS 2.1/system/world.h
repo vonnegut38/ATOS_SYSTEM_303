@@ -16,6 +16,10 @@ int world_start(void);
 void world_service(void);
 /* Show the world's screen in an ATOS window (main loop, rate-limited). */
 void world_present(void);
+/* Input routing (kernel_exception.c): the TOS window's pseudo pid. */
+int world_owns_pid(uint32_t pid);
+int world_keyboard(void);
+int world_mouse(uint32_t buttons, int32_t x, int32_t y);
 /* 50 Hz tick forwarded from ATOS Timer C (interrupt context). */
 void world_tick_isr(void);
 

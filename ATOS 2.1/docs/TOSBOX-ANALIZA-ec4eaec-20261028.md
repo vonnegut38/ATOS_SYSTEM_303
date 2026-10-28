@@ -454,3 +454,40 @@ Co jeszcze NIE działa (następne kroki):
 4. **Brak wejścia** — `ikbd_read` zwraca 0.
 5. Burza HBL (~1,8 mln/45 s): świat schodzi do IPL 0; do rozważenia
    maskowanie HBL (IPL 3 jak w TOS) dla wydajności.
+
+---
+
+## 12. PROGRAM TOS W OKNIE ATOS-a (2026-10-28, 16:00)
+
+Konfiguracja: Mega ST + TF536 (68030/32 MHz) + 4 MB ST + 64 MB TT + VOFA/ET4000
+800x600x8, pełny obraz ATOS-a (`atos-v2.img` + bieżący build, `DESKTOP.APP`).
+
+Stan (zmierzone, `work/build-and-probe.command full`):
+- pulpit ATOS-a działa, pętla główna jądra i plastry świata rosną razem,
+- okno **„TOS”** (WM ATOS-a) pokazuje ekran świata (640x400 mono),
+- świat ma **dysk C:** = `\SYSTEM\TOSDISK.IMG` (obraz AHDI w pliku, 12 MB GEM),
+- `EMUDESK.INF` z `#Z` uruchamia **SYSINFO.PRG 8.36** (prawdziwy program
+  TOS/GEM) — działa w oknie, czyta pamięć, cookie jar, zegar,
+- **klawiatura**: spacja z hosta → `SysInfo Menu` w oknie.
+
+Zmiany:
+- `world_jump.S`/`kernel_entry.S`: plaster świata z pętli głównej
+  (`world_run_slice`), wywłaszczenie z Timer C (`world_timer_c`), wejście
+  do usług jądra bez wywłaszczenia (`g_world_in_host_call`),
+- `world.c`: dwie strony 0, `world_present` (okno WM, pseudo-pid
+  `0x7fff0002`), dysk przez `kfat_read_cursor`/`kfat_write_path_at`
+  z IPL 5 na czas wywołania, wejście jako bajty IKBD (`world_keyboard`,
+  `world_mouse`) podpięte w `kernel_exception.c`,
+- świat: `atos_rw` maskuje flagi `RW_*` (getbpb dodaje `RW_NOMEDIACH|
+  RW_NOTRANSLATE`), `bootdev` = C: w oknie, `bootflags` bez SKIP,
+  opcjonalny log KDEBUG do TT (`-DATOS_KLOG`, `work/.extradef`),
+- `tools/mk_tos_disk.py`: obraz C: (16-bitowe `nsects` w BPB, sektor
+  główny NIE wykonywalny), `--autorun`.
+
+Znane braki / następne kroki:
+1. Mysz: kod gotowy (`world_mouse`, pakiety względne), niezweryfikowany —
+   Hatari nie ma wstrzykiwania ruchu myszy przez FIFO.
+2. Wyjście z programu / zamknięcie okna „TOS” — brak obsługi (okno zostaje).
+3. Uruchamianie wskazanego programu z pulpitu ATOS-a (dziś: `#Z` w INF).
+4. Kolor (ST low/medium) — dziś tylko mono 640x400.
+5. `port/patches/0001-machine-atos.patch` do odświeżenia.

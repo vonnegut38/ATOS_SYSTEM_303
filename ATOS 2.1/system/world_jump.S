@@ -114,6 +114,18 @@ world_run_slice:
 world_timer_c:
         movem.l %d0-%d7/%a0-%a6,-(%sp)
         bclr    #5,0xfffffa11
+        tst.l   g_world_in_host_call
+        beq.s   3f
+        /* The world is inside a kernel service (its disk): no switch now.  The
+           kernel's tick work still runs; the world catches the tick up later. */
+        jsr     world_tick_isr
+        addq.l  #1,kernel_timer_ticks
+        move.l  #4,-(%sp)
+        jsr     irq_dispatch
+        addq.l  #4,%sp
+        movem.l (%sp)+,%d0-%d7/%a0-%a6
+        rte
+3:
         jsr     world_tick_isr
         move.l  %usp,%a0
         move.l  %a0,world_saved_usp

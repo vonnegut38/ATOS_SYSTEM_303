@@ -843,6 +843,12 @@ void biosmain(void)
      */
     if (FIRST_BOOT)
         bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
+#ifdef MACHINE_ATOS_WINDOW
+    /* The world's sysvars start as a copy of ATOS's page 0, so FIRST_BOOT and
+       the inherited _bootdev say nothing about the world.  Its boot drive is
+       the host disk (C:) whenever there is one. */
+    bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
+#endif
 
 #if INITINFO_DURATION == 0
     show_initinfo = FALSE;
@@ -866,6 +872,13 @@ void biosmain(void)
         bootflags |= BOOTFLAG_SKIP_AUTO_ACC;
 
     KDEBUG(("bootflags = 0x%02x\n", bootflags));
+#ifdef MACHINE_ATOS_WINDOW
+    /* Diagnostics for the host: what the world decided about booting. */
+    *(volatile ULONG *)0x03F00410UL = ((ULONG)bootflags << 24) | ((ULONG)shiftbits << 16) | (UWORD)bootdev;
+    /* Ctrl/Alt held on the HOST (or garbage in the inherited shift state) must
+       not make the world skip AUTO, accessories and EMUDESK.INF. */
+    bootflags &= (UBYTE)~(BOOTFLAG_SKIP_AUTO_ACC | BOOTFLAG_SKIP_HDD_BOOT);
+#endif
 
     /* boot eventually from a block device (floppy or harddisk) */
     blkdev_boot();

@@ -156,8 +156,25 @@ static void kprintf_outc_coldfire_rs232(int c)
 }
 #endif
 
+#ifdef ATOS_KLOG
+/* Bring-up log of the windowed world: KDEBUG text goes to a ring in the
+   world's reserved TT window, where the host debugger can dump it. */
+#define ATOS_KLOG_BASE 0x03F10000UL
+#define ATOS_KLOG_SIZE 0x0000FFF0UL
+static void atos_klog_outc(int c)
+{
+    volatile ULONG *pos = (volatile ULONG *)(ATOS_KLOG_BASE + ATOS_KLOG_SIZE);
+    volatile char *buf = (volatile char *)ATOS_KLOG_BASE;
+    buf[*pos % ATOS_KLOG_SIZE] = (char)c;
+    ++*pos;
+}
+#endif
+
 static int vkprintf(const char *fmt, va_list ap)
 {
+#ifdef ATOS_KLOG
+    return doprintf(atos_klog_outc, fmt, ap);
+#endif
 #if CONSOLE_DEBUG_PRINT
     if (boot_status&CHARDEV_AVAILABLE) {    /* no console, no message */
         int rc;

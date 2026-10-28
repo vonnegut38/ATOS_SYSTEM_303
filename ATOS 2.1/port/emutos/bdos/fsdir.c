@@ -121,6 +121,9 @@
 */
 
 /* #define ENABLE_KDEBUG */
+#ifdef ATOS_KLOG
+#define ENABLE_KDEBUG
+#endif
 
 #include "emutos.h"
 #include "asm.h"
