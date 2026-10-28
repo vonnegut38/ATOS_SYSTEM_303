@@ -678,3 +678,32 @@ przestrzeń adresowa 24/32-bit, albo mapowanie ST/TT w tej konfiguracji.
 To jest dokładnie ten obszar, który analiza z 28.10 wskazuje jako następny
 (izolacja przez PMMU) — tyle że teraz wiemy, że problem jest **w widoczności
 zapisów**, a nie w „braku izolacji".
+
+
+## 26. Sonda PMMU z kodu świata zawiesza świat (2026-10-28)
+
+Próba odczytania `TC`/`TT0`/`TT1` **z kodu świata** (`util/atos_pmstate.S`,
+surowe opkody 68030 + `PMOVE`) kończy się brakiem odpowiedzi emulatora
+(`boot_stage = None`, wszystkie pola 0) — czyli świat dostaje wyjątek na
+`PMOVE` i nie dochodzi do swojego haltu.
+
+To jest wynik negatywny, ale pouczający: **świat nie potrafi wykonać
+`PMOVE`** w tej konfiguracji (build dla 68000, `PMOVE` na 68030 wymaga
+obsługi PMMU; bez niej = line-F). Sonda zostaje w kodzie pod
+`ATOS_PMSTATE_PROBE` (domyślnie wyłączona), żeby nie psuć buildów.
+
+**Wniosek:** pytanie „dlaczego zapisy świata w niski ST nie docierają" trzeba
+rozstrzygnąć z **drugiej strony** — z kodu ATOS-a (jądro też da się zbudować
+z plikiem `.cpu 68030`), a nie z kodu świata.
+
+## 27. Stan po sesji: co jest pewne
+
+| fakt | dowód |
+|---|---|
+| jądro startuje **raz** (brak restartu po skoku) | licznik w TT `0x03F00404` = 1 |
+| TT nie jest czyszczone | kontrola `0x03F00400` = `C0DEC0DE` |
+| zapisy świata w niski ST **nie docierają** | 6 adresów `0x1000–0x1F000` = 0 przy halcie w `machine_detect` |
+| to nie `memset`/`bzero` | ślad z filtrem przecięcia zakresu pusty |
+| świat wykonuje swój kod C | `boot_stage` 1 → 2 → 3 |
+| świat nie może wykonać `PMOVE` | §26 |
+| „świat czyści pamięć ATOS-a" | **NIEUDOWODNIONE** — kanarki nie były zapisywane tam, gdzie myślałem |

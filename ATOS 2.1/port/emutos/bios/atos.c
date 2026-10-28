@@ -160,6 +160,16 @@ void atos_machine_detect(void)
     *((volatile unsigned short *)0x1C000u) = 0xC8DEu;
     *((volatile unsigned short *)0x1F000u) = 0xC9DEu;
     *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
+    /* PMMU / address-space state as seen by the world's own code.  Stored in TT
+       because writes to low ST-RAM from the world do not land (measured). */
+    {
+        extern void atos_pmstate(void);
+        /* Collected in util/atos_pmstate.S, which carries an explicit .cpu
+           68030 (the rest of the world is assembled for the 68000). */
+#ifdef ATOS_PMSTATE_PROBE
+        atos_pmstate();	/* TC, VBR, SR, TT0, TT1 -> TT 0x03F00410.. */
+#endif
+    }
 #endif
 #ifdef MACHINE_ATOS_THREAD
 #endif

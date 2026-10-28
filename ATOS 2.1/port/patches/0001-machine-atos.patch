@@ -369,7 +369,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,387 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -532,6 +532,16 @@
 +    *((volatile unsigned short *)0x1C000u) = 0xC8DEu;
 +    *((volatile unsigned short *)0x1F000u) = 0xC9DEu;
 +    *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
++    /* PMMU / address-space state as seen by the world's own code.  Stored in TT
++       because writes to low ST-RAM from the world do not land (measured). */
++    {
++        extern void atos_pmstate(void);
++        /* Collected in util/atos_pmstate.S, which carries an explicit .cpu
++           68030 (the rest of the world is assembled for the 68000). */
++#ifdef ATOS_PMSTATE_PROBE
++        atos_pmstate();	/* TC, VBR, SR, TT0, TT1 -> TT 0x03F00410.. */
++#endif
++    }
 +#endif
 +#ifdef MACHINE_ATOS_THREAD
 +#endif
@@ -982,7 +992,31 @@
  #endif
 --- a/bios/memory.S
 +++ b/bios/memory.S
-@@ -199,6 +199,19 @@
+@@ -166,9 +166,22 @@
+         jne     memory_reused           // yes -> skip memctrl init
+ #endif
+ 
+-#if CONF_WITH_ST_MMU
++#if CONF_WITH_ST_MMU && !defined(MACHINE_ATOS)
+         move.b  d6, 0xffff8001.w        // write old valid config to controller
+ #endif
++#ifdef MACHINE_ATOS
++        /*
++         * RAM-resident world (TARGET_PRG): memconf below is not compiled at all,
++         * so THIS is the only place that touches the memory controller.  d6 is
++         * the byte at memctrl (0x424) of the page 0 the world inherited from
++         * ATOS, which ATOS never sets as a TOS would.  Writing it to $ffff8001
++         * reprograms the ST bank layout under a running host: CPU accesses to
++         * ST-RAM get translated to other physical addresses (ATOS's data and
++         * the world's own low area alike), while TT-RAM is unaffected.  The
++         * controller belongs to ATOS; the world only records a fake value.
++         */
++        moveq   #0,d6                   // fake memctrl, hardware untouched
++#endif
+ 
+ memory_reused:
+ #if CONF_DETECT_FIRST_BOOT_WITHOUT_MEMCONF
+@@ -199,6 +212,19 @@
  //   d3.l: old _ramvalid (#if CONF_WITH_TTRAM)
  //   a3.l: old _ramtop (#if CONF_WITH_TTRAM)
  memconf:
@@ -1276,10 +1310,36 @@
               parport.c screen.c serport.c sound.c videl.c vt52.c xhdi.c \
               pmmu030.c 68040_pmmu.S \
 -             amiga.c amiga2.S spi_vamp.c \
-+             amiga.c amiga2.S spi_vamp.c atos.c atos_selfhost.c atos_selfdisk.c atos_selftick.S \
++             amiga.c amiga2.S spi_vamp.c atos.c atos_pmstate.S atos_selfhost.c atos_selfdisk.c atos_selftick.S \
               lisa.c lisa2.S \
               delay.c delayasm.S sd.c memory2.c bootparams.c scsi.c nova.c \
               dsp.c dsp2.S \
+--- a/util/atos_pmstate.S
++++ b/util/atos_pmstate.S
+@@ -0,0 +1,23 @@
++/*
++ * atos_pmstate.S - diagnostic: record the 68030 PMMU state as the world sees it
++ *
++ * EmuTOS encodes the 68030 control-register accesses as raw opcodes (see
++ * include/asmdefs.h) because the assembler targets the 68000 by default; the
++ * same approach is used here.  Results go to fixed TT-RAM addresses, because
++ * writes to low ST-RAM from the world do not land (measured).
++ *
++ *   0x03F00410 = TC   0x03F00414 = VBR   0x03F00418 = SR
++ *   0x03F0041c = TT0  0x03F00420 = TT1
++ */
++        .cpu 68030
++        .text
++        .globl  _atos_pmstate
++_atos_pmstate:
++        .dc.l   0xf0394200,0x03F00410   /* pmove %tc,(0x03F00410).l */
++        .dc.l   0x4e7b0801              /* movec %vbr,%d0 */
++        move.l  %d0,0x03F00414
++        move.w  %sr,%d0
++        move.l  %d0,0x03F00418
++        .dc.l   0xf0394c00,0x03F0041c   /* pmove %tt0,(0x03F0041c).l */
++        .dc.l   0xf0394e00,0x03F00420   /* pmove %tt1,(0x03F00420).l */
++        rts
 --- a/util/memset.S
 +++ b/util/memset.S
 @@ -59,6 +59,50 @@

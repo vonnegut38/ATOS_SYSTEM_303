@@ -166,8 +166,21 @@ memchk:
         jne     memory_reused           // yes -> skip memctrl init
 #endif
 
-#if CONF_WITH_ST_MMU
+#if CONF_WITH_ST_MMU && !defined(MACHINE_ATOS)
         move.b  d6, 0xffff8001.w        // write old valid config to controller
+#endif
+#ifdef MACHINE_ATOS
+        /*
+         * RAM-resident world (TARGET_PRG): memconf below is not compiled at all,
+         * so THIS is the only place that touches the memory controller.  d6 is
+         * the byte at memctrl (0x424) of the page 0 the world inherited from
+         * ATOS, which ATOS never sets as a TOS would.  Writing it to $ffff8001
+         * reprograms the ST bank layout under a running host: CPU accesses to
+         * ST-RAM get translated to other physical addresses (ATOS's data and
+         * the world's own low area alike), while TT-RAM is unaffected.  The
+         * controller belongs to ATOS; the world only records a fake value.
+         */
+        moveq   #0,d6                   // fake memctrl, hardware untouched
 #endif
 
 memory_reused:
