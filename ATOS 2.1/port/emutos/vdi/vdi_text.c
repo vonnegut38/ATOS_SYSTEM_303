@@ -18,6 +18,7 @@
 #include "vdistub.h"
 #include "lineavars.h"
 #include "biosext.h"
+#include "tosvars.h"
 
 
 /*
@@ -1315,6 +1316,22 @@ void vdi_vst_load_fonts(Vwk * vwk)
     vwk->scrtchp = (WORD *) ULONG_AT(&control[7]);
 
     first_font = (Fonthead *) ULONG_AT(&control[10]);
+#ifdef MACHINE_ATOS
+    /*
+     * Without GDOS nobody fills CONTRL[7-11]: a program that calls
+     * vst_load_fonts() unconditionally passes garbage (Papillon 3.04: a font
+     * pointer of 0x6104487A, bus error on a 32-bit bus).  TOS without GDOS
+     * simply reports no fonts; do the same for any pointer outside RAM.
+     */
+    {
+        ULONG p = (ULONG)first_font;
+        if ((p & 1) || p == 0 ||
+            (p >= (ULONG)phystop && !(ramvalid == RAMVALID_MAGIC && p >= 0x01000000UL && p < (ULONG)ramtop))) {
+            INTOUT[0] = 0;
+            return;
+        }
+    }
+#endif
     vwk->loaded_fonts = first_font;
 
     /* Find out how many distinct font id numbers have just been linked in. */

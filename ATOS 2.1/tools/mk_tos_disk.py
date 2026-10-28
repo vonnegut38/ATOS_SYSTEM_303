@@ -14,14 +14,16 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from create_ahdi_fat16_image import format_volume, write_sector, SECTOR  # noqa: E402
 
-TOTAL = 24576          # 12 MiB data partition ("GEM": < 16 MiB, 512-byte sectors)
+TOTAL = 65000          # ~31.7 MiB partition: 512-byte sectors, 16-bit sector count
 SPC = 2
 
 ap = argparse.ArgumentParser()
 ap.add_argument("image", type=pathlib.Path)
 ap.add_argument("files", nargs="*", type=pathlib.Path)
 ap.add_argument("--auto", nargs="*", type=pathlib.Path, default=[])
-ap.add_argument("--autorun", help="8.3 name of a root file the desktop starts (EMUDESK.INF #Z)")
+ap.add_argument("--autorun", help="path on C: the desktop starts (EMUDESK.INF #Z), e.g. KOBOLD\\KOBOLD35.PRG")
+ap.add_argument("--tree", action="append", default=[], metavar="DIR=HOSTDIR",
+                help="copy a whole host directory tree to C:\\DIR (install_tree.py)")
 a = ap.parse_args()
 
 start = 1
@@ -54,7 +56,7 @@ def put(path, extra):
                    check=True, stdout=subprocess.DEVNULL)
 
 if a.autorun:
-    name = a.autorun.upper()
+    name = a.autorun.upper().replace("/", "\\")
     gem = "00" if name.endswith((".TOS", ".TTP")) else "01"
     inf = ("#R 02\r\n"
            "#Z %s C:\\%s@\r\n"
@@ -73,4 +75,8 @@ for f in a.files:
     put(f, ["--root", "--data"])
 for f in a.auto:
     put(f, ["--directory", "AUTO"])
+for t in a.tree:
+    d, _, host = t.partition("=")
+    subprocess.run([sys.executable, str(HERE / "install_tree.py"), str(a.image), "\\" + d.upper(), host],
+                   check=True, stdout=subprocess.DEVNULL)
 print("created %s: C: %d KiB, %d files, %d in AUTO" % (a.image, TOTAL // 2, len(a.files), len(a.auto)))

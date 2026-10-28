@@ -99,4 +99,22 @@ PY
   echo "--- probe ($v) ---"; grep -E "screen @|ATOS screen" "$WORK/bp-$v.result.txt"
   sed -n '/== memory/,/== registers/p;/== trace/,/first 40/p;/== registers (log.out)/,$p' "$WORK/bp-$v.result.txt" | grep -v "first 40"
 done
+# ---- TOS program matrix: work/.programs = tag|DIR=host-dir (relative to
+# Deepseek_test)|autorun path on C:.  Reuses bp-full.img (current build).
+if [ -f "$WORK/.programs" ] && [ -f "$WORK/bp-full.img" ]; then
+  echo; echo "######## TOS programs"
+  B="$TMPB/progs"; mkdir -p "$B"
+  while IFS='|' read -r tag tree auto; do
+    [ -z "$tag" ] && continue
+    IMG="$WORK/bp-prog.img"
+    cp -c "$WORK/bp-full.img" "$IMG" 2>/dev/null || cp "$WORK/bp-full.img" "$IMG"
+    d=${tree%%=*}; h=${tree#*=}
+    python3 "$P/tools/mk_tos_disk.py" "$B/TOSDISK.IMG" "$B/../full/SYSINFO.PRG" --tree "$d=$P/../$h" --autorun "$auto" > "$WORK/prog-$tag.disk.log" 2>&1 \
+      || { echo "$tag: disk FAILED"; tail -3 "$WORK/prog-$tag.disk.log"; continue; }
+    python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/TOSDISK.IMG" --data > /dev/null
+    KSYMS="$KSYMS" KTICKS="$KTICKS" PROBE_TAG="prog-$tag" python3 "$WORK/probe_mmuconf.py" "$IMG" > /dev/null 2>&1
+    echo "--- $tag ($auto): $(grep -c . "$WORK/prog-$tag.disk.log") disk lines"
+    grep -E "screen @|ATOS screen:|world_trap_seen|g_world_disk_errors" "$WORK/prog-$tag.result.txt" | tail -4
+  done < "$WORK/.programs"
+fi
 echo; echo "Gotowe. Podsumowanie: $SUM"

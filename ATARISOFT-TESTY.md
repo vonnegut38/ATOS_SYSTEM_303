@@ -461,3 +461,20 @@ Pierwszy argument `Mshrink` jest **WORD** (EmuTOS `xsetblk(int n, void *blk,
 long len)`, tablica dispatchu: 5 słów = 10 bajtów), a nie LONG. Test, który
 pchał trzy LONGi, dostawał `EIMBA (-40)` dla poprawnego bloku — to nie był błąd
 warstwy.
+
+## 2026-10-28: te same programy w ŚWIECIE TOS (EmuTOS w oknie ATOS-a)
+
+Metoda: `ATOS 2.1/work/build-and-probe.command` (wariant `full` + macierz
+`work/programs.lst`): program z całym drzewem katalogów na dysku C: świata
+(`tools/mk_tos_disk.py --tree`), start przez `EMUDESK.INF #Z`, zrzut ekranu
+świata po ~50 s.  Konfiguracja: Mega ST + TF536 + 64 MB TT + ET4000, świat
+mono 640x400.
+
+| program | wynik w świecie | uwagi |
+|---|---|---|
+| SysInfo 8.36 | ✅ działa, klawiatura działa (spacja → menu) | |
+| **Kobold 3.5** | ✅ **działa** — pełne okno, oba panele, C: widoczny | w personie: dzielenie przez zero |
+| **Papillon 3.04** | ✅ startuje → pyta „Kein NVDI5 vorhanden… Trotzdem starten?” | wcześniej Panic: bus error w `vst_load_fonts` — **naprawione** w VDI świata (śmieciowy wskaźnik fontu bez GDOS → „0 fontów”, jak TOS) |
+| **PixArt 4.52** | ✅ startuje, pasek menu PixArt4 File/Edit/Window/Modules/Options | |
+| **Papyrus X** | ✅ startuje → komunikat „not correctly installed — register with PAP_KEY.PRG” | to zachowanie programu (rejestracja), nie błąd |
+| Stardust | ❌ „Min RAM for this is 2MB.” | świat ma ~1,8 MB wolnego ST; gra i tak wymaga STE (DMA sound, rastry) → kandydat do trybu wyłącznego |
