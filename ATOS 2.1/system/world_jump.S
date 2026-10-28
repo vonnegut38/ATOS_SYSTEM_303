@@ -12,19 +12,34 @@
         .globl  world_jump
 world_jump:
         move.l  4(%sp),%a0              /* entry point */
+        /* Record the state AT the jump, in RAM: breakpoints in this harness do
+           not stop reliably at this instruction, and a fault here is exactly
+           what we need to explain. */
+        move.l  %a0,world_jump_log+0
+        move.l  %sp,world_jump_log+4
+        move.w  %sr,world_jump_log+8
+        move.l  8(%sp),world_jump_log+10
         /*
-         * No stack switch here.  `movea.l %a1,%sp` was where the exception
-         * appeared (the jsr after it was never executed - measured with a trace
-         * breakpoint), and the world sets its own stack in its second
-         * instruction (`lea _stktop,sp`), so switching here buys nothing and
-         * costs a fault path.
-         *
-         * Level 6 must stay open: the world's VBL/Timer handlers drive its
-         * clock and wake its `stop #0x2000`.
+         * Interrupts stay MASKED across the jump.  Opening level 6 here (0x2000
+         * did) let an ATOS interrupt fire in the window before the world
+         * installs its own handlers, and the transfer itself died - measured:
+         * even a `jsr` to kernel code (world_probe) never executed.  The world
+         * sets its own SR (0x2700) in its first instructions and opens
+         * interrupts when it is ready, so nothing is lost.
          */
-        move.w  #0x2000,%sr
+        move.w  #0x2700,%sr
         jsr     (%a0)                   /* never returns */
 1:      bra.s   1b
+
+/*
+ * world_probe - a kernel-resident jump target, for one experiment:
+ * if `jsr` reaches it, the jump mechanism is fine and the failure is in
+ * executing from TT-RAM.
+ */
+        .globl  world_probe
+world_probe:
+        move.w  #0xbeef,0x3f18.w
+2:      bra.s   2b
 
 /*
  * world_trap - every exception vector while the world owns the machine
