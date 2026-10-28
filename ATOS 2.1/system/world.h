@@ -11,6 +11,8 @@
 int world_load(const char *name);
 /* Hand the machine over to the loaded world (no return path yet). */
 int world_enter(void);
+/* 50 Hz tick forwarded from ATOS Timer C (interrupt context). */
+void world_tick_isr(void);
 
 extern volatile uint32_t g_world_load_stage;   /* 0 idle, 1 table, 2 image, 3 ready */
 extern volatile uint32_t g_world_entry;

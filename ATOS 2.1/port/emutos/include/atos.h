@@ -73,6 +73,12 @@ typedef struct atos_host {
     ULONG vdi_calls;            /* VDI dispatches */
     ULONG vdi_opcode;           /* last VDI opcode */
     ULONG aes_calls;            /* AES dispatches */
+    /* The world publishes its tick consumer here at init; the host calls it in
+       the world's own context (the world is the only running context once it
+       owns the machine).  Needed because the hardware VBL cannot be relied on:
+       with the ATOS video card active no ST vertical blank reaches the CPU -
+       measured, _hz_200 stayed at 0 and the world sat in `stop #0x2300`. */
+    void (*consume_ticks)(void);
 } atos_host_t;
 
 /*

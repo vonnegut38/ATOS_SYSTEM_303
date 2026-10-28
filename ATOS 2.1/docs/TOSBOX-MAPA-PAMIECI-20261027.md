@@ -354,3 +354,32 @@ a kod świata nie wykonuje się w ogóle (breadcrumbs zera, `boot_stage=0`).
 **Wniosek na teraz:** przejęcie maszyny dochodzi do ostatniej instrukcji
 (`jsr`), a świat nie wykonuje ani jednej instrukcji. Wszystko przed skokiem
 (loader, tablica, strona 0, wektory) jest sprawdzone i działa.
+
+
+## 14. Świat działa jako wątek — i co go blokuje (2026-10-27)
+
+Po poprawce z maską przerwań przy skoku świat **wykonuje swój kod**:
+
+| czas | `boot_stage` | co to znaczy |
+|---|---|---|
+| 10 s | 0 | jeszcze przed przejęciem |
+| 25 s | **2** | `atos_screen_init_mode()` wykonany |
+| 45 s | **3** | `atos_screen_init_address()` wykonany |
+
+Dodatkowo znaleziony i naprawiony błąd: nasza gałąź `MACHINE_ATOS` w
+`screen_init_mode` **nie instalowała `VEC_VBL`/`VEC_HBL`** (prawdziwa wersja to
+robi), więc świat stawał tuż po niej, w pętli `vsync` (`boot_stage` stał na 2).
+
+**Co blokuje dalszy ruch:** `_hz_200 = 0`, `ticks_taken = 0`, a CPU siedzi w
+`stop #0x2300` — świat czeka na pionowy blank, którego **nie ma**: przy
+aktywnej karcie ATOS-a (VOFA) żaden VBL ST nie dochodzi do CPU (zmierzone).
+
+Zrobione w tę stronę (gotowe, ale jeszcze nieużywane):
+- tablica hosta ma pole `consume_ticks` (świat publikuje `atos_ticks_consume`),
+- ISR Timer C ATOS-a woła `world_tick_isr()`: `pending_ticks++` → `consume_ticks()`.
+
+**Dlaczego nie działa:** świat zbudowany z **pełnym wsparciem Atari** sam
+robi `mfp_init()` i instaluje własne handlery Timer C/VBL — więc przejmuje MFP
+i ISR ATOS-a przestaje być wołany. Potrzebny jest build pośredni: tyle wsparcia
+Atari, żeby wystartował, ale **bez** przejmowania MFP/VBL/IKBD — wtedy zegar
+przychodzi z ATOS-a przez `pending_ticks`.

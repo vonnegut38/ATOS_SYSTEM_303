@@ -29,6 +29,7 @@
 #endif
 #include <stdarg.h>
 #include "doprintf.h"
+#include "vectors.h"
 
 /* _vbclock has no C declaration in EmuTOS (only the asm uses it): the TOS
    sysvar lives in bios/lineavars.S. */
@@ -69,7 +70,19 @@ void atos_screen_init_mode(void)
 #ifdef ATOS_SELFTEST
     atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
 #endif
-    vblsem = 0;			/* VBL queue enabled; the tick pump drives it */
+    vblsem = 0;			/* VBL queue enabled */
+#ifdef MACHINE_ATOS_THREAD
+    /*
+     * The real screen_init_mode() also installs the VBL/HBL handlers; the ATOS
+     * branch returned before that, so the world had no vertical blank and its
+     * 200 Hz clock never advanced - it stopped right after this function,
+     * inside a vsync loop (boot_stage stayed at 2).  When the world owns the
+     * machine these are exactly the vectors EmuTOS expects.
+     */
+    VEC_VBL = int_vbl;
+    VEC_HBL = int_hbl;
+    atos_host->consume_ticks = atos_ticks_consume;
+#endif
     V_REZ_HZ = (UWORD)atos_host->hz_rez;
     V_REZ_VT = (UWORD)atos_host->vt_rez;
     v_planes = (UWORD)atos_host->planes;
@@ -84,6 +97,7 @@ void atos_screen_init_mode(void)
 void atos_screen_init_address(void)
 {
     ATOS_THREAD_MARK(0x3F14u, 0xA713u);	/* screen_init_address entered */
+    atos_host->boot_stage = 3;		/* framebuffer set up */
 #ifdef ATOS_SELFTEST
     atos_mark(2, 0x41544f33ul);		/* "ATO3": screen_init_address */
 #endif

@@ -72,6 +72,7 @@ typedef struct {
     volatile uint32_t boot_stage;
     volatile uint32_t ticks_taken;
     volatile uint32_t vdi_calls, vdi_opcode, aes_calls;
+    void (*consume_ticks)(void);
 } world_host_t;
 
 /* Diagnostics readable from a test (and from the BIOS symbol table). */
@@ -84,6 +85,8 @@ volatile uint32_t g_world_st_largest;    /* largest free ST block when asked */
 /* SP + first five frame words recorded by world_trap (system/world_jump.S). */
 volatile uint32_t world_trap_frame[6];
 volatile uint32_t world_trap_seen;
+/* entry, SP, SR and the second argument recorded by world_jump. */
+volatile uint32_t world_jump_log[4];
 /* TT-RAM available to the world, set by the kernel before world_load(). */
 volatile uint32_t g_world_tt_bytes;
 
@@ -139,6 +142,7 @@ static uint8_t atos_page0[0x800] __attribute__((aligned(4)));
 
 extern void world_jump(void *entry, void *stack);
 extern void world_trap(void);
+extern void world_probe(void);
 
 /*
  * world_enter - hand the machine over to the world.
@@ -147,6 +151,26 @@ extern void world_trap(void);
  * there and there is no way back yet.  The stack is the top of the world's TT
  * image, which the link guarantees to be inside its own block.
  */
+/*
+ * world_tick_isr - 50 Hz tick from ATOS's Timer C, forwarded to the world.
+ *
+ * Runs in interrupt context, so it only bumps the counter and calls the world's
+ * consumer: the world is the only running context once it owns the machine, and
+ * its own handlers (VBL queue, etv_timer) have to run for its clock to advance.
+ * The hardware VBL cannot be used for this - with the ATOS video card active no
+ * ST vertical blank reaches the CPU (measured: _hz_200 stayed 0).
+ */
+void world_tick_isr(void)
+{
+    world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
+
+    if (g_world_load_stage != 3u)
+        return;
+    ++t->pending_ticks;
+    if (t->consume_ticks != 0)
+        t->consume_ticks();
+}
+
 int world_enter(void)
 {
     uint32_t i;
@@ -199,8 +223,13 @@ int world_enter(void)
             vec[i] = (uint32_t)(uintptr_t)world_trap;
     }
 
+#ifdef WORLD_PROBE_KERNEL
+    world_jump((void *)(uintptr_t)world_probe,
+               (void *)(uintptr_t)WORLD_TEXT_ADDR);	/* experiment: kernel target */
+#else
     world_jump((void *)(uintptr_t)g_world_entry,
                (void *)(uintptr_t)(WORLD_TEXT_ADDR + g_world_image_size - 16u));
+#endif
     return 0;				/* not reached */
 }
 

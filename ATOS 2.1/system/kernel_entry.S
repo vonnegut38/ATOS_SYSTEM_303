@@ -344,6 +344,7 @@ kernel_timer_c:
 #endif
     movem.l %d0-%d7/%a0-%a6,-(%sp)
     addq.l #1,kernel_timer_ticks
+    jsr     world_tick_isr          /* forward the tick to the TOS world, if any */
     /* v10: central IRQ layer (IRQ_SRC_MFP_C = 4). */
     move.l  #4,-(%sp)
     jsr     irq_dispatch
