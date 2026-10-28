@@ -408,3 +408,24 @@ mimo `membot = st_base`. To jest teraz główny trop: trzeba znaleźć, kto pisz
 w `0x7E000–0x80000` (kandydaci: test pamięci `meminit`, czyszczenie ekranu pod
 `v_bas_ad`, `Mxalloc`), bo dopóki świat dotyka pamięci jądra, żadna izolacja
 nie jest prawdziwa.
+
+
+## 16. Bufor ekranu w puli świata + korekta wcześniejszego wniosku
+
+**Naprawione:** bufor ekranu świata leżał w BSS **jądra** (`0x7ED00`), czyli
+świat pisał i czyścił 32 KB pamięci jądra. Teraz ekran jest w **puli ST
+świata**: `screen = st_pool + 0`, a `membot = st_pool + 0x8000`, więc świat nie
+odda własnego framebuffera jako wolnej pamięci. Zmierzone: `screen = 0x85500`
+(w puli), `boot_stage = 3` nadal osiągane.
+
+**Korekta wcześniejszego odczytu (ważna):** twierdziłem, że „świat zeruje
+pamięć jądra". Test ze znacznikiem `0x5A5A` w `0x7E000–0x80000` **przed skokiem**
+pokazał, że po 20 s wzorzec jest **nietknięty** — świat *nie* czyści tej
+pamięci. Wcześniejsze zera w diagnostyce (`stage/entry/tt_bytes`) nie są więc
+skutkiem czyszczenia.
+
+**Otwarta sprzeczność do wyjaśnienia:** te same zmienne czytają `3/0x3000830`
+bez markera, a `0/0` po przejęciu, mimo że obszar nie jest nadpisywany.
+Najbardziej prawdopodobne: `world_load()` jest wołany **drugi raz** (hook po
+starcie pulpitu) i zeruje `stage/reason/entry` na wejściu, po czym kończy się
+wcześniej. Do sprawdzenia licznikiem wywołań, nie kolejną hipotezą.

@@ -53,7 +53,12 @@
    second bookkeeper.  Allocated lazily, once. */
 #define WORLD_ST_POOL_SIZE (2u * 1024u * 1024u)
 static uint8_t *world_st_pool;
-static uint8_t world_screen[640u * 400u / 8u] __attribute__((aligned(256)));
+/* The world's screen lives INSIDE its own ST pool.  Keeping it in the kernel's
+   BSS (as before) meant the world wrote and cleared 32 KB at 0x7ED00, which is
+   kernel memory: after the handover every kernel diagnostic read back as zero -
+   measured.  Pool layout: [0x0000 screen][0x8000 .. free for the world]. */
+#define WORLD_SCREEN_BYTES   32000u
+#define WORLD_SCREEN_RESERVE 0x8000u	/* screen + alignment, excluded from membot */
 
 /* Mirror of the layout in port/emutos/include/atos.h (version 2).  Kept as a
    plain struct of 32-bit fields: no shorts, no enums - the -mshort world and
@@ -113,9 +118,11 @@ static void world_table_build(void)
 
     t->version = 2;
     t->hz_rez = 640; t->vt_rez = 400; t->planes = 1;
-    t->screen = world_screen;
-    t->st_base = (uint32_t)(uintptr_t)(world_st_pool ? world_st_pool : world_screen);
-    t->st_size = world_st_pool ? WORLD_ST_POOL_SIZE : sizeof world_screen;
+    t->screen = (uint8_t *)(uintptr_t)(world_st_pool ? world_st_pool : 0);
+    /* membot starts after the screen: the world must not hand its own
+       framebuffer out as free memory. */
+    t->st_base = (uint32_t)(uintptr_t)(world_st_pool + WORLD_SCREEN_RESERVE);
+    t->st_size = WORLD_ST_POOL_SIZE - WORLD_SCREEN_RESERVE;
     t->tt_base = WORLD_IMAGE_ADDR;
     t->tt_size = 0;                       /* filled in once the size is known */
     t->flush = world_flush;
