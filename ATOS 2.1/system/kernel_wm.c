@@ -1071,7 +1071,7 @@ static int __attribute__((unused)) desk_click(int16_t mx,int16_t my)
 /* Odstep prawej grupy od krawedzi paska: bylo 4 px i ikona "dotykala" ramki. */
 #define DOCK_RIGHT_PAD 10
 #define DOCK_MAX_SHORT 8u
-#define DOCK_MAX_RUN 5u
+#define DOCK_MAX_RUN 8u
 #define DOCK_LABEL_MAX 12u
 #define DOCK_PART_NONE 0xFFu
 #define DOCK_PART_RUN 0x40u
@@ -1472,10 +1472,15 @@ static void dock_run_add(unsigned win)
     hidden=(uint8_t)((wm.win[win].flags&8u)!=0u);
     if(hidden)++dock_hidden_any;
     icon=-1;name[0]=0;label=0;si=-1;
+    {unsigned k;for(k=0;k<dock_run_count;++k)if(dock_run[k].pid==pid)return;}  /* jedna ikona na program */
     if(pid==(uint32_t)TOS_ASYNC_PID){
         icon=(int)ICON_TOS_PRG;
         label=wm.win[win].title[0]?wm.win[win].title:"TOS";
         si=dock_short_for_tos();
+    }else if(pid==0x7fff0002u){          /* program TOS w swiecie (system/world.c) */
+        icon=(int)ICON_TOS_PRG;
+        label=wm.win[win].title[0]?wm.win[win].title:"TOS";
+        si=-1;
     }else{
         (void)kernel_user_pid_name(pid,name);
         icon=dock_catalog_icon_name(name);
@@ -1486,7 +1491,9 @@ static void dock_run_add(unsigned win)
         /* Aplikacja ma skrot po lewej: znaczek [>] na TYM skrocie, bez
            duplikatu po prawej. */
         if(!dock_short_running[si]){dock_short_running[si]=1u;++dock_left_running;}
-        return;
+        /* Duzy dock (jak macOS): po prawej, za kreska, sa WSZYSTKIE
+           uruchomione programy; skrot po lewej dostaje tylko kropke. */
+        if(!dock_big)return;
     }
     if(dock_run_count>=DOCK_MAX_RUN)return;
     {dock_run_t *e=&dock_run[dock_run_count];
@@ -1524,6 +1531,16 @@ static void dock_badge_draw(wm_fb_t *d,int16_t x,int16_t y)
             r=(wm_rect_t){(int16_t)(x+DOCK_ICON-6+(int16_t)col),(int16_t)(y+1+(int16_t)row),1,1};
             wm_fill_rect(d,&r,WM_PAPER);
         }
+}
+/* Kropka pod ikona (jak macOS): program dziala.  Pusta w srodku = okno
+   zwiniete do paska (klik je przywraca). */
+static void dock_dot_draw(wm_fb_t *d,const wm_rect_t *s,int minimized)
+{
+    wm_rect_t r;
+    int16_t cx=(int16_t)(s->x+s->w/2),y=(int16_t)(s->y+s->h-6);
+    r=(wm_rect_t){(int16_t)(cx-2),y,5,3};wm_fill_rect(d,&r,WM_INK);
+    r=(wm_rect_t){(int16_t)(cx-1),(int16_t)(y-1),3,5};wm_fill_rect(d,&r,WM_INK);
+    if(minimized){r=(wm_rect_t){(int16_t)(cx-1),y,3,3};wm_fill_rect(d,&r,(uint8_t)(kgfx_theme_ramp_base()+1u));}
 }
 /* 0 = przelacznik (hamburger / cale zwinniete pudelko), 1.. = skrot,
    DOCK_PART_NONE = puste miejsce w pasku. */
@@ -1565,6 +1582,8 @@ static unsigned dock_state_sig(void)
         s=(s^(uint32_t)wm.win[i].pid)*16777619u;
         s=(s^(uint32_t)wm.win[i].flags)*16777619u;
     }
+    /* duzy dock podswietla AKTYWNY program: zmiana fokusu = przerysowanie */
+    if(dock_big)s=(s^kernel_gui_focus_pid())*16777619u;
     return s;
 }
 
@@ -1996,23 +2015,37 @@ static void dock_draw(void)
             dock_icon_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2),dock_short[i].icon);
             /* [>] na skrocie programu, ktory juz dziala (widoczny lub
                zminimalizowany) - klik przywroci okno, nie uruchomi kopii. */
-            if(dock_short_running[i])dock_badge_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2));
+            if(dock_short_running[i]){
+                if(dock_big&&wm_bpp==8u)dock_dot_draw(&d,&s,0);
+                else dock_badge_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2));
+            }
         }
         /* Separator lewa/prawa: cienka kreska w przerwie miedzy ostatnim
            skrotem a pierwsza ikona uruchomionej aplikacji (jesli jest miejsce). */
         if(dock_run_count){
-            int16_t rx=(int16_t)(r.x+r.w-4-(int)dock_run_count*DOCK_SLOT);
+            int16_t rx=(int16_t)(r.x+r.w-(dock_big?DOCK_RIGHT_PAD+1:4)-(int)dock_run_count*DOCK_SLOT);
             int16_t lx=(int16_t)(r.x+DOCK_HAMBURGER+2+(int)dock_short_count*DOCK_SLOT);
             if(rx>lx+3){
                 wm_rect_t sep;
-                sep.x=(int16_t)(rx-3);sep.y=(int16_t)(r.y+3);
-                sep.w=1;sep.h=(uint16_t)(r.h-6);
-                wm_fill_rect(&d,&sep,WM_INK);
+                sep.x=(int16_t)(rx-(dock_big?5:3));sep.y=(int16_t)(r.y+(dock_big?7:3));
+                sep.w=1;sep.h=(uint16_t)(r.h-(dock_big?14:6));
+                wm_fill_rect(&d,&sep,dock_big?3u:WM_INK);
             }
         }
         /* Prawa strona: aplikacje BEZ skrotu po lewej.  [>] = program dziala. */
         for(i=0;i<dock_run_count;++i){
             wm_rect_t s;dock_run_rect(i,&s);
+            if(dock_big&&wm_bpp==8u){
+                /* aktywny program: jasniejsza plytka; zwiniety: bez plytki */
+                if(hover==100+(int)i)wm_fill_rect(&d,&s,NC_BRIGHT);
+                else if(dock_run[i].pid==kernel_gui_focus_pid()&&!(wm.win[dock_run[i].win].flags&8u)){
+                    wm_rect_t t={(int16_t)(s.x+2),(int16_t)(s.y+3),(uint16_t)(s.w-4),(uint16_t)(s.h-6)};
+                    wm_fill_rect(&d,&t,(uint8_t)kgfx_theme_ramp_base());
+                }
+                dock_icon_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2-2),dock_run[i].icon);
+                dock_dot_draw(&d,&s,(wm.win[dock_run[i].win].flags&8u)!=0u);
+                continue;
+            }
             if(hover==100+(int)i&&wm_bpp==8u)wm_fill_rect(&d,&s,NC_BRIGHT);
             dock_icon_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2),dock_run[i].icon);
             dock_badge_draw(&d,(int16_t)(s.x+(DOCK_SLOT-DOCK_ICON)/2),(int16_t)(s.y+(s.h-DOCK_ICON)/2));

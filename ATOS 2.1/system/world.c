@@ -512,6 +512,7 @@ extern volatile uint32_t kernel_timer_ticks;
 volatile uint32_t g_world_presents;	/* diagnostics: frames pushed to the window */
 volatile uint32_t g_world_present_rows;	/* rows expanded in total */
 static uint8_t *world_surface;
+static char world_title[13] = "TOS";	/* tytul okna = nazwa programu (dock, pasek) */
 static uint32_t world_present_at;
 static uint32_t world_kill_at;			/* when the user closed the window */
 #define WORLD_KILL_GIVEUP 400u			/* ticks: then the window comes back */
@@ -565,7 +566,7 @@ void world_present(void)
         uint16_t sw = kvideo_mode_width();
         int16_t x = (int16_t)(sw > 640u ? (sw - 640u) / 2u : 0u);
         kernel_wm_set_window(WORLD_WM_PID, WORLD_WM_HANDLE, x, 40, 640, 400 + 16);
-        kernel_wm_set_title(WORLD_WM_PID, WORLD_WM_HANDLE, "TOS");
+        kernel_wm_set_title(WORLD_WM_PID, WORLD_WM_HANDLE, world_title);
         world_surface = kernel_wm_app_surface(WORLD_WM_PID, WORLD_WM_HANDLE);
         if (world_surface == 0)
             return;
@@ -1290,6 +1291,13 @@ int32_t world_request_run(const char *atos_path)
     for (n = 3, i = cut + 1; atos_path[i] && n < sizeof mb->path - 1; ++i)
         mb->path[n++] = (char)((atos_path[i] >= 'a' && atos_path[i] <= 'z') ? atos_path[i] - 32 : atos_path[i]);
     mb->path[n] = 0;
+    {   /* nazwa programu bez rozszerzenia: tytul okna i podpis w docku */
+        uint32_t k = 0, q;
+        for (q = 3; mb->path[q] && mb->path[q] != '.' && k < sizeof world_title - 1; ++q)
+            world_title[k++] = mb->path[q];
+        world_title[k] = 0;
+        if (!k) { world_title[0] = 'T'; world_title[1] = 'O'; world_title[2] = 'S'; world_title[3] = 0; }
+    }
     mb->tail[0] = 0; mb->tail[1] = 0;
     ++mb->seq;
     ++g_world_runs;
@@ -1308,12 +1316,18 @@ void world_test_autorun(void)
 {
     static int done;
     static uint32_t close_at;			/* 2nd line "CLOSE n": the user closes the window */
+    static uint32_t min_at;			/* 2nd line "MIN n": the user minimises it */
     uint32_t size = 0, n = 0, i; uint8_t attr = 0;
     char buf[96];
     if (close_at && (int32_t)(kernel_timer_ticks - close_at) >= 0) {
         close_at = 0;
         if (world_surface)
             kernel_wm_close_window(WORLD_WM_PID, WORLD_WM_HANDLE);
+    }
+    if (min_at && (int32_t)(kernel_timer_ticks - min_at) >= 0) {
+        extern uint32_t kdbg_test_minimize;
+        min_at = 0;
+        if (world_surface) kdbg_test_minimize = 1;	/* WM zwija wierzchnie okno */
     }
     if (done || !g_world_enabled || WORLD_MAILBOX_T->agent != WORLD_RUN_MAGIC)
         return;
@@ -1331,6 +1345,9 @@ void world_test_autorun(void)
         if (k + 6 < n && buf[k] == 'C' && buf[k + 1] == 'L' && buf[k + 4] == 'E') {
             for (k += 6; k < n && buf[k] >= '0' && buf[k] <= '9'; ++k) v = v * 10u + (uint32_t)(buf[k] - '0');
             if (v) close_at = kernel_timer_ticks + v;
+        } else if (k + 4 < n && buf[k] == 'M' && buf[k + 1] == 'I' && buf[k + 2] == 'N') {
+            for (k += 4; k < n && buf[k] >= '0' && buf[k] <= '9'; ++k) v = v * 10u + (uint32_t)(buf[k] - '0');
+            if (v) min_at = kernel_timer_ticks + v;	/* test: zwin okno do docka */
         }
     }
     (void)world_request_run(buf);
