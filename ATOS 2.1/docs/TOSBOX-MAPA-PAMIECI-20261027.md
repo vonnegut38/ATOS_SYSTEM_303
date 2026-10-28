@@ -507,3 +507,27 @@ Razem z §18 (brak trafień w `memset`/`bzero`) mamy dwa pewne fakty:
 
 **Następny krok:** kolejne kanarki dalej w starcie — koniec `bios_init`, inicj
 GEMDOS (`bdos`), AES — żeby zamknąć przedział do jednej funkcji.
+
+
+## 20. Rozszerzona drabinka: czyszczenie jest po `bmem_init` (2026-10-28)
+
+Kolejne kanarki (wszystkie po starcie `boot_stage = 3`):
+
+| gdzie | adres | wynik |
+|---|---|---|
+| `atos_screen_init_address` | `0x7E200` | 0 |
+| `bmem_init` | `0x7E300` | 0 |
+| wejście `bios_init` | `0x7E400` | 0 |
+
+Wszystkie zniknęły — czyli czyszczenie następuje **po `bmem_init`**, dalej
+w starcie (screen/pulpitu/AES), a nie w asemblerowym starcie ani w `bios_init`.
+
+**Uwaga metodologiczna:** ten wynik nie odróżnia „jednego późnego czyszczenia"
+od „wielu czyszczeń w trakcie startu" — każdy kanarek zapisany wcześniej zniknie
+w obu przypadkach. Do rozstrzygnięcia potrzebny kanarek zapisany **bardzo
+późno** (np. w AES, tuż przed pulpitem): jeśli przeżyje, czyszczenie jest
+jednorazowe i wcześniejsze; jeśli zniknie — czyszczeń jest wiele.
+
+**Następny krok:** kanarek w `aes_init`/`Gemdos()` + statyczne przeszukanie kodu
+świata pod kątem ręcznych pętli czyszczących (bo `memset`/`bzero` są wykluczone
+pomiarem z §18).

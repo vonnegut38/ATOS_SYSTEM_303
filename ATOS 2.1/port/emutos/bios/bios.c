@@ -823,6 +823,9 @@ void biosmain(void)
     BOOL show_initinfo;         /* TRUE if welcome screen must be displayed */
     ULONG shiftbits;
 
+#ifdef MACHINE_ATOS_THREAD
+    *((volatile unsigned short *)0x7E400u) = 0xC4DEu;	/* bios_init about to run */
+#endif
     bios_init();                /* Initialize the BIOS */
 
     /* Steem needs this to initialize its GEMDOS hard disk emulation.

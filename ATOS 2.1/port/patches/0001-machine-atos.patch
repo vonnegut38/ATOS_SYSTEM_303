@@ -714,7 +714,7 @@
      __asm__ volatile
      (
          "move.l  %0,a0\n\t"         /* a0 = ROM */
-@@ -805,8 +810,16 @@
+@@ -805,11 +810,22 @@
   * exec the user interface (shell or AES)
   */
  
@@ -731,6 +731,12 @@
      BOOL show_initinfo;         /* TRUE if welcome screen must be displayed */
      ULONG shiftbits;
  
++#ifdef MACHINE_ATOS_THREAD
++    *((volatile unsigned short *)0x7E400u) = 0xC4DEu;	/* bios_init about to run */
++#endif
+     bios_init();                /* Initialize the BIOS */
+ 
+     /* Steem needs this to initialize its GEMDOS hard disk emulation.
 --- a/bios/biosmem.c
 +++ b/bios/biosmem.c
 @@ -15,6 +15,9 @@
@@ -743,9 +749,15 @@
  #include "biosmem.h"
  #include "tosvars.h"
  #include "bios.h"
-@@ -63,6 +66,20 @@
+@@ -62,7 +65,26 @@
+     KDEBUG(("       stktop = %p\n", stktop));
      KDEBUG(("_end_os_stram = %p\n", _end_os_stram));
  
++#ifdef MACHINE_ATOS_THREAD
++    /* Canary: bmem_init has run.  Placed before the ST-RAM bounds are applied,
++       so it survives/burns independently of them. */
++    *((volatile unsigned short *)0x7E300u) = 0xC3DEu;
++#endif
      /* Start of available ST-RAM */
 +#ifdef MACHINE_ATOS
 +    /*
@@ -764,7 +776,7 @@
      end_os = _end_os_stram;
      membot = end_os;
      KDEBUG(("       membot = %p\n", membot));
-@@ -71,6 +88,7 @@
+@@ -71,6 +93,7 @@
      /* The screen buffer will be allocated later */
      memtop = phystop;
      KDEBUG(("       memtop = %p\n", memtop));
