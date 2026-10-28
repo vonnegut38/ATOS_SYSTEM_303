@@ -646,3 +646,35 @@ Właściwym narzędziem jest **izolacja PMMU** z analizy z 28.10: prywatne
 drzewo tłumaczenia dla świata sprawi, że każdy zapis poza jego pulę skończy
 się bus errorem **z dokładnym PC** — czyli wskaże sprawcę i jednocześnie
 naprawi własność pamięci.
+
+
+## 25. KLUCZOWE: świat NIE MOŻE pisać w niski ST — wszystkie kanarki były fikcją
+
+Eksperyment z **definitywnym zatrzymaniem** (`ATOS_STOP_AFTER_MACHINE_DETECT`:
+świat staje na końcu `atos_machine_detect`, `boot_stage = 1`):
+
+| adres | zapisany | odczyt |
+|---|---|---|
+| `0x01000` | `0xC5DE` | **0** |
+| `0x08000` | `0xC6DE` | `0x4153` („AS" — dane świata, nie mój zapis) |
+| `0x10000` | `0xC0DE` | **0** |
+| `0x18000` | `0xC7DE` | **0** |
+| `0x1C000` | `0xC8DE` | **0** |
+| `0x1F000` | `0xC9DE` | **0** |
+| TT `0x03F00400` | `0xC0DEC0DE` | **`C0DEC0DE` ✓** |
+
+Czyli: **zapisy świata w ST pod jądrem w ogóle nie docierają**, a TT działa.
+Świat stoi (halt w `machine_detect`), więc nikt tego nie „wymywa" — zapis
+po prostu nie ląduje tam, gdzie myślę.
+
+**To unieważnia CAŁĄ bisekcję §19–§24 jako miarę czyszczenia:** kanarki w ST
+były zerowe nie dlatego, że ktoś je czyścił, ale dlatego, że ich zapis nie
+trafiał pod wskazany adres. Hipoteza „świat czyści pamięć ATOS-a" **nie jest
+udowodniona** — nie ma dowodu, że świat cokolwiek tam pisze.
+
+**Nowe, właściwe pytanie:** dlaczego zapis do niskiego ST-RAM z kodu świata
+nie ląduje? Kandydaci: stan PMMU po `PMOVE` świata (Hatari z `--mmu on`),
+przestrzeń adresowa 24/32-bit, albo mapowanie ST/TT w tej konfiguracji.
+To jest dokładnie ten obszar, który analiza z 28.10 wskazuje jako następny
+(izolacja przez PMMU) — tyle że teraz wiemy, że problem jest **w widoczności
+zapisów**, a nie w „braku izolacji".

@@ -120,6 +120,15 @@ void atos_screen_init_address(void)
 #endif
     v_bas_ad = atos_host->screen;
     v_lin_wr = (UWORD)((atos_host->hz_rez / 8u) * atos_host->planes);
+#ifdef ATOS_STOP_AFTER_SCREEN_ADDR
+    /*
+     * Definitive stop for the memory-ownership experiment: the world halts HERE,
+     * so reading the canaries afterwards cannot mean "not written yet" - every
+     * stage up to this point has certainly run.
+     */
+    for (;;)
+        ;
+#endif
 }
 
 /*
@@ -144,7 +153,12 @@ void atos_machine_detect(void)
      * address, and the set of survivors after the run says which stage was the
      * last one before the memory was cleared.
      */
-    *((volatile unsigned short *)0x10000u) = 0xC0DEu;	/* machine_detect */
+    *((volatile unsigned short *)0x01000u) = 0xC5DEu;
+    *((volatile unsigned short *)0x08000u) = 0xC6DEu;
+    *((volatile unsigned short *)0x10000u) = 0xC0DEu;
+    *((volatile unsigned short *)0x18000u) = 0xC7DEu;
+    *((volatile unsigned short *)0x1C000u) = 0xC8DEu;
+    *((volatile unsigned short *)0x1F000u) = 0xC9DEu;
     *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
 #endif
 #ifdef MACHINE_ATOS_THREAD
@@ -168,6 +182,10 @@ void atos_machine_detect(void)
         ramvalid = 0;
     }
     atos_host->boot_stage = 1;
+#ifdef ATOS_STOP_AFTER_MACHINE_DETECT
+    for (;;)			/* definitive stop: lower bound of the wipe */
+        ;
+#endif
 }
 
 #ifdef ATOS_MEMSET_TRACE
