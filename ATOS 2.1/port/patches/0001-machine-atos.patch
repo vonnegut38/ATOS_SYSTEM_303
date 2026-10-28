@@ -1,3 +1,25 @@
+--- a/bdos/bdosmain.c
++++ b/bdos/bdosmain.c
+@@ -316,6 +316,9 @@
+ 
+ void osinit_before_xmaddalt(void)
+ {
++#ifdef MACHINE_ATOS_THREAD
++    *((volatile unsigned short *)0x7E700u) = 0xC7DEu;	/* GEMDOS osinit entered */
++#endif
+     /* take over the handling of TRAP #1 */
+     Setexc(0x21, (long)enter);
+ 
+@@ -335,6 +338,9 @@
+ 
+ void osinit_after_xmaddalt(void)
+ {
++#ifdef MACHINE_ATOS_THREAD
++    *((volatile unsigned short *)0x7E800u) = 0xC8DEu;	/* after xmaddalt */
++#endif
+     /* Set up initial process. Required by Malloc() */
+     run = &initial_basepage;
+     run->p_flags = PF_STANDARD;
 --- a/bdos/iumem.c
 +++ b/bdos/iumem.c
 @@ -32,8 +32,32 @@
@@ -347,7 +369,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,364 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -446,6 +468,17 @@
 +#endif
 +}
 +
++/*
++ * atos_phystop - top of the ST-RAM block the host gave us (exclusive).
++ *
++ * Used by memconf (bios/memory.S) instead of probing the machine: the world
++ * must never size or reconfigure RAM that belongs to ATOS.
++ */
++ULONG atos_phystop(void)
++{
++    return (ULONG)atos_host->st_base + (ULONG)atos_host->st_size;
++}
++
 +/* atos_screen_init_address - the world's framebuffer is ATOS memory. */
 +void atos_screen_init_address(void)
 +{
@@ -476,6 +509,17 @@
 +void atos_machine_detect(void)
 +{
 +    ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
++#ifdef MACHINE_ATOS_THREAD
++    /* Controls OUTSIDE the ATOS kernel BSS (the canaries at 0x7Exxx live inside
++       it and are zeroed by kernel_entry on every kernel start - see
++       docs/TOSBOX-ANALIZA-ec4eaec-20261028.md).  Low world area + TT. */
++    *((volatile unsigned short *)0x3F18u) = 0xC0DEu;
++    *((volatile unsigned short *)0x8000u) = 0xC1DEu;
++    *((volatile unsigned short *)0x10000u) = 0xC2DEu;
++    *((volatile unsigned short *)0x40000u) = 0xC3DEu;
++    *((volatile unsigned short *)0x7E000u) = 0xC4DEu;
++    *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
++#endif
 +#ifdef MACHINE_ATOS_THREAD
 +    /* Canary ladder for the kernel-RAM wipe: one word per stage, in the area
 +       the world is suspected of clearing.  Reading all three after boot says
@@ -929,6 +973,28 @@
  #if CONF_WITH_ARANYM
      aranym_machine_detect();
  #endif
+--- a/bios/memory.S
++++ b/bios/memory.S
+@@ -199,6 +199,19 @@
+ //   d3.l: old _ramvalid (#if CONF_WITH_TTRAM)
+ //   a3.l: old _ramtop (#if CONF_WITH_TTRAM)
+ memconf:
++#ifdef MACHINE_ATOS
++        /*
++         * The machine's RAM belongs to ATOS.  The ST/TT path below writes the
++         * memory controller ($ffff8001) and probes RAM with test patterns at
++         * 128 KB zones - on a running host that is destructive, and it was one
++         * of the writers that wiped the ATOS kernel's own variables.  The world
++         * takes its geometry from the host table instead.
++         */
++        moveq   #0,d6                       // fake memctrl
++        jbsr    _atos_phystop               // d0 = st_base + st_size
++        move.l  d0,d5                       // _phystop
++        jra     memconf_done
++#endif
+ #if CONF_STRAM_SIZE
+         // memconf for hardcoded ST-RAM size
+         moveq   #0, d6                  // fake memctrl
 --- a/bios/screen.c
 +++ b/bios/screen.c
 @@ -16,6 +16,7 @@
@@ -1023,7 +1089,7 @@
          obj/lineavars.o(.bss COMMON)
 --- a/include/atos.h
 +++ b/include/atos.h
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,139 @@
 +/*
 + * atos.h - host interface of the ATOS "TOS world"
 + *
@@ -1130,6 +1196,8 @@
 +   Shifter/Videl code: geometry, framebuffer base and line width come from the
 +   host table above. */
 +void atos_screen_init_mode(void);
++/* Top of the ST-RAM block given by the host (exclusive); used by memconf. */
++ULONG atos_phystop(void);
 +void atos_screen_init_address(void);
 +/* machine layer (bios/machine.c takes the MACHINE_ATOS branch) */
 +void atos_machine_detect(void);

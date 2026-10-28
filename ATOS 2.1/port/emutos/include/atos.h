@@ -104,6 +104,8 @@ void atos_get_current_mode_info(UWORD *planes, UWORD *hz_rez, UWORD *vt_rez);
    Shifter/Videl code: geometry, framebuffer base and line width come from the
    host table above. */
 void atos_screen_init_mode(void);
+/* Top of the ST-RAM block given by the host (exclusive); used by memconf. */
+ULONG atos_phystop(void);
 void atos_screen_init_address(void);
 /* machine layer (bios/machine.c takes the MACHINE_ATOS branch) */
 void atos_machine_detect(void);

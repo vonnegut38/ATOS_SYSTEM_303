@@ -96,6 +96,17 @@ void atos_screen_init_mode(void)
 #endif
 }
 
+/*
+ * atos_phystop - top of the ST-RAM block the host gave us (exclusive).
+ *
+ * Used by memconf (bios/memory.S) instead of probing the machine: the world
+ * must never size or reconfigure RAM that belongs to ATOS.
+ */
+ULONG atos_phystop(void)
+{
+    return (ULONG)atos_host->st_base + (ULONG)atos_host->st_size;
+}
+
 /* atos_screen_init_address - the world's framebuffer is ATOS memory. */
 void atos_screen_init_address(void)
 {
@@ -126,6 +137,17 @@ void atos_screen_init_address(void)
 void atos_machine_detect(void)
 {
     ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
+#ifdef MACHINE_ATOS_THREAD
+    /* Controls OUTSIDE the ATOS kernel BSS (the canaries at 0x7Exxx live inside
+       it and are zeroed by kernel_entry on every kernel start - see
+       docs/TOSBOX-ANALIZA-ec4eaec-20261028.md).  Low world area + TT. */
+    *((volatile unsigned short *)0x3F18u) = 0xC0DEu;
+    *((volatile unsigned short *)0x8000u) = 0xC1DEu;
+    *((volatile unsigned short *)0x10000u) = 0xC2DEu;
+    *((volatile unsigned short *)0x40000u) = 0xC3DEu;
+    *((volatile unsigned short *)0x7E000u) = 0xC4DEu;
+    *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
+#endif
 #ifdef MACHINE_ATOS_THREAD
     /* Canary ladder for the kernel-RAM wipe: one word per stage, in the area
        the world is suspected of clearing.  Reading all three after boot says

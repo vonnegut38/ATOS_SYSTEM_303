@@ -583,3 +583,35 @@ oknie do `screen_init_address` (albo powtarza się cyklicznie).
 **Następny krok:** kanarek zapisany w `screen_init_mode` a odczytany zaraz po
 `screen_init_address` (dwa punkty w jednym przebiegu: zapis → sprawdzenie)
 rozstrzygnie, czy czyszczenie jest między nimi, czy powtarzalne.
+
+
+## 23. Weryfikacja analizy z 28.10: H1 OBALONA, czyszczenie tylko w ST (2026-10-28)
+
+**Potwierdzone w kodzie:** kanarki `0x7E000–0x7E300` leżały w BSS jądra
+(`__bss_start = 0x59C64`, `__bss_end = 0x7EC46`) i `kernel_entry` zeruje BSS
+pętlą `clrb (%a0)+` (0x2002C). To prawda i to unieważnia moją bisekcję §18–§22
+jako miarę „co pisze świat".
+
+**Ale H1 (restart jądra po skoku) jest OBALONA pomiarem:**
+
+| kontrola | adres | wynik |
+|---|---|---|
+| licznik startów jądra (TT) | `0x03F00404` | **1** — jądro wystartowało raz |
+| kontrola TT pisana przez świat | `0x03F00400` | **`0xC0DEC0DE` — przeżyła** |
+| kontrola niski ST | `0x3F18` | 0 |
+| kontrola ST | `0x10000`, `0x40000`, `0x7E000` | 0 |
+| `boot_stage` | TT `0x03F00040` | 3 |
+
+Czyli: jądro się **nie** restartuje, TT **nie** jest czyszczone, a zerowane są
+**wyłącznie adresy w ST-RAM** — i to przed `screen_init_address` (świat dalej
+nie idzie).
+
+**Naprawione po drodze:** `memconf` w `bios/memory.S` wchodził w ścieżkę ST/TT,
+która **pisze kontroler pamięci `$ffff8001`** i sonduje RAM wzorcami co 128 KB.
+Dla `MACHINE_ATOS` jest teraz pomijana (`atos_phystop()` z tablicy hosta).
+Sama ta poprawka nie usunęła zerowania — czyli sondowanie nie było jedynym
+piszącym.
+
+**Następny krok:** okno jest już wąskie (`machine_detect` → `screen_init_address`,
+czyli `machine_init`/`bmem_init`/`screen_init`). Kanarki na wejściu tych trzech
+funkcji rozstrzygną, który z nich pisze w ST.

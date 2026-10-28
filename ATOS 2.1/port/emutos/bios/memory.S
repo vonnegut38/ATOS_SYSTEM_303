@@ -199,6 +199,19 @@ memory_reused:
 //   d3.l: old _ramvalid (#if CONF_WITH_TTRAM)
 //   a3.l: old _ramtop (#if CONF_WITH_TTRAM)
 memconf:
+#ifdef MACHINE_ATOS
+        /*
+         * The machine's RAM belongs to ATOS.  The ST/TT path below writes the
+         * memory controller ($ffff8001) and probes RAM with test patterns at
+         * 128 KB zones - on a running host that is destructive, and it was one
+         * of the writers that wiped the ATOS kernel's own variables.  The world
+         * takes its geometry from the host table instead.
+         */
+        moveq   #0,d6                       // fake memctrl
+        jbsr    _atos_phystop               // d0 = st_base + st_size
+        move.l  d0,d5                       // _phystop
+        jra     memconf_done
+#endif
 #if CONF_STRAM_SIZE
         // memconf for hardcoded ST-RAM size
         moveq   #0, d6                  // fake memctrl

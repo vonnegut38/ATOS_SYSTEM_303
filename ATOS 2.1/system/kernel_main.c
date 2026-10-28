@@ -391,6 +391,10 @@ static void boot_loaded(const char *label)
 
 void kernel_main(const boot_handoff_t *h)
 {
+    /* Kernel-start counter in TT-RAM: kernel_entry() zeroes the whole BSS, so
+       only an address outside it can count restarts.  See
+       docs/TOSBOX-ANALIZA-ec4eaec-20261028.md §3.1. */
+    ++(*(volatile uint32_t *)(uintptr_t)0x03F00404u);
     enum block_state block_state;
     uint8_t i;
     int fat_mounted=0;
