@@ -369,7 +369,7 @@
 +        rte
 --- a/bios/atos.c
 +++ b/bios/atos.c
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,359 @@
 +/*
 + * atos.c - machine layer for the ATOS "TOS world" (MACHINE_ATOS)
 + *
@@ -440,7 +440,7 @@
 +{
 +    ATOS_THREAD_MARK(0x3F12u, 0xA712u);	/* screen_init_mode entered */
 +#ifdef MACHINE_ATOS_THREAD
-+    *((volatile unsigned short *)0x7E100u) = 0xC1DEu;
++    *((volatile unsigned short *)0x11000u) = 0xC1DEu;	/* screen_init_mode */
 +#endif
 +#ifdef ATOS_SELFTEST
 +    atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
@@ -484,7 +484,7 @@
 +{
 +    ATOS_THREAD_MARK(0x3F14u, 0xA713u);	/* screen_init_address entered */
 +#ifdef MACHINE_ATOS_THREAD
-+    *((volatile unsigned short *)0x7E200u) = 0xC2DEu;
++    *((volatile unsigned short *)0x12000u) = 0xC2DEu;	/* screen_init_address */
 +#endif
 +    atos_host->boot_stage = 3;		/* framebuffer set up */
 +#ifdef ATOS_SELFTEST
@@ -510,21 +510,16 @@
 +{
 +    ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
 +#ifdef MACHINE_ATOS_THREAD
-+    /* Controls OUTSIDE the ATOS kernel BSS (the canaries at 0x7Exxx live inside
-+       it and are zeroed by kernel_entry on every kernel start - see
-+       docs/TOSBOX-ANALIZA-ec4eaec-20261028.md).  Low world area + TT. */
-+    *((volatile unsigned short *)0x3F18u) = 0xC0DEu;
-+    *((volatile unsigned short *)0x8000u) = 0xC1DEu;
-+    *((volatile unsigned short *)0x10000u) = 0xC2DEu;
-+    *((volatile unsigned short *)0x40000u) = 0xC3DEu;
-+    *((volatile unsigned short *)0x7E000u) = 0xC4DEu;
++    /*
++     * Canary ladder in ST-RAM BELOW the ATOS kernel image (0x20000), so it is
++     * outside the kernel BSS that kernel_entry zeroes: each stage writes its own
++     * address, and the set of survivors after the run says which stage was the
++     * last one before the memory was cleared.
++     */
++    *((volatile unsigned short *)0x10000u) = 0xC0DEu;	/* machine_detect */
 +    *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
 +#endif
 +#ifdef MACHINE_ATOS_THREAD
-+    /* Canary ladder for the kernel-RAM wipe: one word per stage, in the area
-+       the world is suspected of clearing.  Reading all three after boot says
-+       WHEN the wipe happens. */
-+    *((volatile unsigned short *)0x7E000u) = 0xC0DEu;
 +#endif
 +#ifdef ATOS_SELFTEST
 +    atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */
@@ -812,15 +807,9 @@
  #include "biosmem.h"
  #include "tosvars.h"
  #include "bios.h"
-@@ -62,7 +65,26 @@
-     KDEBUG(("       stktop = %p\n", stktop));
+@@ -63,6 +66,20 @@
      KDEBUG(("_end_os_stram = %p\n", _end_os_stram));
  
-+#ifdef MACHINE_ATOS_THREAD
-+    /* Canary: bmem_init has run.  Placed before the ST-RAM bounds are applied,
-+       so it survives/burns independently of them. */
-+    *((volatile unsigned short *)0x7E300u) = 0xC3DEu;
-+#endif
      /* Start of available ST-RAM */
 +#ifdef MACHINE_ATOS
 +    /*
@@ -839,7 +828,7 @@
      end_os = _end_os_stram;
      membot = end_os;
      KDEBUG(("       membot = %p\n", membot));
-@@ -71,6 +93,7 @@
+@@ -71,6 +88,7 @@
      /* The screen buffer will be allocated later */
      memtop = phystop;
      KDEBUG(("       memtop = %p\n", memtop));
@@ -1275,7 +1264,7 @@
               dsp.c dsp2.S \
 --- a/util/memset.S
 +++ b/util/memset.S
-@@ -59,6 +59,45 @@
+@@ -59,6 +59,50 @@
  // at this point, a0=block, d7=pattern, d0=size, (sp)=saved d7
  // and we do not read the stack args any more.
  memset:
@@ -1284,10 +1273,15 @@
 +           (0x70000-0x80000): the world wipes that area during its boot, and the
 +           first such call names the culprit (return address in _memset_hit+4).
 +           d1 is scratch here, exactly as the earlier unfiltered trace used it. */
-+        cmpa.l   #0x70000,a0
-+        bls.s    9f
++        /* Any memset whose RANGE overlaps [0x10000,0x80000) counts: a wipe of
++           the whole ST pool starts much lower (e.g. dest=0x800) and only the
++           end of its range reaches the kernel's area. */
 +        cmpa.l   #0x80000,a0
 +        bcc.s    9f
++        move.l   a0,d1
++        add.l    d0,d1
++        cmpi.l   #0x10000,d1
++        bls.s    9f
 +        tst.l    _memset_hit_n
 +        bne.s    8f
 +        move.l   a0,_memset_hit+0
@@ -1321,7 +1315,7 @@
          move.l   a0,d1
          btst     #0,d1
          jeq      even
-@@ -176,3 +215,15 @@
+@@ -176,3 +220,15 @@
          move.l   (sp)+,d7
          move.l   4(sp),d0              // return the address.
          rts

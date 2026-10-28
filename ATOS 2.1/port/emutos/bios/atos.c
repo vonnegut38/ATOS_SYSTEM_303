@@ -68,7 +68,7 @@ void atos_screen_init_mode(void)
 {
     ATOS_THREAD_MARK(0x3F12u, 0xA712u);	/* screen_init_mode entered */
 #ifdef MACHINE_ATOS_THREAD
-    *((volatile unsigned short *)0x7E100u) = 0xC1DEu;
+    *((volatile unsigned short *)0x11000u) = 0xC1DEu;	/* screen_init_mode */
 #endif
 #ifdef ATOS_SELFTEST
     atos_mark(1, 0x41544f32ul);		/* "ATO2": screen_init_mode */
@@ -112,7 +112,7 @@ void atos_screen_init_address(void)
 {
     ATOS_THREAD_MARK(0x3F14u, 0xA713u);	/* screen_init_address entered */
 #ifdef MACHINE_ATOS_THREAD
-    *((volatile unsigned short *)0x7E200u) = 0xC2DEu;
+    *((volatile unsigned short *)0x12000u) = 0xC2DEu;	/* screen_init_address */
 #endif
     atos_host->boot_stage = 3;		/* framebuffer set up */
 #ifdef ATOS_SELFTEST
@@ -138,21 +138,16 @@ void atos_machine_detect(void)
 {
     ATOS_THREAD_MARK(0x3F10u, 0xA711u);	/* machine_detect entered */
 #ifdef MACHINE_ATOS_THREAD
-    /* Controls OUTSIDE the ATOS kernel BSS (the canaries at 0x7Exxx live inside
-       it and are zeroed by kernel_entry on every kernel start - see
-       docs/TOSBOX-ANALIZA-ec4eaec-20261028.md).  Low world area + TT. */
-    *((volatile unsigned short *)0x3F18u) = 0xC0DEu;
-    *((volatile unsigned short *)0x8000u) = 0xC1DEu;
-    *((volatile unsigned short *)0x10000u) = 0xC2DEu;
-    *((volatile unsigned short *)0x40000u) = 0xC3DEu;
-    *((volatile unsigned short *)0x7E000u) = 0xC4DEu;
+    /*
+     * Canary ladder in ST-RAM BELOW the ATOS kernel image (0x20000), so it is
+     * outside the kernel BSS that kernel_entry zeroes: each stage writes its own
+     * address, and the set of survivors after the run says which stage was the
+     * last one before the memory was cleared.
+     */
+    *((volatile unsigned short *)0x10000u) = 0xC0DEu;	/* machine_detect */
     *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
 #endif
 #ifdef MACHINE_ATOS_THREAD
-    /* Canary ladder for the kernel-RAM wipe: one word per stage, in the area
-       the world is suspected of clearing.  Reading all three after boot says
-       WHEN the wipe happens. */
-    *((volatile unsigned short *)0x7E000u) = 0xC0DEu;
 #endif
 #ifdef ATOS_SELFTEST
     atos_mark(0, 0x41544f31ul);		/* "ATO1": machine_detect entered */

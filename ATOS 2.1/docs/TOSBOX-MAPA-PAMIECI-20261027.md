@@ -615,3 +615,34 @@ piszącym.
 **Następny krok:** okno jest już wąskie (`machine_detect` → `screen_init_address`,
 czyli `machine_init`/`bmem_init`/`screen_init`). Kanarki na wejściu tych trzech
 funkcji rozstrzygną, który z nich pisze w ST.
+
+
+## 24. Drabinka poza BSS: czyszczenie jest PO `screen_init_address` (2026-10-28)
+
+Kanarki przeniesione **poniżej jądra** (`0x10000–0x13000`, poza BSS
+`0x59C64–0x7EC46`), po jednym na etap:
+
+| etap | adres | po przebiegu |
+|---|---|---|
+| `machine_detect` | `0x10000` | 0 |
+| `bmem_init` | `0x13000` | 0 |
+| `screen_init_mode` | `0x11000` | 0 |
+| `screen_init_address` | `0x12000` | 0 |
+| kontrola TT | `0x03F00400` | **`C0DEC0DE`** |
+
+Wszystkie cztery zniknęły, a TT przeżyło ⇒ czyszczenie jest **po
+`screen_init_address`** (i dotyczy całego ST, nie TT).
+
+**Ważne sprostowanie założenia:** `boot_stage = 3` NIE znaczy „świat stoi
+w `screen_init_address`" — ten licznik nie jest później aktualizowany, więc
+świat wykonuje dalsze kroki `bios_init` i tam następuje czyszczenie.
+
+**Filtr `memset` poprawiony** (przecięcie zakresu, nie sam `dest`) i przebieg
+powtórzony: `_memset_hit` nadal pusty ⇒ to **nie** `memset` ani `bzero`.
+
+**Wniosek metodologiczny:** dalsze kanarki nie wskażą sprawcy, bo nie ma jak
+odróżnić „nie zapisano" od „zapisano i wymazano" bez obserwacji zapisu.
+Właściwym narzędziem jest **izolacja PMMU** z analizy z 28.10: prywatne
+drzewo tłumaczenia dla świata sprawi, że każdy zapis poza jego pulę skończy
+się bus errorem **z dokładnym PC** — czyli wskaże sprawcę i jednocześnie
+naprawi własność pamięci.

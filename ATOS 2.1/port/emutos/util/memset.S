@@ -64,10 +64,15 @@ memset:
            (0x70000-0x80000): the world wipes that area during its boot, and the
            first such call names the culprit (return address in _memset_hit+4).
            d1 is scratch here, exactly as the earlier unfiltered trace used it. */
-        cmpa.l   #0x70000,a0
-        bls.s    9f
+        /* Any memset whose RANGE overlaps [0x10000,0x80000) counts: a wipe of
+           the whole ST pool starts much lower (e.g. dest=0x800) and only the
+           end of its range reaches the kernel's area. */
         cmpa.l   #0x80000,a0
         bcc.s    9f
+        move.l   a0,d1
+        add.l    d0,d1
+        cmpi.l   #0x10000,d1
+        bls.s    9f
         tst.l    _memset_hit_n
         bne.s    8f
         move.l   a0,_memset_hit+0

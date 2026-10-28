@@ -65,11 +65,6 @@ void bmem_init(void)
     KDEBUG(("       stktop = %p\n", stktop));
     KDEBUG(("_end_os_stram = %p\n", _end_os_stram));
 
-#ifdef MACHINE_ATOS_THREAD
-    /* Canary: bmem_init has run.  Placed before the ST-RAM bounds are applied,
-       so it survives/burns independently of them. */
-    *((volatile unsigned short *)0x7E300u) = 0xC3DEu;
-#endif
     /* Start of available ST-RAM */
 #ifdef MACHINE_ATOS
     /*
