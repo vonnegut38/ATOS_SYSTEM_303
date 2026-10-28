@@ -530,3 +530,63 @@ Pamięć +31% (4 440 KB/s), ale VDI spada do kilkuset/s — prawdopodobnie
 Wniosek: grafika i GEM ≈ **ST 16 MHz z zapasem 30%** (2,6× ST 8 MHz),
 procesor 2,6× ST 16 MHz.  Ograniczeniem pamięci jest szyna ST dla programów
 w ST-RAM (TF536).
+
+## 14. Wspólne dane ATOS ↔ TOS: dysk H:, dwuklik, zapis, okno (2026-10-28, 21:10)
+
+**Model:** program TOS leży w zwykłym katalogu na pulpicie ATOS-a.  Dwuklik
+(`kernel_tos_start_async` → `world_request_run`) robi z tego katalogu
+**dysk H: świata** i każe agentowi `ATOSRUN.PRG` uruchomić `H:\PROGRAM.PRG`
+przez `shel_write` (dokładnie jak pulpit TOS).  Katalog jest piaskownicą:
+`..` jest obcinane w świecie (`hostfs.c: hpath`) i odrzucane drugi raz
+w jądrze (`world_fs_join`) — test `Fcreate("H:\..\..\ESCAPE.TXT")` tworzy plik
+w katalogu programu, nie wyżej.
+
+**Uprawnienia zapisu (krok 3):** domyślnie H: jest tylko do odczytu (EACCDN,
+jak zabezpieczona dyskietka).  Plik `TOS.CFG` w katalogu programu z linią
+`WRITE=1` (także `WRITE=YES/ON`) pozwala programowi pisać **tylko w tym
+katalogu**: Fcreate, Fopen 1/2, Fwrite, Fseek, Fdelete, Dcreate, Ddelete,
+Frename (w obrębie H:; między dyskami ENSAME).  Plik otwarty do zapisu jest
+trzymany w całości w pamięci jądra (do 8 MB) i zapisywany `kfat_save_path`
+przy Fclose — przerwany program zostawia stary plik, nie poszarpany.
+Plik z atrybutem read-only i otwarte pliki nie dają się skasować.
+
+Poprawka po drodze: dyspozytor GEMDOS (`bdosmain.c`) tłumaczy uchwyty
+≥ NUMSTD na `sft[]` **przed** wywołaniem funkcji — uchwyty H: (0x3F00+)
+dawały EIHNDL w Fread/Fwrite/Fseek wywołanych przez program (Pexec działał,
+bo woła `xread` bezpośrednio).  Teraz uchwyt H: przechodzi dalej.
+
+**Okno (krok 4):** okno TOS istnieje dokładnie tak długo, jak program:
+- program się skończył (agent zgłasza `done == seq`) → okno zamknięte,
+  fokus wraca do pulpitu;
+- użytkownik zamknął okno → program jest kończony: jeśli świat został
+  wywłaszczony w trybie użytkownika z PC w TPA programu, PC ramki Timer C
+  dostaje adres 3-słowowego stubu `Pterm0` (0x03F00780).  Dla GEMDOS to
+  zwykłe Pterm0 programu; AES sprząta po programie GEM bez `appl_exit`
+  (`sh_ldapp`).  Gdy program akurat czeka w AES/OS — próba w kolejnym slice.
+
+Poprawka AES: po programie uruchomionym przez agenta `sh_ldapp` od razu
+przestawiał „następną aplikację” na pulpit ROM (`set_default_desktop`),
+więc agent nie wracał i drugi dwuklik dostawał „zajęte”.  Flaga
+`back_to_agent` (tylko `MACHINE_ATOS_WINDOW`).
+
+### Test HWTEST.TOS (system/hwtest.c, wyniki w 0x03F00700)
+
+| | katalog z `TOS.CFG WRITE=1` | katalog bez `TOS.CFG` |
+|---|---|---|
+| Fcreate / Fwrite 40000 / Fclose | 0x3F00 / 40000 / 0 | **-36 EACCDN** |
+| Fopen 0 + Fread + porównanie | 40000 B, 0 błędów | (brak pliku) |
+| Fopen 2 + Fseek koniec + Fwrite 100 | 40000 / 100 | -36 |
+| Frename, Dcreate, Fcreate w SUB, Fdelete, Ddelete | 0 / 0 / ok / 0 / 0 | -36 |
+| plik na wolumenie ATOS po teście | `\TOS\HWTEST\OUT2.TXT` = **40 100 B** | brak |
+| okno po zakończeniu programu | zamknięte, agent gotowy (`done=1`) | j.w. |
+
+### Zamknięcie okna przez użytkownika (test: `WORLD.RUN` z drugą linią `CLOSE n`)
+
+| program | co się dzieje | wynik |
+|---|---|---|
+| HWTEST.TOS w pętli (`LOOP.FLG`) | PC w TPA, tryb użytkownika → wstrzyknięte Pterm0 | program zakończony, agent wrócił (`done=1`), okno nie wraca |
+| Kobold 3.5 (GEM, czeka w `evnt_multi`) | program nie wykonuje własnego kodu, bezpiecznie go nie przerwiemy | po 400 tickach **okno wraca**; użytkownik kończy program z jego menu, jak na prawdziwym ST |
+
+Do zrobienia: łagodne zamykanie programów GEM (AP_TERM / WM_CLOSED
+wysłane przez AES świata), okno zgody na zapis zamiast ręcznego `TOS.CFG`,
+więcej niż jeden program naraz.

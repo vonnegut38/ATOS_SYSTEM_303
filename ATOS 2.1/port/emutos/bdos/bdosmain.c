@@ -32,6 +32,7 @@
 #include "string.h"
 #include "bdosstub.h"
 #include "tosvars.h"
+#include "hostfs.h"
 
 /*
 **  externals
@@ -581,6 +582,11 @@ restrt:
         else
             h = pw[1];
 
+#ifdef MACHINE_ATOS_WINDOW
+        if (hostfs_is_handle(h))    /* drive H: handle: served by the host */
+            numl = 1;
+        else
+#endif
         if (h >= NUMSTD)
             numl = (long) sft[h-NUMSTD].f_ofd;
         else if (h >= 0)

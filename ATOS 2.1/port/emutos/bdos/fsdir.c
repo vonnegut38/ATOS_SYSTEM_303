@@ -212,7 +212,7 @@ long xmkdir(char *s)
     int h,cl,plen;
     long rc;
 #ifdef MACHINE_ATOS_WINDOW
-    { long hrc; if (hostfs_write_op(s, &hrc)) return hrc; }
+    { long hrc; if (hostfs_write_op(s, HOSTFS_OP_MKDIR, &hrc)) return hrc; }
 #endif
 
     if ((h = rc = ixcreat(s,FA_SUBDIR)) < 0)
@@ -310,7 +310,7 @@ long xrmdir(char *p)
     long pos;
     const char *s;
 #ifdef MACHINE_ATOS_WINDOW
-    { long hrc; if (hostfs_write_op(p, &hrc)) return hrc; }
+    { long hrc; if (hostfs_write_op(p, HOSTFS_OP_RMDIR, &hrc)) return hrc; }
 #endif
 
     d = findit(p,&s,1);
@@ -935,7 +935,7 @@ long xrename(int n, char *p1, char *p2)
     CLNO clust;
     LONG fileln;
 #ifdef MACHINE_ATOS_WINDOW
-    { long hrc; if (hostfs_write_op(p1, &hrc) || hostfs_write_op(p2, &hrc)) return hrc; }
+    { long hrc; if (hostfs_rename(p1, p2, &hrc)) return hrc; }
 #endif
 
     if (!ixsfirst(p2,FA_SUBDIR,(DTAINFO *)0L))       /* check if new path exists */

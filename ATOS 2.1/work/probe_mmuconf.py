@@ -46,13 +46,14 @@ try:
         for name, addr, n in (("host: stage,ticks_taken,vdi,op,aes", 0x3F00040, 20),
                               ("host: pending_ticks 0x3F0003C", 0x3F0003C, 4),
                               ("world: bootflags|shift|bootdev 3F00410", 0x3F00410, 4),
-                              ("mailbox magic,seq,done,rc,agent", 0x3F00600, 64)) + \
+                              ("mailbox magic,seq,done,rc,agent", 0x3F00600, 64),
+                              ("hwtest r0..r23 3F00700", 0x3F00700, 96)) + \
                              ((("kernel_timer_ticks " + KT, int(KT, 16), 4),) if KT else ()) + \
                              tuple((n_, int(a_, 16) + (0x446 if n_ == "world_page0" else 0), 64 if n_ in ("g_world_disk_log", "g_world_disk_peek") else 16 if n_ == "g_world_disk_lasterr" else 4) for n_, a_ in
                                    (x.split("=") for x in os.environ.get("KSYMS", "").split() if "=" in x)):
             txt = h.read_mem(hex(addr), str(n), settle=1.0)
             dump = [l for l in txt.splitlines() if re.match(r"^[0-9A-Fa-f]{8}:", l)]
-            note("%-40s %s" % (name, " | ".join(dump[:4]) if dump else "(no output)"))
+            note("%-40s %s" % (name, " | ".join(dump[:6]) if dump else "(no output)"))
     snap("t=45s")
     time.sleep(5)
     snap("t=50s")

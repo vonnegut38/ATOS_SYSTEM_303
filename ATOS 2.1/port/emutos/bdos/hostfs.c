@@ -7,7 +7,9 @@
  * ATOS's own FAT code.  The hooks sit at the top of the x* functions of BDOS,
  * so Pexec (xopen/xread/xlseek/xclose) loads programs from H: too.
  *
- * Step 1: read only.  Handles are HOSTFS_FH0 + host slot.
+ * Handles are HOSTFS_FH0 + host slot.  Writes are decided by the host: only
+ * a folder whose TOS.CFG says WRITE=1 accepts them, everything else gets
+ * EACCDN, exactly like a write-protected disk.
  *
  * Copyright (C) 2026 The ATOS project.  GPL-2.0-or-later, like EmuTOS.
  */
@@ -129,8 +131,7 @@ int hostfs_open(const char *name, int mode, long *rc)
     if (!on_hostfs(name))
         return 0;
     if (hpath(name, p)) { *rc = EPTHNF; return 1; }
-    if ((mode & 3) != 0) { *rc = EACCDN; return 1; }    /* step 1: read only */
-    r = fs(ATOS_FS_OPEN, (ULONG)p, 0, 0, 0);
+    r = fs(ATOS_FS_OPEN, (ULONG)p, (ULONG)(mode & 3), 0, 0);
     KDEBUG(("hostfs_open(%s -> %s, %d) = %ld\n", name, p, mode, (long)r));
     *rc = (r < 0) ? r : (long)(HOSTFS_FH0 + r);
     return 1;
@@ -138,10 +139,23 @@ int hostfs_open(const char *name, int mode, long *rc)
 
 int hostfs_create(const char *name, long *rc)
 {
+    char p[HOSTFS_MAXPATH];
+    LONG r;
+
     if (!on_hostfs(name))
         return 0;
-    *rc = EACCDN;                                        /* step 1: read only */
+    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
+    r = fs(ATOS_FS_CREATE, (ULONG)p, 0, 0, 0);
+    KDEBUG(("hostfs_create(%s -> %s) = %ld\n", name, p, (long)r));
+    *rc = (r < 0) ? r : (long)(HOSTFS_FH0 + r);
     return 1;
+}
+
+long hostfs_write(int h, long len, void *buf)
+{
+    if (len < 0)
+        return ERANGE;
+    return fs(ATOS_FS_WRITE, (ULONG)(h - HOSTFS_FH0), (ULONG)buf, (ULONG)len, 0);
 }
 
 long hostfs_read(int h, long len, void *buf)
@@ -333,11 +347,28 @@ int hostfs_chmod(const char *name, int wrt, long *rc)
     return 1;
 }
 
-int hostfs_write_op(const char *name, long *rc)
+/* Fdelete / Dcreate / Ddelete: op = ATOS_FS_DELETE, _MKDIR, _RMDIR. */
+int hostfs_write_op(const char *name, int op, long *rc)
 {
+    char p[HOSTFS_MAXPATH];
     if (!on_hostfs(name))
         return 0;
-    *rc = EACCDN;
+    if (hpath(name, p)) { *rc = EPTHNF; return 1; }
+    *rc = fs((ULONG)op, (ULONG)p, 0, 0, 0);
+    KDEBUG(("hostfs op %d (%s) = %ld\n", op, p, *rc));
+    return 1;
+}
+
+/* Frename inside H: only; one side on H: and the other elsewhere = ENSAME. */
+int hostfs_rename(const char *p1, const char *p2, long *rc)
+{
+    char a[HOSTFS_MAXPATH], b[HOSTFS_MAXPATH];
+    int h1 = on_hostfs(p1), h2 = on_hostfs(p2);
+    if (!h1 && !h2)
+        return 0;
+    if (h1 != h2) { *rc = ENSAME; return 1; }
+    if (hpath(p1, a) || hpath(p2, b)) { *rc = EPTHNF; return 1; }
+    *rc = fs(ATOS_FS_RENAME, (ULONG)a, (ULONG)b, 0, 0);
     return 1;
 }
 #endif /* MACHINE_ATOS_WINDOW */

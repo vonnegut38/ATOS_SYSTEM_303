@@ -540,7 +540,7 @@ long xwrite(int h, long len, void *ubufr)
     long ret;
 #ifdef MACHINE_ATOS_WINDOW
     if (hostfs_is_handle(h))
-        return EACCDN;                  /* step 1: H: is read only */
+        return hostfs_write(h, len, ubufr);
 #endif
 
     p = getofd(h);

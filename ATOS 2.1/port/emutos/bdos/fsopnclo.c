@@ -640,7 +640,7 @@ long xunlink(char *name)
 {
     long rc;
 #ifdef MACHINE_ATOS_WINDOW
-    { long hrc; if (hostfs_write_op(name, &hrc)) return hrc; }
+    { long hrc; if (hostfs_write_op(name, HOSTFS_OP_DELETE, &hrc)) return hrc; }
 #endif
 
     rc = ixunlink(name);

@@ -596,6 +596,9 @@ static WORD sh_ldapp(SHELL *psh)
 {
     char *fname = sh_name(D.s_cmd);     /* filename portion of program */
     LONG ret;
+#ifdef MACHINE_ATOS_WINDOW
+    BOOL back_to_agent = FALSE;         /* AUTORUN_APP set below, on purpose */
+#endif
 
     KDEBUG(("sh_ldapp: Starting %s, sh_nextapp=%d, sh_isgem=%d\n",
             D.s_cmd,psh->sh_nextapp,psh->sh_isgem));
@@ -648,6 +651,7 @@ static WORD sh_ldapp(SHELL *psh)
                shel_write(), so they run exactly as a TOS desktop starts them,
                and the agent comes back when they quit. */
             psh->sh_nextapp = AUTORUN_APP;
+            back_to_agent = TRUE;
 #else
             psh->sh_nextapp = DESKTOP_APP;
 #endif
@@ -671,7 +675,11 @@ static WORD sh_ldapp(SHELL *psh)
         /* If the user ran an "autorun" application and quitted it,
          * return now to the default desktop
          */
-        if (psh->sh_nextapp == AUTORUN_APP)
+        if (psh->sh_nextapp == AUTORUN_APP
+#ifdef MACHINE_ATOS_WINDOW
+            && !back_to_agent           /* the program ended: agent next */
+#endif
+           )
         {
             KDEBUG(("sh_ldapp: autorun program returning to ROM desktop\n"));
             set_default_desktop(psh);

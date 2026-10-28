@@ -102,6 +102,12 @@ typedef struct atos_host {
 #define ATOS_FS_LIST   5    /* a=dir path b=index c=entry*  -> 0 or ENMFIL         */
 #define ATOS_FS_STAT   6    /* a=path c=entry*              -> 0 or EFILNF/EPTHNF  */
 #define ATOS_FS_FREE   7    /* c=ULONG[4] (free, total, bps, spc) -> 0             */
+#define ATOS_FS_CREATE 8  /* a=path -> slot (new empty file, writable) */
+#define ATOS_FS_WRITE  9  /* a=slot b=buf c=len */
+#define ATOS_FS_DELETE 10 /* a=path */
+#define ATOS_FS_MKDIR  11 /* a=path */
+#define ATOS_FS_RMDIR  12 /* a=path */
+#define ATOS_FS_RENAME 13 /* a=old b=new */
 typedef struct {
     ULONG size;
     ULONG attr;

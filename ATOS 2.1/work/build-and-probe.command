@@ -33,10 +33,10 @@ if [ $krc -ne 0 ]; then
   grep -n -E ": error:|undefined reference|\*\*\*" "$WORK/bp-kernel.build.log" | head -30
   echo "przerywam: jadro sie nie buduje"; exit 1
 fi
-( cd "$P" && "$MAKE" TOS=1 build/system/TOSBENCH.PRG build/system/ATOSRUN.PRG ) >> "$WORK/bp-kernel.build.log" 2>&1 || echo "TOSBENCH.PRG build FAILED"
+( cd "$P" && "$MAKE" TOS=1 build/system/TOSBENCH.PRG build/system/ATOSRUN.PRG build/system/HWTEST.TOS ) >> "$WORK/bp-kernel.build.log" 2>&1 || echo "TOSBENCH.PRG build FAILED"
 KTICKS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kernel_timer_ticks"{print $1}')
 echo "kernel_timer_ticks @ 0x$KTICKS"
-KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_fs_calls"||$3=="g_world_fs_errors"||$3=="g_world_runs"||$3=="g_world_run_refused"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"{printf "%s=%s ", $3, $1}')
+KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_fs_calls"||$3=="g_world_fs_errors"||$3=="g_world_runs"||$3=="g_world_run_refused"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"||$3=="g_world_fs_writes"||$3=="g_world_fs_commits"||$3=="g_world_fs_denied"||$3=="g_world_window_ended"||$3=="g_world_window_closed"||$3=="g_world_kills_done"||$3=="g_world_kills_asked"||$3=="g_world_kills_given_up"{printf "%s=%s ", $3, $1}')
 echo "ksyms: $KSYMS"
 TMPB="${TMPDIR:-/tmp}/atos-world-build"
 
@@ -112,7 +112,13 @@ done
 if [ -f "$WORK/.programs" ] && [ -f "$WORK/bp-full.img" ]; then
   echo; echo "######## TOS programs"
   B="$TMPB/progs"; mkdir -p "$B"
-  while IFS='|' read -r tag tree auto atree runpath; do
+  mkdir -p "$WORK/hwtest" "$WORK/hwtest-ro" "$WORK/hwloop"
+  if [ -f "$P/build/system/HWTEST.TOS" ]; then
+    cp "$P/build/system/HWTEST.TOS" "$WORK/hwtest/"; cp "$P/build/system/HWTEST.TOS" "$WORK/hwtest-ro/"
+    printf 'WRITE=1\r\n' > "$WORK/hwtest/TOS.CFG"
+    cp "$P/build/system/HWTEST.TOS" "$WORK/hwloop/"; printf 'x' > "$WORK/hwloop/LOOP.FLG"
+  fi
+  while IFS='|' read -r tag tree auto atree runpath getpath; do
     [ -z "$tag" ] && continue
     IMG="$WORK/bp-prog.img"
     cp -c "$WORK/bp-full.img" "$IMG" 2>/dev/null || cp "$WORK/bp-full.img" "$IMG"
@@ -122,7 +128,8 @@ if [ -f "$WORK/.programs" ] && [ -f "$WORK/bp-full.img" ]; then
       || { echo "$tag: disk FAILED"; tail -3 "$WORK/prog-$tag.disk.log"; continue; }
     python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/TOSDISK.IMG" --data > /dev/null
     if [ -n "${runpath:-}" ]; then   # simulated double-click on the ATOS desktop
-      printf '%s\n' "$runpath" > "$B/WORLD.RUN"; python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/WORLD.RUN" --data > /dev/null
+      printf '%s\n' "$runpath" | sed 's/;/\
+/' > "$B/WORLD.RUN"; python3 "$P/tools/install_boot_sys.py" "$IMG" "$B/WORLD.RUN" --data > /dev/null
     fi
     if [ -n "${atree:-}" ]; then   # program on the ATOS volume, under \TOS\DIR (drive H: of the world)
       ad=${atree%%=*}; ah=${atree#*=}
@@ -134,6 +141,13 @@ if [ -f "$WORK/.programs" ] && [ -f "$WORK/bp-full.img" ]; then
     if python3 "$P/tools/img_get.py" "$IMG" '\SYSTEM\TOSDISK.IMG' "$B/got.img" > /dev/null 2>&1 &&
        python3 "$P/tools/img_get.py" "$B/got.img" '\BENCH.TXT' "$WORK/prog-$tag.bench.txt" > /dev/null 2>&1; then
       echo "BENCH ($tag): $(tr -d '\r' < "$WORK/prog-$tag.bench.txt" | tr '\n' ' ')"
+    fi
+    if [ -n "${getpath:-}" ]; then   # files the program wrote on the ATOS volume
+      for gp in $getpath; do
+        if python3 "$P/tools/img_get.py" "$IMG" "$gp" "$B/got.bin" > /dev/null 2>&1; then
+          echo "ATOS file $gp: $(wc -c < "$B/got.bin" | tr -d ' ') B"
+        else echo "ATOS file $gp: absent"; fi
+      done
     fi
   done < "$WORK/.programs"
 fi

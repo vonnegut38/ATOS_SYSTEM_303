@@ -469,11 +469,15 @@ int world_start(void)
     return 0;
 }
 
+static int world_prog_running(void);
+static void world_kill_try(void);
+
 /* One slice: the world runs until the next kernel Timer C tick. */
 void world_service(void)
 {
     if (!g_world_enabled)
         return;
+    world_kill_try();
     ++g_world_slices;
     world_run_slice();
 }
@@ -509,6 +513,13 @@ volatile uint32_t g_world_presents;	/* diagnostics: frames pushed to the window 
 volatile uint32_t g_world_present_rows;	/* rows expanded in total */
 static uint8_t *world_surface;
 static uint32_t world_present_at;
+static uint32_t world_kill_at;			/* when the user closed the window */
+#define WORLD_KILL_GIVEUP 400u			/* ticks: then the window comes back */
+volatile uint32_t g_world_kills_given_up;
+static volatile int world_kill_pending;		/* 1: window closed by the user, program running; 2: Pterm0 injected */
+volatile uint32_t g_world_window_closed, g_world_window_ended, g_world_kills_asked, g_world_kills_done;
+extern void kernel_wm_close_window(uint32_t pid, uint16_t handle);
+extern int kernel_wm_client_origin(uint8_t *surface, int32_t *x, int32_t *y);
 static uint8_t world_shadow[32000] __attribute__((aligned(4)));
 
 void world_present(void)
@@ -524,9 +535,31 @@ void world_present(void)
     if ((uint32_t)(kernel_timer_ticks - world_present_at) < WORLD_PRESENT_TICKS)
         return;
     world_present_at = kernel_timer_ticks;
-    /* No window until the first program is started (boot screen and the
-       launcher agent's idle screen are not worth showing). */
-    if (world_surface == 0 && g_world_runs == 0)
+    /* The window lives exactly as long as a program runs (step 4):
+       - the user closed it (the WM dropped the surface): end the program;
+       - the program ended (the agent reported done): close the window and
+         give the focus back to the desktop.
+       Boot and the launcher agent's idle screen are never shown. */
+    if (world_surface) {
+        int32_t ox, oy;
+        if (!kernel_wm_client_origin(world_surface, &ox, &oy)) {
+            world_surface = 0;
+            ++g_world_window_closed;
+            if (world_prog_running()) { world_kill_pending = 1; world_kill_at = kernel_timer_ticks; ++g_world_kills_asked; }
+            return;
+        }
+        if (!world_prog_running()) {
+            extern void kernel_gui_focus_set(uint32_t);
+            uint8_t *gone = world_surface;
+            world_surface = 0;
+            kernel_wm_close_window(WORLD_WM_PID, WORLD_WM_HANDLE);
+            (void)gone;
+            kernel_gui_focus_set(0u);
+            ++g_world_window_ended;
+            return;
+        }
+    }
+    if (world_surface == 0 && (!world_prog_running() || world_kill_pending))
         return;
     if (world_surface == 0) {
         uint16_t sw = kvideo_mode_width();
@@ -831,13 +864,24 @@ int world_mouse(uint32_t buttons, int32_t x, int32_t y)
  * absolute inside the drive.  The root is world_fs_root (later: the folder of
  * the program the user double-clicked; for now \SYSTEM\WORLD.H or \TOS).
  * Everything outside the root is unreachable: ".." is resolved by the world
- * and refused here again.  Step 1: read only.
+ * and refused here again.
+ *
+ * Writing (step 3) is allowed only when the program's folder says so: a file
+ * TOS.CFG next to the program with a line WRITE=1.  Writes stay inside the
+ * folder (the same join refuses ".." and absolute escapes).  A file opened for
+ * writing is held whole in kernel memory and committed with kfat_save_path()
+ * on Fclose: the ATOS FAT writer cannot grow a file in place, and a program
+ * that dies half way leaves the old file intact rather than a torn one.
  */
 #define WORLD_FS_FILES 16u
 #define WORLD_FS_PATH  192u
+#define WORLD_FS_WMAX  (8u * 1024u * 1024u)	/* largest file a program may write */
+static int world_fs_write_ok;			/* TOS.CFG of the folder: WRITE=1 */
+volatile uint32_t g_world_fs_writes, g_world_fs_commits, g_world_fs_denied;
 static struct {
-    uint8_t used;
-    uint32_t size, pos;
+    uint8_t used, wr, dirty;
+    uint32_t size, pos, cap;
+    uint8_t *buf;				/* writable handles: the whole file */
     fat_cursor_t cur;
     char path[WORLD_FS_PATH];
 } world_files[WORLD_FS_FILES];
@@ -861,7 +905,8 @@ static void world_fs_init(void)
     } else {				/* default sandbox: \TOS (may not exist) */
         world_fs_root[0] = '\\'; world_fs_root[1] = 'T'; world_fs_root[2] = 'O'; world_fs_root[3] = 'S'; world_fs_root[4] = 0;
     }
-    for (i = 0; i < WORLD_FS_FILES; ++i) world_files[i].used = 0;
+    for (i = 0; i < WORLD_FS_FILES; ++i) { world_files[i].used = 0; world_files[i].buf = 0; world_files[i].cap = 0; }
+    world_fs_write_ok = 0;
 }
 
 /* root + inner path into out; 0 = refused (no "..", must start with '\'). */
@@ -898,29 +943,92 @@ static int world_list_cb(const char *name, uint32_t size, uint32_t attributes, u
     return 0;
 }
 
+static void world_fs_drop(uint32_t i)
+{
+    if (world_files[i].buf)
+        (void)kmem_free(world_files[i].buf, KMEM_OWNER_KERNEL);
+    world_files[i].buf = 0; world_files[i].cap = 0;
+    world_files[i].used = 0; world_files[i].wr = 0; world_files[i].dirty = 0;
+}
+
+static int world_fs_grow(uint32_t i, uint32_t need)
+{
+    uint32_t cap = world_files[i].cap, k;
+    uint8_t *nb;
+    if (need <= cap) return 1;
+    if (need > WORLD_FS_WMAX) return 0;
+    if (cap < 16384u) cap = 16384u;
+    while (cap < need) cap <<= 1;
+    if (cap > WORLD_FS_WMAX) cap = WORLD_FS_WMAX;
+    nb = (uint8_t *)kmem_alloc(cap, 4u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+    if (!nb) nb = (uint8_t *)kmem_alloc(cap, 4u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 0);
+    if (!nb) return 0;
+    for (k = 0; k < world_files[i].size; ++k) nb[k] = world_files[i].buf[k];
+    if (world_files[i].buf) (void)kmem_free(world_files[i].buf, KMEM_OWNER_KERNEL);
+    world_files[i].buf = nb; world_files[i].cap = cap;
+    return 1;
+}
+
+/* A free slot with path filled in, or -35 (ENHNDL). */
+static int32_t world_fs_slot(const char *path, uint32_t size)
+{
+    uint32_t i, k;
+    for (i = 0; i < WORLD_FS_FILES && world_files[i].used; ++i) ;
+    if (i == WORLD_FS_FILES) return -35;
+    world_files[i].used = 1; world_files[i].wr = 0; world_files[i].dirty = 0;
+    world_files[i].size = size; world_files[i].pos = 0;
+    world_files[i].buf = 0; world_files[i].cap = 0;
+    world_files[i].cur.valid = 0;
+    for (k = 0; path[k] && k < WORLD_FS_PATH - 1; ++k) world_files[i].path[k] = path[k];
+    world_files[i].path[k] = 0;
+    return (int32_t)i;
+}
+
+static int32_t world_fs_werr(int r)
+{
+    if (r == -FAT_WRITE_INVALID) return -34;		/* EPTHNF */
+    if (r == -FAT_WRITE_NOT_EMPTY) return -36;
+    return -36;						/* EACCDN */
+}
+
 static int32_t world_fs_do(uint32_t op, uint32_t a, uint32_t b, uint32_t c)
 {
     char path[WORLD_FS_PATH];
     uint32_t i;
     switch (op) {
     case 1: {						/* OPEN */
-        uint32_t size = 0; uint8_t attr = 0;
-        if (b != 0) return -36;				/* EACCDN: read only */
+        uint32_t size = 0; uint8_t attr = 0; int32_t s;
         if (!world_fs_join((const char *)a, path, sizeof path)) return -34;
         if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND) return -33;
         if (attr & 0x10u) return -33;
-        for (i = 0; i < WORLD_FS_FILES && world_files[i].used; ++i) ;
-        if (i == WORLD_FS_FILES) return -35;		/* ENHNDL */
-        world_files[i].used = 1; world_files[i].size = size; world_files[i].pos = 0;
-        world_files[i].cur.valid = 0;
-        { uint32_t k; for (k = 0; path[k]; ++k) world_files[i].path[k] = path[k]; world_files[i].path[k] = 0; }
-        return (int32_t)i;
+        if (b != 0) {					/* Fopen for writing */
+            if (!world_fs_write_ok || (attr & 0x01u)) { ++g_world_fs_denied; return -36; }
+            if (size > WORLD_FS_WMAX) return -36;
+        }
+        s = world_fs_slot(path, size);
+        if (s < 0 || b == 0) return s;
+        i = (uint32_t)s;
+        world_files[i].wr = 1;
+        if (!world_fs_grow(i, size ? size : 1u)) { world_fs_drop(i); return -39; }	/* ENSMEM */
+        if (size) {
+            uint32_t got = 0;
+            if (kfat_read_path_at(path, 0, world_files[i].buf, size, &got) != FAT_FILE_FOUND || got != size) {
+                world_fs_drop(i); return -11;		/* EREADF */
+            }
+        }
+        return s;
     }
     case 2: {						/* READ */
         uint32_t got = 0, len = c;
         if (a >= WORLD_FS_FILES || !world_files[a].used) return -37;
         if (world_files[a].pos >= world_files[a].size) return 0;
         if (len > world_files[a].size - world_files[a].pos) len = world_files[a].size - world_files[a].pos;
+        if (world_files[a].wr) {
+            uint8_t *d = (uint8_t *)b; const uint8_t *q = world_files[a].buf + world_files[a].pos;
+            for (got = 0; got < len; ++got) d[got] = q[got];
+            world_files[a].pos += len;
+            return (int32_t)len;
+        }
         if (kfat_read_cursor(world_files[a].path, world_files[a].pos, (void *)b, len, &got,
                              &world_files[a].cur) != FAT_FILE_FOUND) return -11;
         world_files[a].pos += got;
@@ -935,10 +1043,76 @@ static int32_t world_fs_do(uint32_t op, uint32_t a, uint32_t b, uint32_t c)
         world_files[a].pos = (uint32_t)np;
         return np;
     }
-    case 4:						/* CLOSE */
+    case 4: {						/* CLOSE */
+        int32_t rc = 0;
         if (a >= WORLD_FS_FILES || !world_files[a].used) return -37;
-        world_files[a].used = 0;
-        return 0;
+        if (world_files[a].wr && world_files[a].dirty) {
+            int r = kfat_save_path(world_files[a].path, world_files[a].buf, world_files[a].size);
+            if (r) rc = world_fs_werr(r); else ++g_world_fs_commits;
+        }
+        world_fs_drop(a);
+        return rc;
+    }
+    case 8: {						/* CREATE: new empty file, writable */
+        uint32_t size = 0; uint8_t attr = 0; int r; int32_t s;
+        if (!world_fs_write_ok) { ++g_world_fs_denied; return -36; }
+        if (!world_fs_join((const char *)a, path, sizeof path)) return -34;
+        if (kfat_stat_path(path, &size, &attr) == FAT_FILE_FOUND && (attr & 0x11u)) return -36;
+        r = kfat_save_path(path, "", 0);
+        if (r) return world_fs_werr(r);
+        s = world_fs_slot(path, 0);
+        if (s < 0) return s;
+        world_files[s].wr = 1;
+        if (!world_fs_grow((uint32_t)s, 1u)) { world_fs_drop((uint32_t)s); return -39; }
+        return s;
+    }
+    case 9: {						/* WRITE */
+        const uint8_t *q = (const uint8_t *)b; uint8_t *d; uint32_t k, end;
+        if (a >= WORLD_FS_FILES || !world_files[a].used) return -37;
+        if (!world_files[a].wr) return -36;
+        end = world_files[a].pos + c;
+        if (end < world_files[a].pos || !world_fs_grow(a, end)) return -36;	/* full / too big */
+        d = world_files[a].buf + world_files[a].pos;
+        for (k = 0; k < c; ++k) d[k] = q[k];
+        world_files[a].pos = end;
+        if (end > world_files[a].size) world_files[a].size = end;
+        if (c) world_files[a].dirty = 1;
+        ++g_world_fs_writes;
+        return (int32_t)c;
+    }
+    case 10: case 11: case 12: {			/* DELETE, MKDIR, RMDIR */
+        uint32_t size = 0; uint8_t attr = 0; int r; enum fat_file_state st;
+        if (!world_fs_write_ok) { ++g_world_fs_denied; return -36; }
+        if (!world_fs_join((const char *)a, path, sizeof path)) return -34;
+        if (((const char *)a)[1] == 0) return -36;	/* the sandbox root itself */
+        st = kfat_stat_path(path, &size, &attr);
+        if (op == 11) {
+            if (st == FAT_FILE_FOUND) return -36;
+            r = kfat_mkdir_path(path);
+        } else {
+            if (st != FAT_FILE_FOUND) return op == 10 ? -33 : -34;
+            if (op == 10 && (attr & 0x10u)) return -33;
+            if (op == 12 && !(attr & 0x10u)) return -34;
+            if (attr & 0x01u) return -36;
+            for (i = 0; i < WORLD_FS_FILES; ++i)		/* still open: GEMDOS says no */
+                if (world_files[i].used) {
+                    uint32_t k; for (k = 0; path[k] && path[k] == world_files[i].path[k]; ++k) ;
+                    if (!path[k] && !world_files[i].path[k]) return -36;
+                }
+            r = kfat_delete_path(path);
+        }
+        return r ? world_fs_werr(r) : 0;
+    }
+    case 13: {						/* RENAME a -> b */
+        char dst[WORLD_FS_PATH]; uint32_t size = 0; uint8_t attr = 0; int r;
+        if (!world_fs_write_ok) { ++g_world_fs_denied; return -36; }
+        if (!world_fs_join((const char *)a, path, sizeof path)) return -34;
+        if (!world_fs_join((const char *)b, dst, sizeof dst)) return -34;
+        if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND) return -33;
+        if (kfat_stat_path(dst, &size, &attr) == FAT_FILE_FOUND) return -36;
+        r = kfat_move_path(path, dst);
+        return r ? world_fs_werr(r) : 0;
+    }
     case 5: case 6: {					/* LIST, STAT */
         struct world_list_ctx ctx;
         char dir[WORLD_FS_PATH]; const char *leaf = 0;
@@ -1004,6 +1178,95 @@ static void world_mailbox_init(void)
     mb->magic = WORLD_RUN_MAGIC;
 }
 
+/* TOS.CFG in the program's folder (world_fs_root): a line WRITE=1 (or
+   WRITE=YES/ON) lets the program write inside its folder. */
+static int world_folder_writable(void)
+{
+    char cfg[WORLD_FS_PATH], buf[256];
+    uint32_t size = 0, n = 0, i, k;
+    uint8_t attr = 0;
+    if (!world_fs_join("\\TOS.CFG", cfg, sizeof cfg)) return 0;
+    if (kfat_stat_path(cfg, &size, &attr) != FAT_FILE_FOUND || size == 0) return 0;
+    if (kfat_read_path_at(cfg, 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND) return 0;
+    buf[n] = 0;
+    for (i = 0; i < n; ++i)
+        if (buf[i] >= 'a' && buf[i] <= 'z') buf[i] = (char)(buf[i] - 32);
+    for (i = 0; i + 6 < n; ++i) {
+        static const char key[] = "WRITE=";
+        if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;	/* line start */
+        for (k = 0; key[k] && buf[i + k] == key[k]; ++k) ;
+        if (key[k]) continue;
+        k = i + 6;
+        return buf[k] == '1' || (buf[k] == 'Y' && buf[k + 1] == 'E') || (buf[k] == 'O' && buf[k + 1] == 'N');
+    }
+    return 0;
+}
+
+static int world_prog_running(void)
+{
+    world_mailbox_t *mb = WORLD_MAILBOX_T;
+    return mb->magic == WORLD_RUN_MAGIC && mb->seq != mb->done;
+}
+
+/*
+ * Ending a program whose window the user closed.  The world is stopped between
+ * slices with its Timer C frame on its own supervisor stack (world_saved_sp:
+ * d0-d7/a0-a6, then SR, PC).  If it was interrupted in USER mode inside the
+ * running program's TPA, the PC is pointed at a three-word stub "Pterm0":
+ * to GEMDOS this is the program calling Pterm0() itself, and the AES cleans up
+ * after a GEM program that never called appl_exit (gemshlib sh_ldapp).
+ * Anywhere else (the OS, an AES wait, supervisor code) we just try again on
+ * the next slice.  The agent then reports done and the window logic settles.
+ */
+#define WORLD_KILL_STUB 0x03F00780u
+static void world_kill_try(void)
+{
+    const uint8_t *frame;
+    uint16_t sr;
+    uint32_t pc, sysbase, run, bp, lo, hi;
+    uint16_t *stub = (uint16_t *)(uintptr_t)WORLD_KILL_STUB;
+
+    if (!world_kill_pending)
+        return;
+    if (!world_prog_running()) { world_kill_pending = 0; return; }
+    if (world_kill_pending != 1)
+        return;					/* Pterm0 on its way: wait for done */
+    if ((uint32_t)(kernel_timer_ticks - world_kill_at) > WORLD_KILL_GIVEUP) {
+        /* A GEM program sleeping in evnt_multi never runs its own code, so
+           it cannot be stopped from outside safely.  Bring its window back:
+           the user quits it from its own menu, like on a real ST. */
+        world_kill_pending = 0;
+        ++g_world_kills_given_up;
+        return;
+    }
+    if (!world_started || !world_saved_sp)
+        return;
+    frame = (const uint8_t *)(uintptr_t)world_saved_sp + 60;
+    sr = *(const uint16_t *)(const void *)frame;
+    pc = *(const uint32_t *)(const void *)(frame + 2);
+    if (sr & 0x2000u)
+        return;					/* supervisor: inside the OS */
+    sysbase = *(const uint32_t *)(const void *)(world_page0 + 0x4F2);
+    if (sysbase < 0x00E00000u && (sysbase < WORLD_WINDOW_MIN || sysbase >= 0x03F00000u))
+        return;
+    run = *(const uint32_t *)(uintptr_t)(sysbase + 0x28);	/* OSHEADER.p_run */
+    if (!run) return;
+    bp = *(const uint32_t *)(uintptr_t)run;
+    if (!bp) return;
+    lo = *(const uint32_t *)(uintptr_t)bp;
+    hi = *(const uint32_t *)(uintptr_t)(bp + 4);
+    if (pc < lo || pc >= hi)
+        return;					/* not the program's own code */
+    if (stub[0] != 0x4267u) {			/* clr.w -(sp); trap #1; bra.s * */
+        stub[0] = 0x4267u; stub[1] = 0x4E41u; stub[2] = 0x60FEu;
+        __asm__ __volatile__("dc.l 0x4e7a0002\n\tor.w #0x0808,%%d0\n\tdc.l 0x4e7b0002"
+                             ::: "d0", "memory");	/* movec cacr: clear both caches */
+    }
+    *(uint32_t *)(uintptr_t)(frame + 2) = WORLD_KILL_STUB;
+    world_kill_pending = 2;			/* no new window until the agent is back */
+    ++g_world_kills_done;
+}
+
 /* -1 = the world does not take TOS programs (caller uses the old persona). */
 int32_t world_request_run(const char *atos_path)
 {
@@ -1021,7 +1284,8 @@ int32_t world_request_run(const char *atos_path)
     for (i = 0; i < cut; ++i) world_fs_root[i] = atos_path[i];
     world_fs_root[cut ? cut : 0] = 0;
     if (cut == 0) { world_fs_root[0] = '\\'; world_fs_root[1] = 0; }
-    for (i = 0; i < WORLD_FS_FILES; ++i) world_files[i].used = 0;
+    for (i = 0; i < WORLD_FS_FILES; ++i) world_fs_drop(i);
+    world_fs_write_ok = world_folder_writable();
     mb->path[0] = 'H'; mb->path[1] = ':'; mb->path[2] = '\\';
     for (n = 3, i = cut + 1; atos_path[i] && n < sizeof mb->path - 1; ++i)
         mb->path[n++] = (char)((atos_path[i] >= 'a' && atos_path[i] <= 'z') ? atos_path[i] - 32 : atos_path[i]);
@@ -1043,8 +1307,14 @@ int32_t world_request_run(const char *atos_path)
 void world_test_autorun(void)
 {
     static int done;
-    uint32_t size = 0, n = 0; uint8_t attr = 0;
+    static uint32_t close_at;			/* 2nd line "CLOSE n": the user closes the window */
+    uint32_t size = 0, n = 0, i; uint8_t attr = 0;
     char buf[96];
+    if (close_at && (int32_t)(kernel_timer_ticks - close_at) >= 0) {
+        close_at = 0;
+        if (world_surface)
+            kernel_wm_close_window(WORLD_WM_PID, WORLD_WM_HANDLE);
+    }
     if (done || !g_world_enabled || WORLD_MAILBOX_T->agent != WORLD_RUN_MAGIC)
         return;
     done = 1;
@@ -1052,7 +1322,16 @@ void world_test_autorun(void)
         return;
     if (kfat_read_path_at("\\SYSTEM\\WORLD.RUN", 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND)
         return;
-    while (n && (unsigned char)buf[n - 1] < ' ') --n;
     buf[n] = 0;
+    for (i = 0; i < n && (unsigned char)buf[i] >= ' '; ++i) ;
+    if (i < n) {				/* optional second line */
+        uint32_t k = i, v = 0;
+        buf[i] = 0;
+        while (k < n && (unsigned char)buf[k] < ' ') ++k;
+        if (k + 6 < n && buf[k] == 'C' && buf[k + 1] == 'L' && buf[k + 4] == 'E') {
+            for (k += 6; k < n && buf[k] >= '0' && buf[k] <= '9'; ++k) v = v * 10u + (uint32_t)(buf[k] - '0');
+            if (v) close_at = kernel_timer_ticks + v;
+        }
+    }
     (void)world_request_run(buf);
 }

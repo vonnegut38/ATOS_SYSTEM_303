@@ -1753,6 +1753,15 @@ build/system/ATOSRUN.PRG: build/system/atosrun.o build/system/tos_start.o linker
 	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/atosrun.elf build/system/tos_start.o build/system/atosrun.o
 	python3 tools/mk_tosprg.py build/system/atosrun.elf build/system/ATOSRUN.PRG
 
+# HWTEST.TOS: drive H: write test of the windowed TOS world (system/hwtest.c).
+build/system/hwtest.o: system/hwtest.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
+build/system/HWTEST.TOS: build/system/hwtest.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/hwtest.elf build/system/tos_start.o build/system/hwtest.o
+	python3 tools/mk_tosprg.py build/system/hwtest.elf build/system/HWTEST.TOS
+
 # TOSBENCH.PRG: speed of a TOS environment (same binary on a reference ST and in the ATOS world).
 build/system/tosbench.o: system/tosbench.c
 	@mkdir -p $(@D)
