@@ -483,3 +483,27 @@ innego (pętla inline w starcie albo mechanizm poza ścieżką C).
 `atos_machine_detect()` (pierwszy kod C świata) pod `0x7E000` — jeśli po
 osiągnięciu `boot_stage = 3` zniknie, to wołający jest później (bdos/AES);
 jeśli zniknie natychmiast — pisze go asemblerowy start.
+
+
+## 19. Drabinka kanarków: czyszczenie jest PO `screen_init_address` (2026-10-28)
+
+Trzy kanarki zapisywane kolejno przez kod C świata w obszarze, który znika:
+
+| gdzie | adres | po starcie |
+|---|---|---|
+| `atos_machine_detect` | `0x7E000` | 0 |
+| `atos_screen_init_mode` | `0x7E100` | 0 |
+| `atos_screen_init_address` | `0x7E200` | 0 |
+
+Wszystkie trzy zniknęły, a ostatni zapisuje `screen_init_address` — czyli
+czyszczenie następuje **po** `boot_stage = 3`, w dalszej części startu świata
+(bdos/AES/dysk/GEMDOS), a nie w asemblerowym starcie ani w `bios_init`.
+
+Razem z §18 (brak trafień w `memset`/`bzero`) mamy dwa pewne fakty:
+
+1. to nie `memset`/`bzero` (ślad pusty),
+2. to nie asemblerowy start ani wczesny `bios_init` (kanarki znikają dopiero
+   później).
+
+**Następny krok:** kolejne kanarki dalej w starcie — koniec `bios_init`, inicj
+GEMDOS (`bdos`), AES — żeby zamknąć przedział do jednej funkcji.
