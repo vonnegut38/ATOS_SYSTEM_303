@@ -945,6 +945,34 @@ static void fb_row(char *row,const dir_ent_t *e)
     else fb_num(row+20,e->size,10u);
 }
 static void fb_side_sync(void);
+/* One file row (i = 0-based entry on the page) at surface y.  clear=1 paints
+   the row background first: used by the selection-only repaint, which must
+   erase the old highlight without the full-window FILL. */
+static void fb_add_row(unsigned i,int16_t y,int16_t ox,int clear)
+{
+    char row[34],date[18];
+    const dir_ent_t *e=&fb_all[fb_scrollmode?i:(fb_page*FB_ROWS+i)];
+    int sel=((int)(i+1)==fb_sel);
+    fb_row(row,e);
+    fb_date(date,e->datetime);
+    if(sel||clear)add(GUI_FILL,(int16_t)(4+ox),y,(uint16_t)(fb_ww-8-ox),FB_ROW_H-2,sel?0:1,0);
+    add(GUI_TEXT,(int16_t)(8+ox),y,0,0,0,row);
+    if(sel){list[n-1u].color=1;list[n-1u].background=0;}
+    add(GUI_TEXT,(int16_t)(8+ox+32*8),y,0,0,0,date);
+    if(sel){list[n-1u].color=1;list[n-1u].background=0;}
+}
+/* Selection moved from row a to row b (1-based file rows; 0 = "..", which has
+   no highlight): repaint just those two rows.  A full fb_paint redrew and
+   flushed the whole window (side column with colour icons, bars, every row)
+   for each single click - ~200 KB through the compositor per click. */
+static void fb_paint_sel(int a,int b)
+{
+    int16_t ox=(int16_t)(fb_browser?SIDE_W:0);
+    n=0;
+    if(a>=1&&a<=(int)fb_count)fb_add_row((unsigned)(a-1),(int16_t)(64+a*FB_ROW_H),ox,1);
+    if(b>=1&&b<=(int)fb_count&&b!=a)fb_add_row((unsigned)(b-1),(int16_t)(64+b*FB_ROW_H),ox,1);
+    if(n)(void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,FBW);
+}
 static void fb_paint(void)
 {
     unsigned i;int16_t y=64;uint16_t doc_h;
@@ -1016,18 +1044,7 @@ static void fb_paint(void)
      r0[0]='.';r0[1]='.';r0[13]='<';r0[14]='D';r0[15]='I';r0[16]='R';r0[17]='>';
      add(GUI_TEXT,(int16_t)(8+ox),y,0,0,0,r0);
      y=(int16_t)(y+FB_ROW_H);}
-    for(i=0;i<fb_count;++i){
-        char row[34],date[18];
-        const dir_ent_t *e=&fb_all[fb_scrollmode?i:(fb_page*FB_ROWS+i)];
-        fb_row(row,e);
-        fb_date(date,e->datetime);
-        if((int)(i+1)==fb_sel)add(GUI_FILL,(int16_t)(4+ox),y,(uint16_t)(fb_ww-8-ox),FB_ROW_H-2,0,0);
-        add(GUI_TEXT,(int16_t)(8+ox),y,0,0,0,row);
-        if((int)(i+1)==fb_sel){list[n-1u].color=1;list[n-1u].background=0;}
-        add(GUI_TEXT,(int16_t)(8+ox+32*8),y,0,0,0,date);
-        if((int)(i+1)==fb_sel){list[n-1u].color=1;list[n-1u].background=0;}
-        y=(int16_t)(y+FB_ROW_H);
-    }
+    for(i=0;i<fb_count;++i){fb_add_row(i,y,ox,0);y=(int16_t)(y+FB_ROW_H);}
     if(fb_more)add(GUI_TEXT,(int16_t)(8+ox),y,0,0,0,"MORE >");
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,FBW);
     if(fb_scrollmode){
@@ -1258,6 +1275,7 @@ static int fb_side_click(int sx,int sy)
     }
     return 1;
 }
+static uint16_t fb_decl_w,fb_decl_h;static char fb_decl_t;
 static void fb_open_at(const char *path,const char *title)
 {
     unsigned i;
@@ -1270,9 +1288,15 @@ static void fb_open_at(const char *path,const char *title)
     /* Always (re)declare the geometry: the compositor may have dropped the
        window (its X gadget) and would otherwise register a full-screen canvas
        for a handle it has no rectangle for. */
-    (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,
-              ((uint32_t)fb_ww<<16)|fb_wh,FBW);
-    (void)gfx(21,(uint32_t)(uintptr_t)fb_title,0,FBW);
+    /* Navigating inside an open window (drive / folder change) keeps its
+       geometry and title: re-declaring them made the compositor rebuild and
+       re-flush the whole frame on every drive click. */
+    if(!fb_open||fb_decl_w!=fb_ww||fb_decl_h!=fb_wh||fb_decl_t!=title[0]){
+        (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,
+                  ((uint32_t)fb_ww<<16)|fb_wh,FBW);
+        (void)gfx(21,(uint32_t)(uintptr_t)fb_title,0,FBW);
+        fb_decl_w=fb_ww;fb_decl_h=fb_wh;fb_decl_t=title[0];
+    }
     fb_open=1;
     fb_paint();
 }
@@ -1281,9 +1305,12 @@ static void fb_open_at(const char *path,const char *title)
 static uint32_t fb_click_tick;
 static int fb_click_row=-1;
 /* True when this press completes a double-click on the same list row. */
-static int fb_double(int row)
+static int fb_double(int row,uint32_t ev)
 {
-    uint32_t now=(uint32_t)hires();
+    /* Time the pair from when the presses HAPPENED (kernel timestamp), not
+       from when the busy loop got round to them: a slow repaint between the
+       two clicks used to push the second one past DBL_TICKS. */
+    uint32_t now=ev?ev:(uint32_t)hires();
     int dbl=(fb_click_row==row)&&((uint32_t)(now-fb_click_tick)<DBL_TICKS);
     fb_click_row=row;fb_click_tick=now;
     return dbl;
@@ -1351,7 +1378,7 @@ static void fb_activate(int row)
     }else if(row<=(int)fb_count){
         const dir_ent_t *e=&fb_all[fb_page*FB_ROWS+row-1];
         if(!(e->attributes&FB_ATTR_DIR)){
-            fb_sel=row;fb_paint();
+            if(row!=fb_sel){int o=fb_sel;fb_sel=row;fb_paint_sel(o,row);}
             if(fb_runnable(e->name))fb_run(e->name);
             return;
         }
@@ -1518,7 +1545,7 @@ static void tr_click(int mx,int my)
     }
     {int row=tr_row_at(my);
      if(row>=0&&(unsigned)row<tr_count){
-         if(fb_double(row+TR_MAX))tr_restore();   /* double click = restore */
+         if(fb_double(row+TR_MAX,0))tr_restore();   /* double click = restore */
          else{tr_sel=row;tr_paint();}
      }}
 }
@@ -2734,7 +2761,7 @@ int app_main(void)
              (void)gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0);
              st_next=(uint32_t)-1;}}
 #endif
-        int mx,my;unsigned buttons;uint32_t ev_tick=0;
+        int mx,my;unsigned buttons;uint32_t ev_tick=0;static uint32_t look_next;
         /* An empty-mailbox error is not a reason to tear the desktop down:
            retry.  Only the explicit CLOSE/Escape path may leave. */
 #ifdef ARK_TOS_AUDIO_AUTORUN
@@ -2797,6 +2824,12 @@ int app_main(void)
         /* Wyglad ikon: SETTINGS zmienia rozmiar (32/48/64) i gestosc siatki, a my
            przeliczamy komorki i przemalowujemy caly pulpit - inaczej stare
            komorki zostalyby z poprzedniego ukladu. */
+        /* Appearance polling costs four synchronous GFX round trips.  It ran
+           once per MESSAGE, so every mouse-motion event paid them and input
+           piled up behind it (slow file window, clicks arriving late or
+           falling out of the double-click window).  Twice a second is plenty
+           for a settings change. */
+        if((int32_t)(hires()-look_next)>=0){look_next=hires()+6144u;
         {int32_t v=gfx(49,0,0,0);
          kdbg_icon_q=(uint32_t)v;
          if(v>0){
@@ -2813,6 +2846,7 @@ int app_main(void)
          if(wall_now!=painted_wall)++kdbg_dbg_wall_diff;
          if(bg_now!=painted_bg||bar_now!=painted_bar||wall_now!=painted_wall){
              bg_dirty=1;paint();}}
+        }
         if(!pending_pop(&m)&&receive(&m,0)){pause_tick();
 #ifdef ARK_TOS_AUDIO_ACCEPT
         /* Test-only acceptance harness.  It is called from the EVENT path, right
@@ -3054,7 +3088,7 @@ int app_main(void)
             else if(fb_open&&mx>=fb_wx&&mx<fb_wx+(int)fb_ww&&
                     my>=fb_wy+16&&my<fb_wy+(int)fb_wh){
                 int srt=-1;
-                if(fb_browser&&fb_side_click(mx-(int)fb_wx,my-(int)fb_wy-16)){fb_paint();}
+                if(fb_browser&&fb_side_click(mx-(int)fb_wx,my-(int)fb_wy-16)){/* fb_open_at painted */}
                 else if((srt=fb_sort_at(mx,my))>=0){
                     if(fb_sort!=(uint8_t)srt){
                         fb_sort=(uint8_t)srt;
@@ -3063,8 +3097,9 @@ int app_main(void)
                 }else{
                     int row=fb_row_at(my);
                     if(row>=0&&row<=(int)fb_count+1){
-                        if(fb_double(row))fb_activate(row);   /* double click opens */
-                        else{fb_sel=row;fb_paint();}          /* single click selects */
+                        if(fb_double(row,ev_tick))fb_activate(row);   /* double click opens */
+                        else if(row!=fb_sel){int o=fb_sel;fb_sel=row;
+                            if(row<=(int)fb_count)fb_paint_sel(o,row);else fb_paint();}
                     }
                 }
             }

@@ -79,3 +79,21 @@ Pomiar w Hatari (13 akcji menu: otwórz, 3× przełącz, zamknij, …):
 do karty poszło **196 KB** łącznie (`kdbg_flush_words`), czyli ok. 15 KB na
 akcję; wcześniej każde zamknięcie/przełączenie wysyłało cały ekran (480 KB) —
 ok. **25× mniej** danych przez szynę do ET4000, a CPU nie rysuje tapety i ikon.
+
+## My Atari: szybkosc i gubione kliki (29.10)
+
+Przyczyny:
+- Petla pulpitu robila polling wygladu (gfx 49 + 3x GFX_THEME = 4 synchroniczne
+  wywolania GFX) przy KAZDEJ wiadomosci, takze przy kazdym ruchu myszy.  Wejscie
+  kolejkowalo sie za tym; kliki przychodzily z opoznieniem, a dwuklik (liczony
+  od chwili obslugi) wypadal poza DBL_TICKS - "nie lapie klikniecia".
+  Teraz polling co 0,5 s (look_next).
+- Kazdy klik w wiersz = pelne fb_paint (FILL calego okna, kolumna z kolorowymi
+  ikonami, paski, wszystkie wiersze) i flush calego okna.  Teraz fb_paint_sel()
+  rysuje tylko stary i nowy wiersz.
+- Dwuklik liczony z ev_tick (znacznik jadra z chwili nacisniecia), nie z hires()
+  w chwili obslugi.
+- Klik w dysk/skrot: fb_open_at malowal, a wywolujacy malowal drugi raz; oprocz
+  tego za kazdym razem deklarowal od nowa okno i tytul (GFX_WINDOW + 21), co
+  przebudowywalo cala ramke.  Teraz jedno malowanie, deklaracja tylko gdy okno
+  zamkniete albo zmienil sie rozmiar/tytul.
