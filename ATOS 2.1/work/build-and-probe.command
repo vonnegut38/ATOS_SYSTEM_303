@@ -20,6 +20,11 @@ if [ -f "$WORK/.nmsize" ]; then
   case "$o" in *.elf) ( cd "$P" && m68k-elf-objdump -d -h "$o" > "$WORK/objdump.txt" 2>&1 ) ;; esac
   exit 0
 fi
+# work/.pyscript: run one python script from work/ (ad-hoc emulator tests).
+if [ -f "$WORK/.pyscript" ]; then
+  S=$(tr -cd 'A-Za-z0-9_.-' < "$WORK/.pyscript"); rm -f "$WORK/.pyscript"
+  python3 "$WORK/$S" > "$WORK/pyscript.log" 2>&1; echo "rc=$?" >> "$WORK/pyscript.log"; exit 0
+fi
 # work/.mkaurora: rebuild atos-aurora.img here on the Mac (the VM's copy of
 # an 800 MB image through the folder mount is too slow), then go on.
 if [ -f "$WORK/.mkaurora" ]; then
