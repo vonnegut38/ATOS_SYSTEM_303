@@ -99,6 +99,8 @@ static void mono_span_copy(const uint8_t *src,uint8_t *dst,
     }
     while(d<end){mono_bit_copy(src,dst,s,d);++s;++d;}
 }
+/* Set at boot on a 68020+ (misaligned long access is legal there). */
+uint8_t wm_blit_misaligned_ok;
 void wm_copy_rect(wm_fb_t *dst,const wm_fb_t *src,const wm_rect_t *d,uint16_t sx,uint16_t sy)
 {
     int row,col,dx,source_x,width,skip;
@@ -122,9 +124,23 @@ void wm_copy_rect(wm_fb_t *dst,const wm_fb_t *src,const wm_rect_t *d,uint16_t sx
             /* Keep both pointers aligned for portable 32-bit accesses.
                Equal alignment phases need only a short byte prefix. */
             int n=d->w;uint8_t *dp=drow+d->x;const uint8_t *sp=srow+sx;
-            while(n&&(((uintptr_t)dp|(uintptr_t)sp)&3u)){*dp++=*sp++;--n;}
-            while(n>=4){*(uint32_t *)(void *)dp=*(const uint32_t *)(const void *)sp;dp+=4;sp+=4;n-=4;}
-            while(n--){*dp++=*sp++;}
+            if(wm_blit_misaligned_ok||!(((uintptr_t)dp^(uintptr_t)sp)&3u)){
+                /* Align the DESTINATION; the 68020+ reads a misaligned long in
+                   hardware.  With different phases the old loop never reached
+                   alignment and copied every row byte by byte (a window whose
+                   client x was not a multiple of 4: ~44 ms per full blit of
+                   My Atari, the pointer frozen meanwhile). */
+                while(n&&((uintptr_t)dp&3u)){*dp++=*sp++;--n;}
+                while(n>=16){
+                    uint32_t *d4=(uint32_t *)(void *)dp;const uint32_t *s4=(const uint32_t *)(const void *)sp;
+                    d4[0]=s4[0];d4[1]=s4[1];d4[2]=s4[2];d4[3]=s4[3];dp+=16;sp+=16;n-=16;}
+                while(n>=4){*(uint32_t *)(void *)dp=*(const uint32_t *)(const void *)sp;dp+=4;sp+=4;n-=4;}
+            }else if(!(((uintptr_t)dp^(uintptr_t)sp)&1u)){
+                /* 68000, same 16-bit phase: word copy */
+                if(n&&((uintptr_t)dp&1u)){*dp++=*sp++;--n;}
+                while(n>=2){*(uint16_t *)(void *)dp=*(const uint16_t *)(const void *)sp;dp+=2;sp+=2;n-=2;}
+            }
+            while(n-->0){*dp++=*sp++;}
         }else if(dst->bpp==1&&src->bpp==1){
             /* Window/canvas blit: fast bit-aligned mono copy. */
             mono_span_copy(srow,drow,sx,(uint16_t)d->x,(uint16_t)d->w,(uint16_t)src->pitch);

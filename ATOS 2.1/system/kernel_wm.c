@@ -2369,6 +2369,29 @@ static void deco_text(wm_fb_t *fb,int16_t x,int16_t y,uint8_t code,uint8_t ink,u
     const uint8_t *glyph=font_glyph((char)code,1u);
     int row,bit;
     if(!glyph)return;
+    /* Fast path: the whole 8x16 cell lies inside one visible chrome rect (the
+       usual case), so no pixel can punch through a window above - write the
+       glyph straight into the framebuffer.  The per-pixel path called
+       deco_hit() for every pixel of every title character (~36 ms of chrome
+       for one full-window repaint of My Atari). */
+    if(fb&&fb->bpp==8u&&x>=0&&y>=0&&x+8<=(int)fb->w&&y+16<=(int)fb->h){
+        unsigned i;
+        for(i=0;i<deco_nv;++i){
+            const wm_rect_t *v=&deco_vis[i];
+            if(x>=v->x&&y>=v->y&&x+8<=v->x+(int)v->w&&y+16<=v->y+(int)v->h){
+                uint8_t *rp=fb->data+(uint32_t)y*fb->pitch+(uint32_t)x;
+                for(row=0;row<16;++row,rp+=fb->pitch){
+                    uint8_t bits=glyph[row];
+                    if(!bits)continue;
+                    for(bit=0;bit<8;++bit){
+                        if(bits&(uint8_t)(0x80u>>bit))rp[bit]=ink;
+                        else if(opaque)rp[bit]=paper;
+                    }
+                }
+                return;
+            }
+        }
+    }
     for(row=0;row<16;++row){
         uint8_t bits=glyph[row];
         if(!bits)continue;

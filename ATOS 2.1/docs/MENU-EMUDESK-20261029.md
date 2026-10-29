@@ -97,3 +97,26 @@ Przyczyny:
   tego za kazdym razem deklarowal od nowa okno i tytul (GFX_WINDOW + 21), co
   przebudowywalo cala ramke.  Teraz jedno malowanie, deklaracja tylko gdy okno
   zamkniete albo zmienil sie rozmiar/tytul.
+
+### Zaciecie ~0,1 s po pierwszym kliku (29.10, druga runda)
+
+Pomiar w Hatari (wstrzykniecie kursora przez debugger: ksess_mx/ksess_my,
+`m:X,Y` i `dbl` w work/.keys; liczniki kdbg_recompose_cycles / kdbg_deco_cycles
+w jednostkach hires, 12288/s):
+
+| zmiana katalogu w My Atari | przed | po |
+|---|---|---|
+| chrom okien (deco)        | 442 (36 ms) | 164 (13 ms) |
+| kompozycja (recompose)    | 542 (44 ms) | 446 (36 ms) |
+
+- Klik w ikone pulpitu robil pelne paint(): czyszczenie wszystkich komorek
+  tapeta + pasek gorny -> prostokat uszkodzenia ~800x500, kursor stal.  Teraz
+  paint_hover(stara,nowa) - tylko dwie komorki.
+- deco_text: szybka sciezka - glif w calosci w jednym widocznym prostokacie
+  pisany wprost do bufora (wczesniej deco_hit() na kazdy piksel tytulu).
+- wm_copy_rect 8 bpp: przy roznej fazie wyrownania zrodla i celu kopiowal
+  bajt po bajcie (petla wyrownania nigdy sie nie konczyla).  Na 68020+
+  (wm_blit_misaligned_ok, ustawiane w kernel_main) kopiuje dlugimi slowami.
+- Kolumna boczna My Atari (ikony dyskow/folderow) malowana tylko przy zmianie
+  podswietlenia lub rozmiaru (fb_side_painted).
+- Usuniete testy F1..F5 (script_*) z pulpitu - miejsce w budzecie 32 KB.

@@ -27,7 +27,11 @@ static unsigned current,mask=1,request,modifiers;
 static uint8_t autostart_desk;
 static unsigned autostart_target;
 uint32_t kdbg_desk_set,kdbg_desk_take;
-static int enabled,menu,mouse_x=600,mouse_y=8;
+static int enabled,menu;
+/* Global (not static) so the probe can park the pointer through the debugger. */
+int ksess_mx=600,ksess_my=8;
+#define mouse_x ksess_mx
+#define mouse_y ksess_my
 static void (*session_reset)(void);
 void ksessions_set_reset(void (*fn)(void)){session_reset=fn;}
 static uint32_t mouse_buttons;

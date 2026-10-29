@@ -1,4 +1,5 @@
 #include "boot_protocol.h"
+#include "cpu_ops.h"
 #include "kernel_memory.h"
 #include "tos_async.h"
 #include "kernel_audio.h"
@@ -408,6 +409,8 @@ void kernel_main(const boot_handoff_t *h)
     kernel_exception_bind(h);
     if(h->cpu_type>1u)__asm__ volatile("moveq #0,%d0\n\t.long 0x4e7b0801");
     kernel_exception_install(h->cpu_type);
+    {extern uint8_t wm_blit_misaligned_ok;
+     wm_blit_misaligned_ok=(uint8_t)(cpu_ops_family_for(h->cpu_type)>=CPU_FAM_68020);}
     /* No banner or system table: the ROM POST already lists CPU/RAM, and the
        single LOADING COMPONENTS status line carries the rest. Only failures
        print a full line (the user's request). */

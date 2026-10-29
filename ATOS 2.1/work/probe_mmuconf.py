@@ -75,9 +75,25 @@ try:
     except OSError:
         keys = []
     if keys:
+        _ks = dict((nm, int(a, 16)) for nm, a in
+                   (x.split("=") for x in os.environ.get("KSYMS", "").split() if "=" in x))
         for k in keys:
-            h.cmd("hatari-event keydown %s" % k, delay=0.15)
-            h.cmd("hatari-event keyup %s" % k, delay=0.6)
+            if k.startswith("m:") and "ksess_mx" in _ks:
+                # park the pointer: ksess_mx, ksess_my are adjacent 32-bit ints
+                x, y = (int(v) for v in k[2:].split(","))
+                # the Hatari debugger reads bare numbers as DECIMAL: write $hex bytes
+                for nm, v in (("ksess_mx", x), ("ksess_my", y)):
+                    if nm in _ks:
+                        h.cmd("hatari-debug w $%x %s" % (_ks[nm], " ".join("$%02x" % c for c in v.to_bytes(4, "big"))), delay=0.8)
+            elif k == "dbl":
+                h.cmd("hatari-event doubleclick", delay=0.6)
+            elif k.startswith("w:"):
+                time.sleep(float(k[2:]))
+            elif k.startswith("snap"):
+                snap(k)
+            else:
+                h.cmd("hatari-event keydown %s" % k, delay=0.15)
+                h.cmd("hatari-event keyup %s" % k, delay=0.6)
         try:
             _kw = float(Path(P + "/work/.keywait").read_text().strip())
         except (OSError, ValueError):

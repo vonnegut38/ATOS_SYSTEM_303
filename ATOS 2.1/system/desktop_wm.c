@@ -646,56 +646,8 @@ static void paint_menu(void)
     if(opening)mn_overlay();
 }
 
-/* Scripted compositor tests (F1/F2/F3): inject synthetic mouse events so the
-   drag / resize / raise paths can be exercised without a host mouse. */
-static void inject(int x,int y,unsigned buttons)
-{
-    (void)gfx(GFX_MOUSE_INJECT,(uint32_t)(((uint32_t)(uint16_t)x<<16)|(uint16_t)y),0,(uint32_t)buttons);
-    pause_tick();pause_tick();
-}
-static void script_drag(void)
-{
-    int y;
-    inject(500,50,1u);                       /* grab the WINDEMO title */
-    for(y=65;y<=150;y+=15)inject(500,y,1u);
-    inject(500,150,0u);                      /* release -> wm_move */
-    (void)gfx(GFX_MOUSE_SCRIPT,0,0,0);       /* real IKBD mouse takes over again */
-    copytext(status,"DRAG DONE",sizeof(status));paint();
-}
-static void script_resize(void)
-{
-    int x,y;
-    inject(598,226,1u);                      /* bottom-right corner */
-    for(x=590,y=216;x>=540;x-=10,y-=8)inject(x,y,1u);
-    inject(540,196,0u);                      /* release -> wm_resize */
-    (void)gfx(GFX_MOUSE_SCRIPT,0,0,0);
-    copytext(status,"RESIZE DONE",sizeof(status));paint();
-}
-/* F5: drag the desktop's OWN window (the slow path: the app redraws its
-   canvas; region-limited now). */
-static void script_move(void)
-{
-    int y;
-    inject(200,55,1u);
-    for(y=70;y<=160;y+=15)inject(200,y,1u);
-    inject(200,160,0u);
-    (void)gfx(GFX_MOUSE_SCRIPT,0,0,0);
-    copytext(status,"MOVE DONE",sizeof(status));paint();
-}
-/* F4: open the FILE pull-down and leave it open, so the menu-above-windows
-   overlay can be checked with a window sitting under the list. */
-static void script_menu(void)
-{
-    inject(20,8,1u);inject(20,8,0u);
-    (void)gfx(GFX_MOUSE_SCRIPT,0,0,0);
-    copytext(status,"MENU OPEN",sizeof(status));paint();
-}
-static void script_raise(void)
-{
-    inject(450,150,1u);inject(450,150,0u);   /* click the client -> raise */
-    (void)gfx(GFX_MOUSE_SCRIPT,0,0,0);
-    copytext(status,"RAISE DONE",sizeof(status));paint();
-}
+/* (The F1..F5 scripted compositor tests were removed: fixed coordinates of
+   long-gone demo windows, and the bytes are needed in the 32 KB budget.) */
 static int tos_program_path(const char *path);
 static void spawn_run(void)
 {
@@ -945,6 +897,7 @@ static void fb_row(char *row,const dir_ent_t *e)
     else fb_num(row+20,e->size,10u);
 }
 static void fb_side_sync(void);
+static int fb_side_painted=-2;static uint16_t fb_side_h;   /* side column cache */
 /* One file row (i = 0-based entry on the page) at surface y.  clear=1 paints
    the row background first: used by the selection-only repaint, which must
    erase the old highlight without the full-window FILL. */
@@ -991,9 +944,15 @@ static void fb_paint(void)
                        :(uint16_t)(fb_wh-16);
     if(doc_h<(uint16_t)(fb_wh-16))doc_h=(uint16_t)(fb_wh-16);
     n=0;
-    add(GUI_FILL,0,0,fb_ww,doc_h,1,0);
+    /* The side column (drive and folder icons) only changes with its
+       highlight or the window size: a folder / drive change used to redraw
+       and flush it together with the list every time. */
+    fb_side_sync();
+    {int side=fb_browser&&(fb_side_painted!=fb_side_sel||fb_side_h!=doc_h);
+    add(GUI_FILL,side?0:ox,0,(uint16_t)(fb_ww-(side?0:ox)),doc_h,1,0);
     /* ---- kolumna boczna (tylko tryb "My Atari") ---- */
-    if(fb_browser){
+    if(side){
+        fb_side_painted=fb_side_sel;fb_side_h=doc_h;
         unsigned idx=0;int16_t sy=SIDE_TOP;
         add(GUI_FILL,0,0,SIDE_W,doc_h,1,0);
         add(GUI_FILL,(int16_t)(SIDE_W-2),0,2,doc_h,0,0);      /* separator */
@@ -1017,7 +976,7 @@ static void fb_paint(void)
             add(GUI_TEXT,8+icon_px,(int16_t)(sy+(icon_px>20?(icon_px-16)/2:2)),0,0,0,user_short_labels[i]);
             if((int)idx==fb_side_sel){list[n-1u].color=1;list[n-1u].background=0;}
         }
-    }
+    }}
     /* Path bar: sunken, so it reads as a field and not as a stray white strip. */
     add(GUI_BEVEL,(int16_t)(4+ox),2,(uint16_t)(fb_ww-10-ox),18,0,0);
     list[n-1u].reserved=1;
@@ -1056,7 +1015,6 @@ static void fb_paint(void)
         (void)gfx(29,(uint32_t)(uint16_t)(fb_wh-16),0,FBW);
     }
     kdbg_mya_items=n;kdbg_mya_files=fb_count;
-    fb_side_sync();
 }
 /* ---- SETUP window: resolution selector -------------------------------- */
 /* A normal decorated WM window (handle 5).  The compositor owns the frame and
@@ -1295,7 +1253,7 @@ static void fb_open_at(const char *path,const char *title)
         (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,
                   ((uint32_t)fb_ww<<16)|fb_wh,FBW);
         (void)gfx(21,(uint32_t)(uintptr_t)fb_title,0,FBW);
-        fb_decl_w=fb_ww;fb_decl_h=fb_wh;fb_decl_t=title[0];
+        fb_decl_w=fb_ww;fb_decl_h=fb_wh;fb_decl_t=title[0];fb_side_painted=-2;
     }
     fb_open=1;
     fb_paint();
@@ -2944,11 +2902,6 @@ int app_main(void)
             }else if(!fb_open&&!run_mode&&scan==0x1cu){
                 if(sel_icon>=0)icon_activate(sel_icon);
             }
-            else if(scan==0x3bu)script_drag();                       /* F1 test */
-            else if(scan==0x3cu)script_resize();                      /* F2 test */
-            else if(scan==0x3du)script_raise();
-            else if(scan==0x3eu)script_menu();
-            else if(scan==0x3fu)script_move();
             else if(scan==0x40u)(void)gfx(28,0,0,0);   /* F6: kernel autodrag test */
             else if(scan==0x41u){fb_browser=0u;fb_open_at("\\","DISK C:");}   /* F7: file window */
             /* F8 (0x43): TEST - otworz okno plikow od razu w danym katalogu.
@@ -2979,7 +2932,7 @@ int app_main(void)
         }
         if(m.v[0]==ATOS_DISPLAY_CHANGED){
             mode_query();bg_dirty=1;paint();
-            if(fb_open)fb_paint();
+            fb_side_painted=-2;if(fb_open)fb_paint();
             if(trash_open)tr_paint();
             continue;
         }
@@ -2996,7 +2949,7 @@ int app_main(void)
             if(wh==FBW&&fb_open){
                 int resized=(nw&&nh&&(nw!=fb_ww||nh!=fb_wh));
                 fb_wx=nx;fb_wy=ny;
-                if(resized){fb_ww=nw;fb_wh=nh;fb_page=0;fb_page_calc();fb_paint();
+                if(resized){fb_ww=nw;fb_wh=nh;fb_page=0;fb_page_calc();fb_side_painted=-2;fb_paint();
                             desktop_save_quiet();}
             }else if(wh==TRW&&trash_open){
                 int resized=(nw&&nh&&(nw!=tr_ww||nh!=tr_wh));
@@ -3113,7 +3066,7 @@ int app_main(void)
                 drag_gy=my-(GRID_Y+(int)icons[ic].gy*CELL_H);
             }
             /* Empty desktop: a stray click clears the icon selection. */
-            else if(sel_icon>=0){sel_icon=-1;paint();}
+            else if(sel_icon>=0){int o=sel_icon;sel_icon=-1;paint_hover(o,-1);}
         }else if((buttons&1u)&&drag_icon>=0){
             /* Dragging: snap the picked icon to the grid cell under the pointer,
                swapping with whatever already occupies that cell. */
@@ -3141,8 +3094,11 @@ int app_main(void)
                     int dbl=(dbl_icon==drag_icon)&&((uint32_t)(now-dbl_tick)<DBL_TICKS);
                     if(dbl){icon_activate(drag_icon);dbl_icon=-1;}
                     else{dbl_icon=drag_icon;dbl_tick=now;}
-                    sel_icon=drag_icon;
-                    paint();
+                    /* Only the old and new selection cells: a full paint()
+                       cleared and redrew every icon (and the bars) on each
+                       click - the pointer stalled ~0.1 s on the first click. */
+                    {int o=sel_icon;sel_icon=drag_icon;
+                     if(dbl)paint();else paint_hover(o,drag_icon);}
                 }
                 drag_icon=-1;
             }
