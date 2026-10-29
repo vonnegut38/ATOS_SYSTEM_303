@@ -2260,6 +2260,20 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         if(services->floppy_mount)(void)services->floppy_mount();
         if(!services->floppy_read_file(name,pointer1,argument0,&fsize)){user_syscall_result=-1;return 0;}
         user_syscall_result=(int32_t)fsize;return 0;}
+    if(call==91u){char label[12];unsigned i;
+        extern int32_t kernel_floppy_format(uint32_t op,uint32_t arg,const char *label);
+        label[0]=0;
+        if(pointer0&&argument0==1u){
+            if(!user_string((const char *)pointer0,12u)){user_syscall_result=-0x3c0;return 0;}
+            for(i=0;i<11u&&((const char *)pointer0)[i];++i)label[i]=((const char *)pointer0)[i];
+            label[i]=0;}
+        user_syscall_result=kernel_floppy_format(argument0,argument1,label);
+        /* the BIOS floppy reader caches the BPB and the head position: remount */
+        /* ... and that remount is also the verification: the new boot sector
+           must read back and parse (-20 = written, but not readable). */
+        if(argument0==2u&&services&&services->floppy_mount&&
+           !services->floppy_mount()&&user_syscall_result==0)user_syscall_result=-20;
+        return 0;}
     if(call>=49u&&call<=51u){char target[64];
         if(!user_path((const char *)pointer0,path)){user_syscall_result=-FAT_WRITE_INVALID;return 0;}
         if(call==49u){

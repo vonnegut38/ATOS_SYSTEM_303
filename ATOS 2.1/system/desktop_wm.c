@@ -131,16 +131,17 @@ static uint16_t tr_ww=440,tr_wh=300;
 static uint8_t trash_open;
 static unsigned tr_count;
 static int tr_sel=-1;
-static char tr_name[TR_MAX][13],tr_bucket[TR_MAX][13],tr_msg[32];
+static char (*tr_name)[13],(*tr_bucket)[13],tr_msg[32];   /* heap, TR_MAX */
 static uint32_t tr_size[TR_MAX];
 static uint8_t tr_isdir[TR_MAX];
-static dir_ent_t tr_ents[TR_MAX],tr_inner[2];
+static dir_ent_t *tr_ents,tr_inner[2];      /* tr_ents: heap, TR_MAX */
 
 /* ---- My Atari window (handle 6): the drives C:, D: and HDD partitions ----
    A "Computer" folder that replaces the separate DISK C / DISK D icons. */
 /* Stare okno "My Atari" (lista dyskow) zastapione przegladarka z kolumna
    boczna w oknie plikow; zostaja tylko dane potrzebne do listy dyskow. */
-static system_report_t ma_info;
+static system_report_t *ma_info_p;          /* heap */
+#define ma_info (*ma_info_p)
 static unsigned ma_count;
 
 #define MENU_X 8
@@ -173,7 +174,7 @@ static char status[40];
    until the GFX mailbox was full and send() started failing (the desktop froze
    mid-drag).  Keep them in a small queue for the main loop instead. */
 #define PEND_MAX 16u
-static gui_message_t pending[PEND_MAX];
+static gui_message_t *pending;              /* heap: PEND_MAX entries */
 static unsigned pending_head,pending_tail;
 static void copy_message(gui_message_t *d,const gui_message_t *s)
 {unsigned j;for(j=0;j<sizeof(*d);++j)((uint8_t *)d)[j]=((const uint8_t *)s)[j];}
@@ -418,6 +419,114 @@ static void paint_run(void)
     add(GUI_TEXT,(int16_t)(158+(int)run_len*8),146,0,0,0,"_");
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
 }
+/* ---- Menu bar (EmuDesk-like: DESK / FILE / VIEW / OPTIONS) ---------------
+   The menus come from \SYSTEM\MENU.CFG, so the bar can grow without growing
+   DESKTOP.APP (it lives at the edge of its 32 KB PC-relative window):
+       [FILE]                     a menu title
+       SHOW INFO...=\SYSTEM\APP\FILEOPS.APP INFO %s     program + arguments
+       -                          a separator line
+       OPEN TERMINAL=*T           a desktop builtin (see mn_builtin)
+   %s = the file selected in the file window, %d = that window's folder.
+   No MENU.CFG: the old FILE/OPTIONS menus (mn_default). */
+#define MN_MENUS 5u
+#define MN_ITEMS 16u
+typedef struct {char label[22];char act[42];} mn_item_t;
+typedef struct {char title[12];uint8_t count;int16_t x;uint16_t w;mn_item_t item[MN_ITEMS];} mn_menu_t;
+static mn_menu_t *mn;
+static uint8_t mn_count;
+static const char mn_default[]="[FILE]\nOPEN TERMINAL=*T\nRUN...=*R\nSAVE DESKTOP=*S\nCLOSE=*Q\n"
+    "[OPTIONS]\nSETTINGS=\\SYSTEM\\APP\\SETTINGS.APP\nTHEMES=\\SYSTEM\\APP\\SETTINGS.APP THEMES\n";
+static char *read_all(const char *path);
+static void mn_load(void)
+{
+    const char *src;unsigned i=0,len,k;int16_t x=8;
+    if(!mn)return;
+    mn_count=0;
+    src=read_all("\\SYSTEM\\MENU.CFG");
+    if(!src||!src[0])src=mn_default;
+    for(len=0;src[len];++len){}
+    while(i<len){
+        char line[72];unsigned l=0,eq;
+        while(i<len&&src[i]!='\n'){if(src[i]!='\r'&&l<71u)line[l++]=src[i];++i;}
+        if(i<len)++i;
+        line[l]=0;
+        if(!l||line[0]==';')continue;
+        if(line[0]=='['){
+            mn_menu_t *m;
+            if(mn_count>=MN_MENUS)break;
+            m=&mn[mn_count++];
+            for(k=0;k+1u<l&&line[k+1]!=']'&&k<11u;++k)m->title[k]=line[k+1];
+            m->title[k]=0;m->count=0;m->x=x;m->w=96;
+            x=(int16_t)(x+(int16_t)k*8+24);
+            continue;
+        }
+        if(!mn_count)continue;
+        {mn_menu_t *m=&mn[mn_count-1u];mn_item_t *it;
+         if(m->count>=MN_ITEMS)continue;
+         it=&m->item[m->count++];
+         for(eq=0;eq<l&&line[eq]!='=';++eq){}
+         for(k=0;k<eq&&k<21u;++k)it->label[k]=line[k];
+         it->label[k]=0;
+         it->act[0]=0;
+         if(eq<l){for(k=0;eq+1u+k<l&&k<41u;++k)it->act[k]=line[eq+1u+k];it->act[k]=0;}
+         for(k=0;it->label[k];++k){}
+         if(k*8u+24u>m->w)m->w=(uint16_t)(k*8u+24u);}
+    }
+}
+static void mn_box(int16_t *bx,uint16_t *bw,unsigned *items)
+{
+    const mn_menu_t *m=&mn[menu_which<mn_count?menu_which:0];
+    *bx=m->x;*bw=m->w;*items=m->count;
+    if(*bx+(int)*bw>(int)SCRW)*bx=(int16_t)((int)SCRW-(int)*bw);
+}
+static void mn_add_list(void)
+{
+    int16_t bx;uint16_t bw;unsigned items,i;
+    if(!mn_count)return;
+    mn_box(&bx,&bw,&items);
+    add(GUI_FILL,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),1,0);
+    add(GUI_BEVEL,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),0,0);   /* raised */
+    for(i=0;i<items;++i){
+        const char *lbl=mn[menu_which].item[i].label;
+        int16_t y=(int16_t)(MENU_Y+(int)i*MENU_ROW);
+        if(lbl[0]=='-'){add(GUI_FILL,(int16_t)(bx+4),(int16_t)(y+MENU_ROW/2),(uint16_t)(bw-8),1,3,0);continue;}
+        if(i==menu_sel){
+            /* Inverse video: black bar, white glyphs (background 0). */
+            add(GUI_FILL,(int16_t)(bx+2),(int16_t)(y+1),(uint16_t)(bw-4),(uint16_t)(MENU_ROW-2),0,0);
+            add(GUI_TEXT,(int16_t)(bx+8),(int16_t)(y+2),0,0,1,lbl);
+            list[n-1u].background=0;
+        }else
+            add(GUI_TEXT,(int16_t)(bx+8),(int16_t)(y+2),0,0,0,lbl);
+    }
+}
+static void mn_overlay(void)
+{
+    int16_t bx;uint16_t bw;unsigned items;
+    if(!mn_count)return;
+    mn_box(&bx,&bw,&items);
+    (void)gfx(GFX_OVERLAY,((uint32_t)(uint16_t)bx<<16)|(uint16_t)MENU_Y,
+              ((uint32_t)bw<<16)|(uint16_t)(items*MENU_ROW),1u);
+}
+/* Title under x on the bar, or -1. */
+static int mn_title_at(int mx)
+{
+    unsigned i,k;
+    for(i=0;i<mn_count;++i){
+        for(k=0;mn[i].title[k];++k){}
+        if(mx>=mn[i].x-4&&mx<mn[i].x+(int)k*8+4)return (int)i;
+    }
+    return -1;
+}
+static void mn_open(unsigned which)
+{
+    int was=menu_open;
+    if(!mn_count)return;
+    if(which>=mn_count)which=0;
+    menu_which=(uint8_t)which;menu_open=1;menu_sel=0;
+    if(mn[which].item[0].label[0]=='-')menu_sel=1;
+    if(was){(void)gfx(GFX_OVERLAY,0,0,0);bg_dirty=1;paint();}   /* erase the old list */
+    else paint_menu();
+}
 /* Tlo pod elementem pulpitu: wzor tapety (te same wspolrzedne ekranu) albo
    jednolity kolor, gdy tapety nie ma. */
 static void add_bg(int16_t x,int16_t y,uint16_t w,uint16_t h)
@@ -482,33 +591,11 @@ static void paint(void)
         else add(GUI_FILL,0,0,SCRW,16,1,0);
     }
     add(GUI_FILL,0,16,SCRW,1,0,0);                          /* 1px bottom edge */
-    add(GUI_TEXT,8,0,0,0,0,"FILE");                         /* fills the 16px bar */
-    list[n-1u].reserved=1;                                  /* no background: the
-        bar is a gradient the renderer cannot know about */
-    add(GUI_TEXT,72,0,0,0,0,"SETTINGS");
-    list[n-1u].reserved=1;
-    if(menu_open){
-        /* EmuTOS-style pull-down: FILE and OPTIONS each own their own list. */
-        int16_t bx=(int16_t)(menu_which?OPT_X:MENU_X);
-        uint16_t bw=(uint16_t)(menu_which?OPT_W:MENU_W);
-        unsigned items=menu_which?OPT_ITEMS:MENU_ITEMS;
-        add(GUI_FILL,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),1,0);
-        add(GUI_BEVEL,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),0,0);   /* raised */
-        for(i=0;i<items;++i){
-            int sel=(i==menu_sel);
-            const char *lbl=menu_which?
-                ((i==0u)?"DISPLAY":(i==1u)?"THEMES":""):
-                ((i==0u)?"OPEN TERMINAL":(i==1u)?"RUN...":(i==2u)?"SAVE DESKTOP":"CLOSE");
-            if(sel){
-                /* Inverse video: black bar, white glyphs (background 0). */
-                add(GUI_FILL,(int16_t)(bx+2),(int16_t)(MENU_Y+(int)i*MENU_ROW+1),
-                    (uint16_t)(bw-4),(uint16_t)(MENU_ROW-2),0,0);
-                add(GUI_TEXT,(int16_t)(bx+6),(int16_t)(MENU_Y+(int)i*MENU_ROW+2),0,0,1,lbl);
-                list[n-1u].background=0;
-            }else
-                add(GUI_TEXT,(int16_t)(bx+6),(int16_t)(MENU_Y+(int)i*MENU_ROW+2),0,0,0,lbl);
-        }
+    for(i=0;i<mn_count;++i){                                /* DESK FILE VIEW OPTIONS */
+        add(GUI_TEXT,mn[i].x,0,0,0,0,mn[i].title);
+        list[n-1u].reserved=1;      /* no background: the bar is a gradient */
     }
+    if(menu_open)mn_add_list();
     if(run_mode)add_run_box();
     if(notice[0]&&(uint32_t)(hires()-notice_tick)<NOTICE_TICKS){
         add(GUI_TEXT,8,20,0,0,0,notice);
@@ -522,13 +609,7 @@ static void paint(void)
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
     /* Tell the kernel where the pull-down list is so it stays above app
        windows (they may sit at y=16, exactly where the list starts). */
-    if(menu_open){
-        int16_t bx=(int16_t)(menu_which?OPT_X:MENU_X);
-        uint16_t bw=(uint16_t)(menu_which?OPT_W:MENU_W);
-        unsigned items=menu_which?OPT_ITEMS:MENU_ITEMS;
-        (void)gfx(GFX_OVERLAY,((uint32_t)(uint16_t)bx<<16)|(uint16_t)MENU_Y,
-                  ((uint32_t)bw<<16)|(uint16_t)(items*MENU_ROW),1u);
-    }
+    if(menu_open)mn_overlay();
 }
 
 /* Redraw ONLY the pull-down list.  Menu navigation used to call paint(), which
@@ -538,29 +619,10 @@ static void paint(void)
    window that overlaps it. */
 static void paint_menu(void)
 {
-    unsigned i,items=menu_which?OPT_ITEMS:MENU_ITEMS;
-    int16_t bx=(int16_t)(menu_which?OPT_X:MENU_X);
-    uint16_t bw=(uint16_t)(menu_which?OPT_W:MENU_W);
-    uint16_t bh=(uint16_t)(items*MENU_ROW);
     n=0;
-    add(GUI_FILL,bx,MENU_Y,bw,bh,1,0);
-    add(GUI_BEVEL,bx,MENU_Y,bw,bh,0,0);
-    for(i=0;i<items;++i){
-        int sel=(i==menu_sel);
-        const char *lbl=menu_which?
-            ((i==0u)?"SETTINGS":(i==1u)?"THEME":""):
-            ((i==0u)?"OPEN TERMINAL":(i==1u)?"RUN...":(i==2u)?"SAVE DESKTOP":"CLOSE");
-        if(sel){
-            add(GUI_FILL,(int16_t)(bx+2),(int16_t)(MENU_Y+(int)i*MENU_ROW+1),
-                (uint16_t)(bw-4),(uint16_t)(MENU_ROW-2),0,0);
-            add(GUI_TEXT,(int16_t)(bx+6),(int16_t)(MENU_Y+(int)i*MENU_ROW+2),0,0,1,lbl);
-            list[n-1u].background=0;
-        }else
-            add(GUI_TEXT,(int16_t)(bx+6),(int16_t)(MENU_Y+(int)i*MENU_ROW+2),0,0,0,lbl);
-    }
+    mn_add_list();
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
-    (void)gfx(GFX_OVERLAY,((uint32_t)(uint16_t)bx<<16)|(uint16_t)MENU_Y,
-              ((uint32_t)bw<<16)|bh,1u);
+    mn_overlay();
 }
 
 /* Scripted compositor tests (F1/F2/F3): inject synthetic mouse events so the
@@ -700,46 +762,60 @@ static int video_try(uint16_t w,uint16_t h,uint8_t depth)
     paint();
     return (int)r;   /* 0 = tryb ustawiony; wynik jest teraz uzywany, nie ignorowany */
 }
+static void fb_activate(int row);
+static void fb_full_path(char *out,int row);
+static void fb_sort_all(void);
+static void fb_page_calc(void);
+static int fb_load(const char *path);
+static void fb_browser_open(void);
+static void tr_open_it(void);
+/* Desktop builtins named in MENU.CFG as "*X". */
+static void mn_builtin(char c)
+{
+    switch(c){
+    case 'T':(void)gfx(GFX_CONSOLE_SHOW,0,0,0);break;                 /* terminal */
+    case 'R':run_mode=1;run_len=0;run_buf[0]=0;status[0]=0;break;      /* RUN... */
+    case 'S':desktop_save();break;                                     /* save desktop */
+    case 'Q':quit=1;break;                                             /* close */
+    case 'M':fb_browser_open();break;                                  /* My Atari */
+    case 'B':tr_open_it();break;                                       /* trash */
+    case 'O':if(fb_open&&fb_sel>0)fb_activate(fb_sel);else show_notice("SELECT A FILE");break;
+    case 'W':if(fb_open){fb_open=0;(void)gfx(GFX_WINDOW,0u,0u,FBW);}break;
+    case 'F':if(fb_open){(void)fb_load(fb_path);fb_paint();}break;     /* refresh */
+    case '0':case '1':case '2':                                        /* sort */
+        fb_sort=(uint8_t)(c-'0');
+        if(fb_open){fb_sort_all();fb_page_calc();fb_paint();}
+        break;
+    default:break;
+    }
+}
 static void menu_activate(unsigned item)
 {
+    const char *act;
     menu_open=0;bg_dirty=1;   /* closing the pull-down must erase it */
     (void)gfx(GFX_OVERLAY,0,0,0);
-    if(menu_which){
-        if(item==0u){
-            /* SETTINGS jest teraz OSOBNA aplikacja (system/settings_app.c):
-               DESKTOP.APP jest na granicy zasiegu PIC +-32 KB i APPLY/CANCEL
-               sie w nim nie miescily.  Uzywamy ISTNIEJACEGO spawn_run(), ktory
-               sam dokleja "\SYSTEM\APP\" i ".APP" - dzieki temu nie dodajemy
-               ani nowego napisu, ani petli, czyli prawie nic do rozmiaru. */
-            copytext(run_buf,"SETTINGS",sizeof(run_buf));run_len=8u;run_mode=0;
-            spawn_run();
+    if(!mn_count||item>=mn[menu_which].count){paint();return;}
+    act=mn[menu_which].item[item].act;
+    if(mn[menu_which].item[item].label[0]=='-'||!act[0]){paint();return;}
+    if(act[0]=='*'){mn_builtin(act[1]);paint();return;}
+    {   /* "\PATH\APP.APP ARGS" with %s (selected file) and %d (its folder) */
+        gui_spawn_t sp;unsigned i=0,j=0;char sel[64];
+        zero(&sp,sizeof(sp));
+        sel[0]=0;
+        if(fb_open&&fb_sel>0)fb_full_path(sel,fb_sel);
+        while(act[i]&&act[i]!=' '&&i+1u<sizeof(sp.path)){sp.path[i]=act[i];++i;}
+        sp.path[i]=0;
+        if(act[i]==' ')++i;
+        while(act[i]&&j+1u<sizeof(sp.args)){
+            const char *ins=0;
+            if(act[i]=='%'&&act[i+1]=='s')ins=sel;
+            else if(act[i]=='%'&&act[i+1]=='d')ins=fb_open?fb_path:"\\";
+            if(ins){while(*ins&&j+1u<sizeof(sp.args))sp.args[j++]=*ins++;i+=2;continue;}
+            sp.args[j++]=act[i++];
         }
-        else if(item==1u){
-            /* THEMES: nowa aplikacja ma wlasna zakladke motywow.  Przekazujemy
-               argument "THEMES", zeby otworzyla sie OD RAZU na tej zakladce
-               (aplikacja czyta go przez ATOS_CALL_ARGS).  Stare okno SETUP
-               zniknelo z pulpitu, wiec miejsce na ten kod sie znalazlo. */
-            gui_spawn_t sp;unsigned j;const char *pa="\\SYSTEM\\APP\\SETTINGS.APP";
-            const char *ar="THEMES";
-            zero(&sp,sizeof(sp));
-            for(j=0;pa[j]&&j+1u<sizeof(sp.path);++j)sp.path[j]=pa[j];
-            sp.path[j]=0;
-            for(j=0;ar[j]&&j+1u<sizeof(sp.args);++j)sp.args[j]=ar[j];
-            sp.args[j]=0;
-            {int32_t r=gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0);
-             copytext(status,r<0?"SETTINGS E":"THEMES",sizeof(status));}
-            paint();
-        }
-        /* The menu item is gone: repaint the canvas, otherwise the stale menu
-           image stays in the canvas AND keeps the overlay rectangle, which
-           painted the menu on top of the window we just opened. */
-        paint();
-        return;
+        sp.args[j]=0;
+        if(gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0)<0)show_notice("RUN FAILED");
     }
-    if(item==0u){(void)gfx(GFX_CONSOLE_SHOW,0,0,0);copytext(status,"TERMINAL OPEN",sizeof(status));}
-    else if(item==1u){run_mode=1;run_len=0;run_buf[0]=0;status[0]=0;}
-    else if(item==2u)desktop_save();
-    else quit=1;
     paint();
 }
 
@@ -1457,28 +1533,6 @@ static void ctx_arrange(void)
     paint();
 }
 
-/* INFO: a small one-shot popup; dismissed by the next click anywhere. */
-static uint8_t info_open;
-static int16_t info_x,info_y;
-static char info_l[4][40];
-static void info_show(int mx,int my,const char *a,const char *b,const char *c,const char *d)
-{
-    copytext(info_l[0],a,40);copytext(info_l[1],b,40);
-    copytext(info_l[2],c,40);copytext(info_l[3],d,40);
-    info_x=(int16_t)mx;if(info_x+212>(int)SCRW)info_x=(int16_t)((int)SCRW-212);if(info_x<0)info_x=0;
-    info_y=(int16_t)my;if(info_y+88>(int)SCRH)info_y=(int16_t)((int)SCRH-88);if(info_y<0)info_y=0;
-    info_open=1;
-}
-static void info_paint(void)
-{
-    unsigned i;n=0;
-    add(GUI_FILL,info_x,info_y,212,88,1,0);
-    add(GUI_FRAME,info_x,info_y,212,88,0,0);
-    for(i=0;i<4u;++i)if(info_l[i][0])add(GUI_TEXT,(int16_t)(info_x+6),(int16_t)(info_y+4+(int)i*16),0,0,0,info_l[i]);
-    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
-    (void)gfx(GFX_OVERLAY,((uint32_t)(uint16_t)info_x<<16)|(uint16_t)info_y,
-              ((uint32_t)212u<<16)|88u,1u);
-}
 static void ctx_paint(void)
 {
     unsigned i;uint16_t h=(uint16_t)(ctx_items*CTX_ROW+4);
@@ -1497,7 +1551,6 @@ static void ctx_paint(void)
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
     (void)gfx(GFX_OVERLAY,((uint32_t)(uint16_t)ctx_x<<16)|(uint16_t)ctx_y,
               ((uint32_t)CTX_W<<16)|h,1u);
-    if(info_open)info_paint();
 }
 
 /* File-window entry for the context menu (row 1..fb_count). */
@@ -1506,7 +1559,6 @@ static const dir_ent_t *ctx_entry(void)
     if(ctx_what!=2u||ctx_file_row<1||ctx_file_row>(int)fb_count)return 0;
     return &fb_all[fb_page*FB_ROWS+(unsigned)(ctx_file_row-1)];
 }
-static int ctx_is_dir(void){const dir_ent_t *e=ctx_entry();return e?(e->attributes&FB_ATTR_DIR)!=0:0;}
 
 static void ctx_copy(void)
 {
@@ -1548,27 +1600,23 @@ static void ctx_delete(void)
     }
     paint();
 }
+/* INFO / file operations live in FILEOPS.APP (the desktop is at the edge of
+   its 32 KB PC-relative window): the old popup moved there as SHOW INFO. */
+static void fileops(const char *cmd,const char *path)
+{
+    gui_spawn_t sp;unsigned k=0;
+    zero(&sp,sizeof(sp));
+    copytext(sp.path,"\\SYSTEM\\APP\\FILEOPS.APP",sizeof(sp.path));
+    copytext(sp.args,cmd,sizeof(sp.args));
+    if(path&&path[0]){while(sp.args[k])++k;sp.args[k++]=' ';copytext(sp.args+k,path,sizeof(sp.args)-k);}
+    if(gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0)<0)show_notice("RUN FAILED");
+}
 static void ctx_info(void)
 {
-    if(ctx_what==1u&&ctx_icon>=0){
-        char a[40],b[40],c[40];
-        copytext(a,icons[ctx_icon].label,40);
-        copytext(b,icons[ctx_icon].builtin==5u?"FOLDER (COMPUTER)":
-                  icons[ctx_icon].res==3u?"SYSTEM TRASH":
-                  icons[ctx_icon].builtin==1u?"SYSTEM APP":
-                  icons[ctx_icon].builtin==0u?"APPLICATION":"ICON",40);
-        c[0]=0;copytext(c,"POSITION: ",40);c[9]=(char)('0'+icons[ctx_icon].gx);c[10]=',';c[11]=(char)('0'+icons[ctx_icon].gy);c[12]=0;
-        info_show(ctx_x,ctx_y,a,b,c,"");
-    }else if(ctx_what==2u){
-        const dir_ent_t *e=ctx_entry();
-        char a[40],b[40],c[40];
-        if(e){
-            copytext(a,e->name,40);
-            copytext(b,ctx_is_dir()?"TYPE: DIRECTORY":"TYPE: FILE",40);
-            c[0]=0;if(!ctx_is_dir()){copytext(c,"SIZE: ",40);fb_num(c+6,e->size,10u);}
-            info_show(ctx_x,ctx_y,a,b,c,"");
-        }
-    }
+    char p[64];p[0]=0;
+    if(ctx_what==2u&&ctx_file_row>0)fb_full_path(p,ctx_file_row);
+    else if(ctx_what==1u&&ctx_icon>=0&&icons[ctx_icon].li>=0)copytext(p,launch[icons[ctx_icon].li].path,sizeof p);
+    fileops("INFO",p);
 }
 static void icp_open_it(int icon,int file_row);
 static void ctx_activate(void)
@@ -1595,7 +1643,6 @@ static void ctx_activate(void)
     }
     ctx_open=0;
     paint();
-    if(info_open)info_paint();
 }
 static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
 {
@@ -1649,7 +1696,7 @@ static void ctx_close_popup(void)
    The value is a decimal icon id (not a single '0'+id char). */
 #define IC_MAP_MAX 16
 #define IC_KEY_LEN 32
-static char ic_key[IC_MAP_MAX][IC_KEY_LEN];
+static char (*ic_key)[IC_KEY_LEN];          /* heap (32 KB PC-relative window) */
 static uint8_t ic_id[IC_MAP_MAX];
 static unsigned ic_map_count;
 
@@ -2559,6 +2606,23 @@ int app_main(void)
     gfx_pid=lookup("SYSTEM.GFX");
     gui_pid=lookup("SYSTEM.GUI");
     if(gfx_pid<0||gui_pid<0)return 1;
+    /* Tables that used to be BSS live on the heap: DESKTOP.APP must keep
+       text+data+bss inside one 32 KB PC-relative window. */
+    {   /* ONE block: a process has only 8 heap allocations (kernel quota). */
+#define DH_ALIGN(x) (((x)+3u)&~3u)
+     uint32_t o_pend=0,o_ic=o_pend+DH_ALIGN(PEND_MAX*sizeof(gui_message_t)),
+              o_ma=o_ic+DH_ALIGN(IC_MAP_MAX*IC_KEY_LEN),o_tre=o_ma+DH_ALIGN(sizeof(system_report_t)),
+              o_trn=o_tre+DH_ALIGN(TR_MAX*sizeof(dir_ent_t)),o_trb=o_trn+DH_ALIGN(TR_MAX*13u),
+              o_mn=o_trb+DH_ALIGN(TR_MAX*13u),total=o_mn+DH_ALIGN(MN_MENUS*sizeof(mn_menu_t));
+     uint8_t *h=(uint8_t *)(uintptr_t)(uint32_t)gui_call(16,total,1u,0,0);
+     if((int32_t)(uintptr_t)h<=0)return 1;
+     zero(h,(unsigned)total);
+     pending=(gui_message_t *)(void *)(h+o_pend);ic_key=(char (*)[IC_KEY_LEN])(void *)(h+o_ic);
+     ma_info_p=(system_report_t *)(void *)(h+o_ma);tr_ents=(dir_ent_t *)(void *)(h+o_tre);
+     tr_name=(char (*)[13])(void *)(h+o_trn);tr_bucket=(char (*)[13])(void *)(h+o_trb);
+     mn=(mn_menu_t *)(void *)(h+o_mn);
+#undef DH_ALIGN
+    }
     /* Adopt the active video mode: the canvas, the menu bar and the window
        defaults follow it (640x400 on the Shifter, larger on an ET4000). */
     mode_query();
@@ -2572,6 +2636,8 @@ int app_main(void)
     icons=(icon_t *)(uintptr_t)(uint32_t)gui_call(16,ICON_MAX*(uint32_t)sizeof(*icons),1u,0,0);
     if(!launch||!icons)return 1;
     launch_load();                   /* \SYSTEM\LAUNCH.CFG, or the built-in list */
+    mn_load();                       /* \SYSTEM\MENU.CFG: DESK FILE VIEW OPTIONS */
+    (void)gui_call(39,0,0,(void *)"SYSTEM.DESK",0);   /* FILEOPS -> refresh */
     theme_sync();                    /* kernel owns the themes: learn count/current */
     /* Rozmiar ikon i gestosc siatki trzyma JADRO (wybiera je SETTINGS): opcode 49
        zwraca jedno i drugie - (px<<8)|tryb - wiec nie zgadujemy z configu. */
@@ -2760,6 +2826,8 @@ int app_main(void)
            replies carry the GUI pid.  Dropping sender 0 is what silently
            killed every click and key on the desktop. */
         if(!m.v[0])continue;
+        /* FILEOPS (rename, copy, delete ...) asks for a fresh file window. */
+        if(m.v[0]==0x46524546u){if(fb_open){(void)fb_load(fb_path);fb_paint();}continue;}
         if(m.sender!=0u&&m.sender!=(uint32_t)gui_pid)continue;
         if(m.v[0]==KKEY){
             uint32_t type=(m.v[1]>>24)&0xffu,scan=m.v[1]&0x7fu,ch=m.v[2];
@@ -2774,9 +2842,11 @@ int app_main(void)
                 else if(scan==0x1cu)ctx_activate();                          /* enter */
                 else if(scan==0x01u){ctx_close_popup();}  /* escape */
             }else if(menu_open){
-                unsigned items=menu_which?OPT_ITEMS:MENU_ITEMS;
-                if(scan==0x48u&&menu_sel)menu_sel--;         /* up */
-                else if(scan==0x50u&&menu_sel+1u<items)menu_sel++;  /* down */
+                unsigned items=mn_count?mn[menu_which].count:0u;
+                if(scan==0x4bu||scan==0x4du){                 /* left/right: next menu */
+                    mn_open((menu_which+(scan==0x4du?1u:mn_count-1u))%mn_count);continue;}
+                if(scan==0x48u&&menu_sel){menu_sel--;if(menu_sel&&mn[menu_which].item[menu_sel].label[0]=='-')menu_sel--;}
+                else if(scan==0x50u&&menu_sel+1u<items){menu_sel++;if(menu_sel+1u<items&&mn[menu_which].item[menu_sel].label[0]=='-')menu_sel++;}
                 else if(scan==0x1cu)menu_activate(menu_sel);
                 else if(scan==0x01u){menu_open=0;bg_dirty=1;(void)gfx(GFX_OVERLAY,0,0,0);}
                 if(menu_open)paint_menu();else paint();
@@ -2845,16 +2915,12 @@ int app_main(void)
             }
             /* F8: park the pointer over the DATE sort button of the file window,
                so a real click can be tested against the sort bar. */
-            else if(scan==0x42u){inject((int)(fb_wx+62+27),(int)(fb_wy+16+22+9),0u);
-                                 copytext(status,"PTR DATE",sizeof(status));paint();}
-            else if(scan==0x44u){menu_which=1;menu_open=1;menu_sel=0;paint_menu();}   /* F10: OPTIONS */
+            else if(scan==0x44u)mn_open(0);   /* F10: the menu bar (DESK) */
             /* Escape no longer quits the desktop: a stray key from the IKBD
                mouse/keyboard mux used to drop the user back to the shell.
                Leaving the desktop is FILE -> CLOSE only. */
             /* F9: park the pointer over the DISK C icon (no buttons) so a real
                host click can be tested against the actual IKBD path. */
-            else if(scan==0x43u){inject(30,50,0u);
-                                 copytext(status,"PTR C:",sizeof(status));paint();}
             if(quit)break;
             continue;
         }
@@ -2903,13 +2969,6 @@ int app_main(void)
         buttons=(m.v[2]>>24)&7u;
         /* Timestamp recorded when the edge happened (0 = clock unavailable). */
         ev_tick=m.v[3];
-        /* Info popup: any click dismisses it (and is consumed). */
-        if(info_open&&((buttons&1u&&!prev_left)||(buttons&2u&&!prev_right))){
-            info_open=0;bg_dirty=1;(void)gfx(GFX_OVERLAY,0,0,0);paint();
-            if(buttons&1u)prev_left=1;
-            if(buttons&2u)prev_right=1;
-            continue;
-        }
         /* Right mouse button: Windows-style context menu. */
         if((buttons&2u)&&!prev_right){
             prev_right=1;
@@ -2948,7 +3007,7 @@ int app_main(void)
         }
         /* Colour-icon hover: repaint only when the icon under the pointer
            changes (and no button, menu or prompt is active). */
-        if(chunky&&!buttons&&!menu_open&&!run_mode&&drag_icon<0&&!icp_open&&!info_open){
+        if(chunky&&!buttons&&!menu_open&&!run_mode&&drag_icon<0&&!icp_open){
             int hic=icon_index_at(mx,my);
             if(hic!=hover_icon){int old=hover_icon;hover_icon=hic;paint_hover(old,hic);}
         }
@@ -2957,14 +3016,13 @@ int app_main(void)
             prev_left=1;
             if(run_mode){/* clicks do not dismiss the prompt */}
             else if(menu_open){
-                int16_t bx=(int16_t)(menu_which?OPT_X:MENU_X);
-                uint16_t bw=(uint16_t)(menu_which?OPT_W:MENU_W);
-                unsigned items=menu_which?OPT_ITEMS:MENU_ITEMS;
+                int16_t bx;uint16_t bw;unsigned items;int t;
+                mn_box(&bx,&bw,&items);
                 if(mx>=bx&&mx<bx+(int)bw&&my>=MENU_Y&&my<MENU_Y+(int)items*MENU_ROW)
                     menu_activate((unsigned)((my-MENU_Y)/MENU_ROW));
+                else if(my<16&&(t=mn_title_at(mx))>=0&&(unsigned)t!=menu_which)mn_open((unsigned)t);
                 else {menu_open=0;bg_dirty=1;(void)gfx(GFX_OVERLAY,0,0,0);paint();}
-            }else if(mx>=8&&mx<48&&my<16){menu_which=0;menu_open=1;menu_sel=0;paint_menu();}
-            else if(mx>=64&&mx<152&&my<16){menu_which=1;menu_open=1;menu_sel=0;paint_menu();}
+            }else if(my<16&&mn_title_at(mx)>=0)mn_open((unsigned)mn_title_at(mx));
             /* TRASH is the newest of the app's windows: test it first. */
             else if(trash_open&&mx>=tr_wx&&mx<tr_wx+(int)tr_ww&&
                     my>=tr_wy+16&&my<tr_wy+(int)tr_wh){tr_click(mx,my);}

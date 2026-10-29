@@ -13,6 +13,9 @@ put "$P/build/system/KERNEL.SYS"
 # swiat TOS z ostatniego testu "full" (jadro i swiat musza byc z tej samej wersji)
 python3 "$P/tools/img_get.py" "$W/bp-full.img" '\SYSTEM\WORLD.IMG' "$T/WORLD.IMG" > /dev/null; put "$T/WORLD.IMG" --data
 put "$P/build/system/DESKTOP.APP" --directory SYSTEM/APP
+put "$P/build/system/FILEOPS.APP" --directory SYSTEM/APP
+put "$P/build/system/SETTINGS.APP" --directory SYSTEM/APP
+put "$W/theme/MENU.CFG" --data          # pasek menu: DESK FILE VIEW OPTIONS
 put "$W/theme/ICONS.DAT" --data
 put "$W/theme/WALL.DAT" --data
 printf 'DOCK=CENTER\nDOCKOPEN=1\nSHADOW=1\nWALL=1\nWALLSEL=5\n' > "$T/LOOK.CFG"; put "$T/LOOK.CFG" --data

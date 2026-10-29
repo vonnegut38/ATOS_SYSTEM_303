@@ -99,7 +99,7 @@ all: build/bios_mste.bin build/bios_mste_hi.bin build/bios_mste_lo.bin build/ato
 all: build/system/IPCTEST.APP
 all: build/system/SVCTEST.APP
 all: build/system/INIT.APP
-all: build/system/SETTINGS.APP build/system/GFX.APP build/system/GFXTEST.APP build/system/SURFTEST.APP build/system/GUI.APP build/system/GUITEST.APP build/system/GUIKEY.APP build/system/GUISTRM.APP build/system/GUIMOD.APP build/system/GUIMOUSE.APP build/system/DESKTOP.APP
+all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/GFX.APP build/system/GFXTEST.APP build/system/SURFTEST.APP build/system/GUI.APP build/system/GUITEST.APP build/system/GUIKEY.APP build/system/GUISTRM.APP build/system/GUIMOD.APP build/system/GUIMOUSE.APP build/system/DESKTOP.APP
 all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
 all: build/system/VOFA.SYS
@@ -168,9 +168,12 @@ build/system/kernel_wm.o: system/kernel_wm.c include/kernel_wm.h include/wm_core
 build/system/kernel_rtc.o: system/kernel_rtc.c include/rtc.h include/hardware.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/kernel_floppy.o: system/kernel_floppy.c include/hardware.h include/psg.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
 
-build/system/KERNEL.SYS: build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_partition.o build/system/png_icon.o build/ui/font.o linker/kernel-sys.ld tools/patch_boot_checksum.py build/system/kernel_libc.o build/system/world.o build/system/world_jump.o
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/kernel-sys.ld -Wl,--gc-sections -o build/system/kernel.elf build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_partition.o build/system/png_icon.o build/system/kernel_libc.o build/system/world.o build/system/world_jump.o build/ui/font.o -lgcc
+build/system/KERNEL.SYS: build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o build/system/kernel_floppy.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_partition.o build/system/png_icon.o build/ui/font.o linker/kernel-sys.ld tools/patch_boot_checksum.py build/system/kernel_libc.o build/system/world.o build/system/world_jump.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/kernel-sys.ld -Wl,--gc-sections -o build/system/kernel.elf build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o build/system/kernel_floppy.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_partition.o build/system/png_icon.o build/system/kernel_libc.o build/system/world.o build/system/world_jump.o build/ui/font.o -lgcc
 	$(OBJCOPY) -O binary build/system/kernel.elf $@
 	python3 tools/patch_boot_checksum.py $@
 
@@ -1609,6 +1612,12 @@ build/system/desktop_data.o: system/desktop_data.c
 build/system/commander.o build/system/commander_test.o build/system/sysinfo.o build/system/setup_app.o: include/app_lng.h include/lng_catalog.h
 build/system/setup_app.o: system/setup_app.c include/text_terminal.h
 	$(CC) $(GUI_APP_CFLAGS) -c $< -o $@
+build/system/fileops.o: system/fileops.c include/gui_app.h include/app_abi.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/FILEOPS.APP: build/system/gui_app_runtime.o build/system/fileops.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/fileops.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/fileops.elf $@
+	python3 tools/patch_boot_checksum.py $@
 build/system/settings_app.o: system/settings_app.c include/gui_app.h include/settings_config.h include/atos_display.h
 	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
 build/system/SETTINGS.APP: build/system/gui_app_runtime.o build/system/settings_app.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py

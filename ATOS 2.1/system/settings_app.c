@@ -109,9 +109,9 @@ static void bar_sync(void)
 static void bar_apply(void){ (void)gfx(37,bar_rgb[bar_sel],0,7); }
 /* Tapeta: wzor rysowany w jadrze (opcode 41).  0 = jednolite tlo.
    4 = CUSTOM: wlasny kafelek 16x16 z zakladki TILE (WALL=4). */
-#define WALL_COUNT 5u
+#define WALL_COUNT 6u
 static const char *wall_label(unsigned i)
-{switch(i){case 0:return "SOLID";case 1:return "DITHER";case 2:return "CHECKER";case 3:return "DIAGONAL";case 4:return "CUSTOM";default:return "?";}}
+{switch(i){case 0:return "SOLID";case 1:return "DITHER";case 2:return "CHECKER";case 3:return "DIAGONAL";case 4:return "CUSTOM";case 5:return "IMAGE";default:return "?";}}
 static unsigned wall_sel;
 /* Rozmiar ikon i gestosc siatki: wartosci trzyma JADRO (opcode 48/49/50), bo
    dane ikon sa w ICONS.DAT i tylko jadro moze przeladowac inna sekcje. */
@@ -191,7 +191,7 @@ static int bg_save(void)
     message("BACKGROUND SAVED");return 0;
 }
 static const char *theme_label(unsigned i)
-{switch(i){case 0:return "CLASSIC";case 1:return "STEEL";case 2:return "PETROL";case 3:return "AMBER";case 4:return "MONO";default:return "THEME";}}
+{switch(i){case 0:return "CLASSIC";case 1:return "STEEL";case 2:return "AURORA";case 3:return "AMBER";case 4:return "MONO";default:return "THEME";}}
 static void add(unsigned kind,int x,int y,unsigned w,unsigned h,unsigned color,const char *s)
 {
     gui_draw_t *d;if(n>=LIST_MAX)return;d=&list[n++];zero(d,sizeof *d);

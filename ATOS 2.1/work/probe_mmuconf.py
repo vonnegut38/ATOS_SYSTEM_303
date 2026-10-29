@@ -29,6 +29,13 @@ E = ["--machine", "megast", "--cpulevel", "3", "--cpuclock", "32", "--memsize", 
      "--trace", os.environ.get("PROBE_TRACE", "mem,io_write"), "--trace-file", TRACE]
 for i in range(8):
     E += ["--acsi", "%d=none" % i]
+# Optional floppy in drive A: (work/.floppy = path of a .st image)
+try:
+    _fl = Path(P + "/work/.floppy").read_text().strip()
+except OSError:
+    _fl = ""
+if _fl:
+    E += ["--disk-a", _fl, "--protect-floppy", "off"]
 
 lines = ["image: " + IMG, ""]
 def note(s):
@@ -49,7 +56,7 @@ try:
                               ("mailbox magic,seq,done,rc,agent", 0x3F00600, 64),
                               ("hwtest r0..r23 3F00700", 0x3F00700, 96)) + \
                              ((("kernel_timer_ticks " + KT, int(KT, 16), 4),) if KT else ()) + \
-                             tuple((n_, int(a_, 16) + (0x446 if n_ == "world_page0" else 0), 64 if n_ in ("g_world_disk_log", "g_world_disk_peek") else 16 if n_ == "g_world_disk_lasterr" else 4) for n_, a_ in
+                             tuple((n_, int(a_, 16) + (0x446 if n_ == "world_page0" else 0), 64 if n_ in ("g_world_disk_log", "g_world_disk_peek") else 16 if n_ in ("g_world_disk_lasterr", "kdbg_floppy_back") else 4) for n_, a_ in
                                    (x.split("=") for x in os.environ.get("KSYMS", "").split() if "=" in x)):
             txt = h.read_mem(hex(addr), str(n), settle=1.0)
             dump = [l for l in txt.splitlines() if re.match(r"^[0-9A-Fa-f]{8}:", l)]
@@ -69,8 +76,13 @@ try:
         keys = []
     if keys:
         for k in keys:
-            h.cmd("hatari-event keypress %s" % k, delay=0.6)
-        time.sleep(4)
+            h.cmd("hatari-event keydown %s" % k, delay=0.15)
+            h.cmd("hatari-event keyup %s" % k, delay=0.6)
+        try:
+            _kw = float(Path(P + "/work/.keywait").read_text().strip())
+        except (OSError, ValueError):
+            _kw = 4.0
+        time.sleep(_kw)
         shot2 = "/Users/xxx/Documents/Deepseek_test/atos2-tools/shots/world/%s-atos-keys.png" % TAG
         note("ATOS screen after keys %s: %s -> %s" % (keys, h.screenshot(shot2, settle=1.0), shot2))
         snap("after keys")

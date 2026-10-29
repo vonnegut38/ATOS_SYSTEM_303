@@ -13,12 +13,13 @@ put() { python3 "$P/tools/install_boot_sys.py" "$OUT" "$@" > /dev/null; }
 for n in BOOT.SYS KERNEL.SYS ACSI.SYS CORE.SYS VFS.SYS PROC.SYS TIMER.SYS EVENT.SYS INPUT.SYS SHELL.SYS TOS.SYS VOFA.SYS INIT.APP GFX.APP GUI.APP; do
   [ -f "$P/build/system/$n" ] && put "$P/build/system/$n"
 done
-for n in DESKTOP.APP SYSINFO.APP SETTINGS.APP TASKMGR.APP AC.APP; do
+for n in DESKTOP.APP SYSINFO.APP SETTINGS.APP TASKMGR.APP AC.APP FILEOPS.APP; do
   [ -f "$P/build/system/$n" ] && put "$P/build/system/$n" --directory SYSTEM/APP
 done
 # nowy pulpit rysuje ikony z ICONS.DAT (bez niego pulpit jest pusty)
 put "$P/build/system/ICONS.DAT" --data
 cp "$P/build/system/VOFA.SYS" "$T/ET4000.SYS"; put "$T/ET4000.SYS" --directory SYSTEM/DRV
+put "$W/theme/MENU.CFG" --data          # pasek menu DESK FILE VIEW OPTIONS
 # 2. swiat TOS (z obrazu ostatniego udanego testu)
 for n in WORLD.IMG WORLD.GO TOSDISK.IMG; do
   python3 "$P/tools/img_get.py" "$FULL" "\\SYSTEM\\$n" "$T/$n" > /dev/null; put "$T/$n" --data

@@ -1,0 +1,57 @@
+# Pasek menu w stylu EmuDesk (2026-10-29)
+
+Górny pasek pulpitu ma teraz cztery menu jak EmuDesk: **DESK · FILE · VIEW · OPTIONS**.
+
+| menu | pozycje |
+|---|---|
+| DESK | ABOUT ATOS…, SYSTEM INFO, TASK MANAGER |
+| FILE | OPEN, SHOW INFO…, NEW FOLDER…, RENAME…, COPY, CUT, PASTE, DELETE…, FORMAT FLOPPY…, RUN…, CLOSE WINDOW |
+| VIEW | MY ATARI, TRASH, SORT BY NAME / DATE / TYPE, REFRESH |
+| OPTIONS | SETTINGS…, THEMES…, OPEN TERMINAL, SAVE DESKTOP |
+
+Obsługa: klik w tytuł albo **F10**, strzałki ←/→ przełączają menu, ↑/↓ pozycję,
+Enter wybiera, Esc zamyka.  Operacje na pliku działają na pozycji zaznaczonej
+(jednym kliknięciem) w oknie plików; NEW FOLDER i PASTE — w folderze tego okna.
+
+## Jak to jest zbudowane
+
+* **`\SYSTEM\MENU.CFG`** opisuje menu (`[TYTUŁ]`, `ETYKIETA=akcja`, `-` = kreska).
+  Akcja `*X` to wbudowana funkcja pulpitu (T terminal, R run, S zapis pulpitu,
+  M My Atari, B kosz, O otwórz, W zamknij okno, F odśwież, 0/1/2 sortowanie),
+  inna akcja to program z argumentami; `%s` = zaznaczony plik, `%d` = folder okna.
+  Brak pliku = dawne menu FILE/OPTIONS.  Menu można zmieniać bez kompilacji.
+* **FILEOPS.APP** (system/fileops.c) — okna dialogowe operacji: ABOUT, INFO,
+  NEWDIR, RENAME, COPY/CUT/PASTE (schowek `\SYSTEM\CLIP.TXT`, kopiowanie folderów
+  rekurencyjnie), DELETE (do kosza), FORMAT, SELFTEST.  Po zmianie prosi pulpit
+  (usługa `SYSTEM.DESK`, wiadomość `FREF`) o odświeżenie okna plików.
+  Dawne okienko INFO z menu kontekstowego też przeszło do FILEOPS.
+* **Formatowanie dyskietki** — jądro, `system/kernel_floppy.c`, wywołanie
+  `ATOS_CALL_FLOPPY_FORMAT` (91), krok po kroku (ścieżka po ścieżce), więc pulpit
+  żyje w trakcie: op 0 = format ścieżki (WD1772 *write track*, obraz ścieżki jak
+  w EmuTOS `flopfmt`), op 1 = boot sektor z BPB Atari 720 KB + 2×FAT + katalog
+  główny (+ etykieta), op 2 = odczyt kontrolny boot sektora tym samym DMA, głowica
+  na 0 i ponowny *mount* czytnika BIOS-u.  Hatari nie umie *write track* dla
+  obrazów .ST/.MSA — wtedy wykonuje się szybki format (op 1) i komunikat to mówi.
+
+## Pułapki znalezione po drodze
+
+1. **DESKTOP.APP i okno 32 KB.** Pulpit jest PIC (`-mpcrel`) i tekst+dane+BSS
+   muszą zmieścić się w ±32 KB.  Tablice BSS (kosz, ikony, kolejka wiadomości,
+   raport systemu, menu) przeszły na stertę, **jednym** przydziałem — proces ma
+   tylko 8 bloków sterty (`USER_MEMORY_BLOCKS`).
+2. **Dzielenie w aplikacji = skok pod adres bezwzględny.** libgcc nie jest PIC:
+   `x/3` wołało `__udivsi3` przez `jsr` absolutny i aplikacja (nierelokowana)
+   lądowała w BSS (illegal instruction).  Aplikacje z dzieleniem linkują
+   `app_math.o` (jak SETTINGS).
+3. **DMA przy zapisie na dyskietkę.** Odpytywanie statusu FDC słowem 0x0080
+   przełączało bit zapisu DMA (0x100) → reset DMA → licznik sektorów 0 → FDC
+   zapisywał zera.  W czasie zapisu sterownik odpytuje słowem 0x0180.
+4. Pozycja `draw` ma tekst 32-bajtowy: dłuższe linie dialogu są dzielone.
+
+## Test (Hatari, Mega ST + TF536 + ET4000)
+
+* menu: F10, →, ↓… — zrzuty `atos2-tools/shots/world/menu-file.png`, `menu-info.png`;
+* SELFTEST: `MKDIR=0 COPYTREE=0 RENAME=0 STAT=0 SIZE=839 COPY=0 TRASH=0 GONE=-577`
+  (folder skopiowany z 4 plikami, zmiana nazwy, kopia pliku, kosz);
+* FORMAT na obrazie wypełnionym 0x55: boot sektor odczytany z powrotem
+  `60 38 "ATOS  " … 00 02 02 01 00` (BPB 720 KB), komunikat „QUICK FORMAT DONE”.

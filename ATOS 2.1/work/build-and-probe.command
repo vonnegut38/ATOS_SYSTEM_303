@@ -10,15 +10,24 @@
 # bp-<variant>.trace and the summary build-and-probe.result.txt.
 set -u
 cd "$(dirname "$0")"; WORK=$(pwd); P=$(cd .. && pwd)
+exec 2>"$WORK/.bp-stderr"; echo "start $(date) args=$*" >&2
 # work/.launch: start the interactive ATOS + TOS window for the user instead
 # of a test run (Hatari detached, the watcher keeps listening).
+# work/.nmsize: symbol sizes of one object (desktop 32 KB budget)
+if [ -f "$WORK/.nmsize" ]; then
+  o=$(tr -cd 'A-Za-z0-9_./-' < "$WORK/.nmsize"); rm -f "$WORK/.nmsize"
+  ( cd "$P" && m68k-elf-nm -S --size-sort "$o" > "$WORK/nmsize.txt" 2>&1; m68k-elf-size -A "$o" >> "$WORK/nmsize.txt" 2>&1 )
+  case "$o" in *.elf) ( cd "$P" && m68k-elf-objdump -d -h "$o" > "$WORK/objdump.txt" 2>&1 ) ;; esac
+  exit 0
+fi
 # work/.probeimg: only screenshot the given images (one path per line).
 if [ -f "$WORK/.probeimg" ]; then
   while read -r im; do
     [ -z "$im" ] && continue; t=$(basename "$im" .img)
     cp "$im" "$WORK/pi-$t.img"
-    PROBE_TAG="pi-$t" python3 "$WORK/probe_mmuconf.py" "$WORK/pi-$t.img" > /dev/null 2>&1
-    rm -f "$WORK/pi-$t.img"
+    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
+    PROBE_TRACE="$(cat "$WORK/.trace" 2>/dev/null || echo mem,io_write)" KSYMS="$KS" PROBE_TAG="pi-$t" python3 "$WORK/probe_mmuconf.py" "$WORK/pi-$t.img" > /dev/null 2>&1
+    [ -f "$WORK/.keepimg" ] || rm -f "$WORK/pi-$t.img"
   done < "$WORK/.probeimg"
   rm -f "$WORK/.probeimg"; exit 0
 fi
@@ -54,7 +63,7 @@ fi
 ( cd "$P" && "$MAKE" TOS=1 build/system/TOSBENCH.PRG build/system/ATOSRUN.PRG build/system/HWTEST.TOS ) >> "$WORK/bp-kernel.build.log" 2>&1 || echo "TOSBENCH.PRG build FAILED"
 KTICKS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kernel_timer_ticks"{print $1}')
 echo "kernel_timer_ticks @ 0x$KTICKS"
-KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_fs_calls"||$3=="g_world_fs_errors"||$3=="g_world_runs"||$3=="g_world_run_refused"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"||$3=="g_world_fs_writes"||$3=="g_world_fs_commits"||$3=="g_world_fs_denied"||$3=="g_world_window_ended"||$3=="g_world_window_closed"||$3=="g_world_kills_done"||$3=="g_world_kills_asked"||$3=="g_world_kills_given_up"{printf "%s=%s ", $3, $1}')
+KSYMS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3=="kdbg_loop_calls"||$3=="g_world_slices"||$3=="g_world_enabled"||$3=="world_trap_seen"||$3=="g_world_presents"||$3=="g_world_present_rows"||$3=="g_world_disk_extents"||$3=="g_world_disk_lasterr"||$3=="g_world_fs_calls"||$3=="g_world_fs_errors"||$3=="g_world_runs"||$3=="g_world_run_refused"||$3=="g_world_disk_reads"||$3=="g_world_disk_errors"||$3=="g_world_disk_log"||$3=="g_world_disk_peek"||$3=="world_page0"||$3=="g_world_keys"||$3=="g_world_mouse_packets"||$3=="g_world_fs_writes"||$3=="g_world_fs_commits"||$3=="g_world_fs_denied"||$3=="g_world_window_ended"||$3=="g_world_window_closed"||$3=="g_world_kills_done"||$3=="g_world_kills_asked"||$3=="g_world_kills_given_up"{printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
 echo "ksyms: $KSYMS"
 TMPB="${TMPDIR:-/tmp}/atos-world-build"
 
