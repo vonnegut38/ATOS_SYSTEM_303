@@ -479,11 +479,15 @@ static void mn_box(int16_t *bx,uint16_t *bw,unsigned *items)
     *bx=m->x;*bw=m->w;*items=m->count;
     if(*bx+(int)*bw>(int)SCRW)*bx=(int16_t)((int)SCRW-(int)*bw);
 }
+static uint8_t mn_need_save;   /* next list draw first saves what is under it */
 static void mn_add_list(void)
 {
     int16_t bx;uint16_t bw;unsigned items,i;
     if(!mn_count)return;
     mn_box(&bx,&bw,&items);
+    /* EmuTOS menu_sr()/MagiC: keep the pixels under the list, so closing it is
+       one rectangle copy instead of a full desktop repaint. */
+    if(mn_need_save){add(GUI_SAVE,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),0,0);mn_need_save=0;}
     add(GUI_FILL,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),1,0);
     add(GUI_BEVEL,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),0,0);   /* raised */
     for(i=0;i<items;++i){
@@ -517,15 +521,29 @@ static int mn_title_at(int mx)
     }
     return -1;
 }
+/* Close the list: put back the saved pixels, then drop the overlay (in this
+   order, so the compositor never shows the list under a window). */
+static void mn_close(void)
+{
+    int16_t bx;uint16_t bw;unsigned items;
+    if(!menu_open)return;
+    menu_open=0;
+    if(mn_count){
+        mn_box(&bx,&bw,&items);
+        n=0;add(GUI_RESTORE,bx,MENU_Y,bw,(uint16_t)(items*MENU_ROW),0,0);
+        (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
+    }
+    (void)gfx(GFX_OVERLAY,0,0,0);
+}
 static void mn_open(unsigned which)
 {
-    int was=menu_open;
     if(!mn_count)return;
     if(which>=mn_count)which=0;
+    mn_close();                      /* switching: restore the old list first */
     menu_which=(uint8_t)which;menu_open=1;menu_sel=0;
     if(mn[which].item[0].label[0]=='-')menu_sel=1;
-    if(was){(void)gfx(GFX_OVERLAY,0,0,0);bg_dirty=1;paint();}   /* erase the old list */
-    else paint_menu();
+    mn_need_save=1;
+    paint_menu();
 }
 /* Tlo pod elementem pulpitu: wzor tapety (te same wspolrzedne ekranu) albo
    jednolity kolor, gdy tapety nie ma. */
@@ -619,10 +637,13 @@ static void paint(void)
    window that overlaps it. */
 static void paint_menu(void)
 {
+    uint8_t opening=mn_need_save;
     n=0;
     mn_add_list();
     (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
-    mn_overlay();
+    /* The overlay rectangle is declared once, when the list opens; arrow keys
+       only redraw it (the batch damage refreshes exactly the changed rows). */
+    if(opening)mn_overlay();
 }
 
 /* Scripted compositor tests (F1/F2/F3): inject synthetic mouse events so the
@@ -792,12 +813,11 @@ static void mn_builtin(char c)
 static void menu_activate(unsigned item)
 {
     const char *act;
-    menu_open=0;bg_dirty=1;   /* closing the pull-down must erase it */
-    (void)gfx(GFX_OVERLAY,0,0,0);
-    if(!mn_count||item>=mn[menu_which].count){paint();return;}
+    mn_close();               /* one rectangle copy, no desktop repaint */
+    if(!mn_count||item>=mn[menu_which].count)return;
     act=mn[menu_which].item[item].act;
-    if(mn[menu_which].item[item].label[0]=='-'||!act[0]){paint();return;}
-    if(act[0]=='*'){mn_builtin(act[1]);paint();return;}
+    if(mn[menu_which].item[item].label[0]=='-'||!act[0])return;
+    if(act[0]=='*'){mn_builtin(act[1]);if(act[1]=='R'||act[1]=='S')paint();return;}
     {   /* "\PATH\APP.APP ARGS" with %s (selected file) and %d (its folder) */
         gui_spawn_t sp;unsigned i=0,j=0;char sel[64];
         zero(&sp,sizeof(sp));
@@ -816,7 +836,6 @@ static void menu_activate(unsigned item)
         sp.args[j]=0;
         if(gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0)<0)show_notice("RUN FAILED");
     }
-    paint();
 }
 
 /* Grid cell hit-test and layout build. */
@@ -2848,8 +2867,8 @@ int app_main(void)
                 if(scan==0x48u&&menu_sel){menu_sel--;if(menu_sel&&mn[menu_which].item[menu_sel].label[0]=='-')menu_sel--;}
                 else if(scan==0x50u&&menu_sel+1u<items){menu_sel++;if(menu_sel+1u<items&&mn[menu_which].item[menu_sel].label[0]=='-')menu_sel++;}
                 else if(scan==0x1cu)menu_activate(menu_sel);
-                else if(scan==0x01u){menu_open=0;bg_dirty=1;(void)gfx(GFX_OVERLAY,0,0,0);}
-                if(menu_open)paint_menu();else paint();
+                else if(scan==0x01u)mn_close();
+                if(menu_open)paint_menu();
             }else if(trash_open&&(scan==0x48u||scan==0x50u||scan==0x1cu||scan==0x53u||scan==0x01u)){
                 /* TRASH window: keyboard mirrors the mouse.  Only these keys
                    belong to it; every other key falls through so F-keys and the
@@ -3021,7 +3040,7 @@ int app_main(void)
                 if(mx>=bx&&mx<bx+(int)bw&&my>=MENU_Y&&my<MENU_Y+(int)items*MENU_ROW)
                     menu_activate((unsigned)((my-MENU_Y)/MENU_ROW));
                 else if(my<16&&(t=mn_title_at(mx))>=0&&(unsigned)t!=menu_which)mn_open((unsigned)t);
-                else {menu_open=0;bg_dirty=1;(void)gfx(GFX_OVERLAY,0,0,0);paint();}
+                else mn_close();
             }else if(my<16&&mn_title_at(mx)>=0)mn_open((unsigned)mn_title_at(mx));
             /* TRASH is the newest of the app's windows: test it first. */
             else if(trash_open&&mx>=tr_wx&&mx<tr_wx+(int)tr_ww&&

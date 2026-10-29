@@ -27,7 +27,7 @@ static int gui_damage(const gui_draw_t *list,unsigned count,int width,int height
    unsigned len=0;while(len<12u&&c->text[len])++len;
    {int w=(int)len*8;if(w<isz)w=isz;x+=(isz-w)/2;r=x+w;}
    b=y+ih;
-  }else if(c->kind<GUI_BG||(c->kind>GUI_BEVEL&&c->kind!=GUI_PATTERN))continue;
+  }else if(c->kind<GUI_BG||(c->kind>GUI_BEVEL&&c->kind!=GUI_PATTERN&&c->kind!=GUI_RESTORE))continue;
    /* GUI_PATTERN (tapeta) musi wejsc do uszkodzenia jak kazdy prostokat -
       wczesniej wypadal z zakresu BG..BEVEL, wiec jego area nie byla nigdy
       odswiezana i tapeta "nie dzialala", mimo ze jadro ja rysowalo. */

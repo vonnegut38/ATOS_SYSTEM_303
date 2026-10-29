@@ -26,7 +26,9 @@ typedef struct {
 } gui_draw_t;
 /* GUI_BEVEL: a two-colour 3D border.  color = ink, background = paper,
    reserved = 0 raised / 1 sunken.  thickness is 2px (Win98-style frame). */
-enum {GUI_BG=1,GUI_FILL,GUI_FRAME,GUI_TEXT,GUI_WINDOW,GUI_BEVEL,GUI_ICON,GUI_ICON_RGB,GUI_PATTERN,GUI_TILE_GRID};
+enum {GUI_BG=1,GUI_FILL,GUI_FRAME,GUI_TEXT,GUI_WINDOW,GUI_BEVEL,GUI_ICON,GUI_ICON_RGB,GUI_PATTERN,GUI_TILE_GRID,
+      GUI_SAVE,GUI_RESTORE};   /* save / restore the pixels under a rectangle (pull-down menu,
+                                  like EmuTOS menu_sr() bb_save/bb_restore and MagiC) */
 /* GUI_TEXT: color = ink, background = paper, text = the string.  reserved bit 0
    draws the glyph pixels only, for text on a gradient bar whose colours the
    renderer cannot know (the themed top bar). */

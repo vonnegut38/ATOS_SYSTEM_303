@@ -55,3 +55,27 @@ Enter wybiera, Esc zamyka.  Operacje na pliku działają na pozycji zaznaczonej
   (folder skopiowany z 4 plikami, zmiana nazwy, kopia pliku, kosz);
 * FORMAT na obrazie wypełnionym 0x55: boot sektor odczytany z powrotem
   `60 38 "ATOS  " … 00 02 02 01 00` (BPB 720 KB), komunikat „QUICK FORMAT DONE”.
+
+## Optymalizacja rozwijania menu (2026-10-29, rano)
+
+Wzorem EmuTOS (`aes/gemmnlib.c: menu_sr()` → `bb_save/bb_restore`) i MagiC
+(`KERNEL/AES/SRC/AESMAIN.S`): piksele pod listą są **zapisywane** przed jej
+narysowaniem i **odtwarzane** przy zamknięciu — jedna kopia prostokąta.
+
+* nowe elementy listy rysowania `GUI_SAVE` / `GUI_RESTORE` (include/gui_draw.h),
+  w jądrze `kgfx_rect_save/kgfx_rect_restore` (kopiowanie długimi słowami; w
+  trybach planarnych całe 16-pikselowe grupy wszystkich płaszczyzn, więc wynik
+  jest dokładny w każdej głębi);
+* zamknięcie menu, przełączenie na sąsiednie (←/→ albo klik w inny tytuł) i
+  wybór pozycji **nie przemalowują już pulpitu** (wcześniej: cała tapeta
+  800×600 + wszystkie ikony + przesłanie 480 KB do ET4000 za każdym razem);
+* nakładka (overlay) jest deklarowana raz przy otwarciu; strzałki odświeżają
+  tylko listę;
+* tapeta-obraz w skali 1:1 kopiowana wierszami (długie słowa) zamiast piksel po
+  pikselu przez tablicę skalowania; kopia nakładki w kompozytorze też długimi
+  słowami.
+
+Pomiar w Hatari (13 akcji menu: otwórz, 3× przełącz, zamknij, …):
+do karty poszło **196 KB** łącznie (`kdbg_flush_words`), czyli ok. 15 KB na
+akcję; wcześniej każde zamknięcie/przełączenie wysyłało cały ekran (480 KB) —
+ok. **25× mniej** danych przez szynę do ET4000, a CPU nie rysuje tapety i ikon.

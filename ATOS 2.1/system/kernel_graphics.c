@@ -643,6 +643,72 @@ void kgfx_tile_grid(int32_t x,int32_t y,int32_t cw,int32_t ch)
     for(gy=0;gy<=16;++gy)kgfx_fill_rect(x,y+gy*ch-((gy==16)?1:0),16*cw,1u,3u);
     for(gx=0;gx<=16;++gx)kgfx_fill_rect(x+gx*cw-((gx==16)?1:0),y,1u,16*ch,3u);
 }
+/* ---- save / restore of a rectangle (pull-down menus) ------------------------
+   The classic AES way (EmuTOS menu_sr -> bb_save/bb_restore, MagiC AESMAIN):
+   copy the pixels under the menu out before it is drawn and back when it
+   closes.  Restoring used to mean repainting the WHOLE desktop (wallpaper
+   + every icon + a full-screen flush), the reason the menus felt slow.  The
+   copy works on whole words of every plane, so it is exact in chunky and in
+   planar modes (it restores precisely what it saved). */
+static uint8_t *save_buf;static uint32_t save_cap;
+static int32_t save_x,save_y,save_w,save_h,save_valid;
+static void rect_bytes(const surface_t *s,int32_t x,int32_t w,uint32_t *first,uint32_t *count)
+{
+    if(s->chunky){*first=(uint32_t)x;*count=(uint32_t)w;return;}
+    *first=(uint32_t)(x>>4)*(uint32_t)s->planes*2u;                       /* 16-px groups */
+    *count=((uint32_t)((x+w+15)>>4)-(uint32_t)(x>>4))*(uint32_t)s->planes*2u;
+}
+static void copy_bytes(volatile uint8_t *d,const volatile uint8_t *q,uint32_t n)
+{
+    if(!(((uint32_t)(uintptr_t)d|(uint32_t)(uintptr_t)q)&3u)){
+        volatile uint32_t *d4=(volatile uint32_t *)(void *)d;const volatile uint32_t *q4=(const volatile uint32_t *)(const void *)q;
+        while(n>=16u){d4[0]=q4[0];d4[1]=q4[1];d4[2]=q4[2];d4[3]=q4[3];d4+=4;q4+=4;n-=16u;}
+        while(n>=4u){*d4++=*q4++;n-=4u;}
+        d=(volatile uint8_t *)(void *)d4;q=(const volatile uint8_t *)(const void *)q4;
+    }else if(!(((uint32_t)(uintptr_t)d|(uint32_t)(uintptr_t)q)&1u)){
+        volatile uint16_t *d2=(volatile uint16_t *)(void *)d;const volatile uint16_t *q2=(const volatile uint16_t *)(const void *)q;
+        while(n>=2u){*d2++=*q2++;n-=2u;}
+        d=(volatile uint8_t *)(void *)d2;q=(const volatile uint8_t *)(const void *)q2;
+    }
+    while(n--)*d++=*q++;
+}
+void kgfx_rect_save(int32_t x,int32_t y,int32_t w,int32_t h)
+{
+    surface_t s;uint32_t first,count,pitch,need,yy;
+    save_valid=0;
+    if(!clip_rect(&x,&y,&w,&h))return;
+    s=active_surface();pitch=(uint32_t)s.line_words*2u;
+    rect_bytes(&s,x,w,&first,&count);
+    need=count*(uint32_t)h;
+    if(need>save_cap){
+        if(save_buf)(void)kmem_free(save_buf,KMEM_OWNER_KERNEL);
+        save_cap=0;
+        save_buf=(uint8_t *)kmem_alloc(need,4u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
+        if(!save_buf)return;
+        save_cap=need;
+    }
+    for(yy=0;yy<(uint32_t)h;++yy)
+        copy_bytes(save_buf+yy*count,(const volatile uint8_t *)s.words+(uint32_t)(y+(int32_t)yy)*pitch+first,count);
+    save_x=x;save_y=y;save_w=w;save_h=h;save_valid=1;
+}
+/* 1 = restored, 0 = nothing saved for this rectangle (caller repaints). */
+int kgfx_rect_restore(int32_t x,int32_t y,int32_t w,int32_t h)
+{
+    surface_t s;uint32_t first,count,pitch,yy;cursor_guard_t guard;
+    if(!clip_rect(&x,&y,&w,&h))return 1;
+    if(!save_valid||x!=save_x||y!=save_y||w!=save_w||h!=save_h){
+        kgfx_emutos_background(x,y,w,h);return 0;}
+    s=active_surface();pitch=(uint32_t)s.line_words*2u;
+    rect_bytes(&s,x,w,&first,&count);
+    guard=cursor_guard_begin(x,y,w,h);
+    for(yy=0;yy<(uint32_t)h;++yy)
+        copy_bytes((volatile uint8_t *)s.words+(uint32_t)(y+(int32_t)yy)*pitch+first,save_buf+yy*count,count);
+    cursor_guard_end(guard);
+    mark_dirty(x,y,w,h);
+    save_valid=0;
+    return 1;
+}
+
 void kgfx_pattern_fill(int32_t x,int32_t y,int32_t width,int32_t height,unsigned pattern)
 {
     surface_t surface;int32_t yy;const uint8_t base=2u,accent=3u;unsigned tx,ty;
@@ -663,6 +729,12 @@ void kgfx_pattern_fill(int32_t x,int32_t y,int32_t width,int32_t height,unsigned
         if(!wall_img||!wall_w||!wall_h){kgfx_fill_rect(x,y,width,height,base);return;}
         gw=graphics.width?graphics.width:1u;gh=graphics.height?graphics.height:1u;
         if(width>2048)width=2048;
+        if(gw==wall_w&&gh==wall_h){      /* 1:1 (800x600): straight row copies */
+            for(yy=0;yy<height;++yy)
+                copy_bytes(px+(uint32_t)(y+yy)*pitch+(uint32_t)x,wall_img+(uint32_t)(y+yy)*wall_w+(uint32_t)x,(uint32_t)width);
+            mark_dirty(x,y,width,height);
+            return;
+        }
         for(o=0;o<width;++o)xmap[o]=(uint16_t)(((uint32_t)(x+o)*wall_w)/gw);
         for(yy=0;yy<height;++yy){
             const uint8_t *srow=wall_img+(((uint32_t)(y+yy)*wall_h)/gh)*wall_w;
@@ -1774,6 +1846,8 @@ void kgfx_draw_batch(const gui_draw_t *list,uint32_t count)
         /* Siatka edytora kafelka jako ELEMENT BATCHA - dzieki temu rysuje sie
            w powierzchni okna (a nie w ekranie, jak natychmiastowy opcode). */
         case GUI_TILE_GRID:kgfx_tile_grid(c.x,c.y,(int32_t)c.w/16,(int32_t)c.h/16);break;
+        case GUI_SAVE:kgfx_rect_save(c.x,c.y,(int32_t)c.w,(int32_t)c.h);break;
+        case GUI_RESTORE:(void)kgfx_rect_restore(c.x,c.y,(int32_t)c.w,(int32_t)c.h);break;
         case GUI_WINDOW:{
             static const uint16_t pattern[4]={0,0x5555,0,0x5555};
             surface_t s;uint16_t limit;

@@ -2521,7 +2521,11 @@ static void overlay_copy(const uint8_t *src,const wm_rect_t *r)
         if(wm_bpp==8u){
             uint8_t *d=wm_framebuffer+yy*wm_pitch+(unsigned)x0;
             const uint8_t *s=src+yy*wm_surface_pitch+(unsigned)x0;
-            for(i=0;i<w;++i)d[i]=s[i];
+            i=0;
+            if(!(((uint32_t)(uintptr_t)d|(uint32_t)(uintptr_t)s)&3u)){   /* long words when aligned */
+                for(;i+4u<=w;i+=4u)*(uint32_t *)(void *)(d+i)=*(const uint32_t *)(const void *)(s+i);
+            }
+            for(;i<w;++i)d[i]=s[i];
         }else{
             unsigned bx=(unsigned)x0>>3;
             unsigned nb=(((unsigned)x0&7u)+w+7u)>>3;
