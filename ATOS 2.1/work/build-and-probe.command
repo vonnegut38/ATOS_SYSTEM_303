@@ -49,6 +49,7 @@ if [ -f "$WORK/.launch" ]; then
   # WITHOUT the disk ("Locking IDE HD file for writing failed"): close it.
   IMG=$(grep -o 'work/atos-[a-z]*\.img' "$WORK/$L" | head -1)
   [ -n "$IMG" ] && pkill -f "hatari.*$IMG" && sleep 2
+  case "$L" in *RICK*) pkill -f "hatari.*rick/RICK" && sleep 2 ;; esac
   open "$WORK/$L"
   exit 0
 fi
