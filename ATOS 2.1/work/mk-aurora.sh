@@ -18,6 +18,7 @@ put "$P/build/system/SETTINGS.APP" --directory SYSTEM/APP
 put "$W/theme/MENU.CFG" --data          # pasek menu: DESK FILE VIEW OPTIONS
 put "$W/theme/ICONS.DAT" --data
 put "$W/theme/WALL.DAT" --data
+bash "$W/mk-sound.sh" "$OUT" > /dev/null   # MODPLAY + ESP32, utwory, PRE2
 printf 'DOCK=CENTER\nDOCKOPEN=1\nSHADOW=1\nWALL=1\nWALLSEL=5\n' > "$T/LOOK.CFG"; put "$T/LOOK.CFG" --data
 cat > "$T/DOCK.CFG" <<'D'
 COMMANDER=\SYSTEM\APP\AC.APP

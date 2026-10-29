@@ -40,6 +40,10 @@ fi
 if [ -f "$WORK/.launch" ]; then
   L=$(tr -cd 'A-Za-z0-9_.-' < "$WORK/.launch"); rm -f "$WORK/.launch"
   case "$L" in URUCHOM-*.command) ;; *) L=URUCHOM-ATOS-TOS.command ;; esac
+  # An older Hatari still holding the same image makes the new one start
+  # WITHOUT the disk ("Locking IDE HD file for writing failed"): close it.
+  IMG=$(grep -o 'work/atos-[a-z]*\.img' "$WORK/$L" | head -1)
+  [ -n "$IMG" ] && pkill -f "hatari.*$IMG" && sleep 2
   open "$WORK/$L"
   exit 0
 fi

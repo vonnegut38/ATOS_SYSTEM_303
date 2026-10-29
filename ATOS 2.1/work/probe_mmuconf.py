@@ -16,6 +16,11 @@ from atos2_auto import Hatari
 
 P = "/Users/xxx/Documents/Deepseek_test/ATOS 2.1"
 HB = "/Users/xxx/Documents/Deepseek_test/atari-030-port/hatari-tf536"
+# work/.hb: another Hatari binary (e.g. the one with NF_ATOS_SOUND); NatFeats on
+try:
+    _hb = open(P + "/work/.hb").read().strip()
+except OSError:
+    _hb = ""
 IMG = sys.argv[1] if len(sys.argv) > 1 else P + "/work/world-go.img"
 import os
 TAG = os.environ.get("PROBE_TAG", "probe-mmuconf")
@@ -29,6 +34,9 @@ E = ["--machine", "megast", "--cpulevel", "3", "--cpuclock", "32", "--memsize", 
      "--trace", os.environ.get("PROBE_TRACE", "mem,io_write"), "--trace-file", TRACE]
 for i in range(8):
     E += ["--acsi", "%d=none" % i]
+if _hb:
+    HB = _hb
+    E += ["--natfeats", "on", "--sound", "44100"]
 # Optional floppy in drive A: (work/.floppy = path of a .st image)
 try:
     _fl = Path(P + "/work/.floppy").read_text().strip()
