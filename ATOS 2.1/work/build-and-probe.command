@@ -20,12 +20,18 @@ if [ -f "$WORK/.nmsize" ]; then
   case "$o" in *.elf) ( cd "$P" && m68k-elf-objdump -d -h "$o" > "$WORK/objdump.txt" 2>&1 ) ;; esac
   exit 0
 fi
+# work/.mkaurora: rebuild atos-aurora.img here on the Mac (the VM's copy of
+# an 800 MB image through the folder mount is too slow), then go on.
+if [ -f "$WORK/.mkaurora" ]; then
+  rm -f "$WORK/.mkaurora"; bash "$WORK/mk-aurora.sh" > "$WORK/mkaurora.log" 2>&1; echo "rc=$?" >> "$WORK/mkaurora.log"
+  [ -f "$WORK/.probeimg" ] || exit 0
+fi
 # work/.probeimg: only screenshot the given images (one path per line).
 if [ -f "$WORK/.probeimg" ]; then
   while read -r im; do
     [ -z "$im" ] && continue; t=$(basename "$im" .img)
     cp "$im" "$WORK/pi-$t.img"
-    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" || $3=="wm_damage_pixels" || $3=="kdbg_flush_words" || $3=="kdbg_flush_area" || $3=="wm_frames" || $3=="kdbg_recompose_cycles" || $3=="kdbg_deco_cycles" || $3=="kdbg_flush_cycles" || $3=="ksess_mx" || $3=="ksess_my" || $3=="kdbg_mya_items" {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
+    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" || $3=="wm_damage_pixels" || $3=="kdbg_flush_words" || $3=="kdbg_flush_area" || $3=="wm_frames" || $3=="kdbg_recompose_cycles" || $3=="kdbg_deco_cycles" || $3=="kdbg_flush_cycles" || $3=="ksess_mx" || $3=="ksess_my" || $3 ~ /^kdbg_(batch|dir|kind)_(cyc|n|max)$/ {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
     PROBE_TRACE="$(cat "$WORK/.trace" 2>/dev/null || echo mem,io_write)" KSYMS="$KS" PROBE_TAG="pi-$t" python3 "$WORK/probe_mmuconf.py" "$WORK/pi-$t.img" > /dev/null 2>&1
     [ -f "$WORK/.keepimg" ] || rm -f "$WORK/pi-$t.img"
   done < "$WORK/.probeimg"

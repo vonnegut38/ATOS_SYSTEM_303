@@ -1935,6 +1935,8 @@ static int user_dir_callback(const char *name,uint32_t size,uint32_t attributes,
 }
 
 /* A page of directory entries is collected in one FAT traversal. */
+extern uint8_t kgfx_offscreen;
+uint32_t kdbg_dir_cyc,kdbg_dir_n,kdbg_dir_max;   /* call 52 timing, hires */
 typedef struct {uint32_t skip,seen,count,capacity;user_dir_entry_t *entries;} user_dir_page_t;
 static int user_dir_page_callback(const char *name,uint32_t size,uint32_t attr,uint32_t datetime,void *opaque)
 {
@@ -2311,7 +2313,9 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
            !user_write_aligned(pointer1,argument1*sizeof(user_dir_entry_t),2u)){
             user_syscall_result=-0x290;return 0;}
         page.skip=argument0;page.seen=page.count=0;page.capacity=argument1;page.entries=pointer1;
-        state=kfat_list_path(path,user_dir_page_callback,&page);
+        {uint32_t t0=kernel_user_hires_clock();
+         state=kfat_list_path(path,user_dir_page_callback,&page);
+         t0=kernel_user_hires_clock()-t0;kdbg_dir_cyc+=t0;++kdbg_dir_n;if(t0>kdbg_dir_max)kdbg_dir_max=t0;}
         user_syscall_result=state==FAT_FILE_FOUND?(int32_t)page.count:-0x291;return 0;
     }
     if(call==13u){user_dir_entry_t *entry=(user_dir_entry_t *)pointer1;user_dir_context_t context;
@@ -2520,7 +2524,7 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         previous=kgfx_set_target(surface);
         for(g=0;g<argument1;g++){
             int32_t l,t,r,b;
-            kgfx_draw_batch(list+offset,groups[g]);
+            kgfx_offscreen=1u;kgfx_draw_batch(list+offset,groups[g]);kgfx_offscreen=0u;
             if(kgfx_batch_bounds(&l,&t,&r,&b))kernel_wm_app_dirty(surface,l,t,r,b);
             offset+=groups[g];
         }
@@ -2755,7 +2759,8 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
             {uint8_t *surface=kernel_wm_app_surface(argument0,(uint16_t)request->color);
              if(surface){uint8_t *previous=kgfx_set_target(surface);
                  int32_t dl=0,dt=0,dr=0,db=0;
-                 kgfx_draw_batch(list,n);(void)kgfx_set_target(previous);
+                 kgfx_offscreen=1u;kgfx_draw_batch(list,n);kgfx_offscreen=0u;
+                 (void)kgfx_set_target(previous);
                  /* The compositor only re-reads a surface whose window was
                     damaged; report the exact region the app repainted. */
                  if(kgfx_batch_bounds(&dl,&dt,&dr,&db))

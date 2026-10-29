@@ -152,9 +152,17 @@ static int clip_copy_rect(int32_t *sx,int32_t *sy,int32_t *width,int32_t *height
     return *width>0&&*height>0;
 }
 
+/* Set while a batch paints a WM application surface.  Its coordinates are
+   SURFACE coordinates and the compositor reports the screen damage itself
+   (kernel_wm_app_dirty + recompose), so the screen dirty list and the VOFA
+   span list must not be touched: every glyph used to add 16 span rows and a
+   bogus screen rectangle at the top-left, which was flushed to the ET4000 for
+   nothing (~0.2 s per full My Atari repaint). */
+uint8_t kgfx_offscreen;
 static void mark_dirty(int32_t x,int32_t y,int32_t width,int32_t height)
 {
     uint8_t i;int32_t right,bottom,old_right,old_bottom;
+    if(kgfx_offscreen)return;
     if(!clip_rect(&x,&y,&width,&height))return;
     kvideo_damage(x,y,width,height);
     right=x+width;bottom=y+height;
@@ -1454,32 +1462,43 @@ void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
     cx=x+((int32_t)icon_px-w)/2;cy=y;cw=w;ch=(int32_t)(icon_px+16u);
     if(!clip_rect(&cx,&cy,&cw,&ch))return;
     guard=cursor_guard_begin(cx,cy,cw,ch);
-    for(py=0;py<icon_px;py++)for(px=0;px<icon_px;px++){
-        if(x+px<cx||y+py<cy||x+px>=cx+cw||y+py>=cy+ch)continue;
-        if(ic->mask[((uint32_t)py*icon_px+px)>>3]&(uint8_t)(0x80u>>(px&7u)))
-            surface_pixel_set(&s,(uint16_t)(x+px),(uint16_t)(y+py),
-                (uint8_t)(ICON_PAL_BASE+ic->pixels[(uint32_t)py*icon_px+px]));
-    }
+    /* Row pointers advance by addition.  The old per-pixel loop did three
+       32-bit multiplies per pixel (__mulsi3 calls on the -m68000 build) plus a
+       function call: ~26 ms per 64 px icon, 130 ms for the five icons of the
+       My Atari side column on every folder change. */
+    {uint32_t pitch=(uint32_t)s.line_words*2u;
+     int32_t px0=cx-x,px1=cx+cw-x,py0=cy-y,py1=cy+ch-y;
+     const uint8_t *mrow,*prow;volatile uint8_t *row;
+     if(px0<0)px0=0;
+     if(px1>(int32_t)icon_px)px1=(int32_t)icon_px;
+     if(py0<0)py0=0;
+     if(py1>(int32_t)icon_px)py1=(int32_t)icon_px;
+     mrow=ic->mask+(((uint32_t)py0*icon_px)>>3);
+     prow=ic->pixels+(uint32_t)py0*icon_px;
+     row=(volatile uint8_t *)s.words+(uint32_t)(y+py0)*pitch+(uint32_t)x;
+     for(k=py0;k<py1;++k,mrow+=icon_px>>3,prow+=icon_px,row+=pitch){
+         int32_t q;
+         for(q=px0;q<px1;++q)
+             if(mrow[q>>3]&(uint8_t)(0x80u>>(q&7)))row[q]=(uint8_t)(ICON_PAL_BASE+prow[q]);
+     }}
     /* label shadow first (AURORA: light wallpaper), then the glyphs */
-    for(k=0;kgfx_label_shadow&&label&&k<(int32_t)len;k++){
-        glyph=emutos_system_font[(uint8_t)label[k]];
-        for(py=0;py<16u;py++)for(px=0;px<8u;px++){
-            int32_t tx=x+((int32_t)icon_px-(int32_t)len*8)/2+k*8+(int32_t)px+1,ty=y+(int32_t)icon_px+(int32_t)py+1;
-            if(tx<cx||ty<cy||tx>=cx+cw||ty>=cy+ch)continue;
-            if(glyph[py]&(uint8_t)(0x80u>>px))
-                surface_pixel_set(&s,(uint16_t)tx,(uint16_t)ty,0u);
-        }
-    }
-    /* label: white glyphs on the transparent desktop, same as theme_icon */
-    for(k=0;label&&k<(int32_t)len;k++){
-        glyph=emutos_system_font[(uint8_t)label[k]];
-        for(py=0;py<16u;py++)for(px=0;px<8u;px++){
-            int32_t tx=x+((int32_t)icon_px-(int32_t)len*8)/2+k*8+(int32_t)px,ty=y+(int32_t)icon_px+(int32_t)py;
-            if(tx<cx||ty<cy||tx>=cx+cw||ty>=cy+ch)continue;
-            if(glyph[py]&(uint8_t)(0x80u>>px))
-                surface_pixel_set(&s,(uint16_t)tx,(uint16_t)ty,1u);
-        }
-    }
+    {int32_t lx=x+((int32_t)icon_px-(int32_t)len*8)/2,ly=y+(int32_t)icon_px;int pass;
+     for(pass=kgfx_label_shadow?0:1;pass<2&&label;++pass){
+         int32_t o=pass?0:1;uint8_t col=(uint8_t)(pass?1u:0u);
+         for(k=0;k<(int32_t)len;k++){
+             int32_t gx=lx+k*8+o,gy=ly+o;volatile uint8_t *row;
+             glyph=emutos_system_font[(uint8_t)label[k]];
+             row=(volatile uint8_t *)s.words+(uint32_t)gy*(uint32_t)s.line_words*2u;
+             for(py=0;py<16u;py++,row+=(uint32_t)s.line_words*2u){
+                 uint8_t bits=glyph[py];int32_t ty=gy+(int32_t)py;
+                 if(!bits||ty<cy||ty>=cy+ch)continue;
+                 for(px=0;px<8u;px++){
+                     int32_t tx=gx+(int32_t)px;
+                     if((bits&(uint8_t)(0x80u>>px))&&tx>=cx&&tx<cx+cw)row[tx]=col;
+                 }
+             }
+         }
+     }}
     cursor_guard_end(guard);
     mark_dirty(cx,cy,cw,ch);
 }
@@ -1795,7 +1814,17 @@ int kgfx_batch_bounds(int32_t *l,int32_t *t,int32_t *r,int32_t *b)
     return 1;
 }
 /* Bounded display list. Window ownership/composition remains in user space. */
+static void kgfx_draw_batch_inner(const gui_draw_t *list,uint32_t count);
+uint32_t kdbg_batch_cyc,kdbg_batch_max,kdbg_batch_n,kdbg_kind_cyc[16],kdbg_kind_n[16];   /* hires, for the probe */
 void kgfx_draw_batch(const gui_draw_t *list,uint32_t count)
+{
+    extern uint32_t kernel_user_hires_clock(void);
+    uint32_t t0=kernel_user_hires_clock();
+    kgfx_draw_batch_inner(list,count);
+    t0=kernel_user_hires_clock()-t0;
+    kdbg_batch_cyc+=t0;++kdbg_batch_n;if(t0>kdbg_batch_max)kdbg_batch_max=t0;
+}
+static void kgfx_draw_batch_inner(const gui_draw_t *list,uint32_t count)
 {
     uint32_t i;int visible=kgfx_cursor_visible();int16_t cx=cursor_x,cy=cursor_y;
     int left,top,right,bottom;uint32_t first,words;int use_backbuffer;
@@ -1828,6 +1857,8 @@ void kgfx_draw_batch(const gui_draw_t *list,uint32_t count)
     }
     for(i=0;i<count;i++){
         gui_draw_t c;uint32_t j;
+        extern uint32_t kernel_user_hires_clock(void);
+        uint32_t kt0=kernel_user_hires_clock();
         for(j=0;j<sizeof(c);j++)((volatile uint8_t *)&c)[j]=((const uint8_t *)&list[i])[j];
         c.text[31]=0;
         switch(c.kind){
@@ -1862,6 +1893,7 @@ void kgfx_draw_batch(const gui_draw_t *list,uint32_t count)
         }
         default:break;
         }
+        if(c.kind<16u){kdbg_kind_cyc[c.kind]+=kernel_user_hires_clock()-kt0;++kdbg_kind_n[c.kind];}
     }
     if(use_backbuffer&&desktop_backbuffer){
         /* Keep the displayed address stable. Only completed damage is copied

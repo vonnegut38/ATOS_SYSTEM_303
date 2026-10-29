@@ -7,6 +7,8 @@ static inline void chunky_span(volatile uint8_t *p,uint32_t n,uint8_t color)
 {
     uint32_t v=(uint32_t)color*0x01010101u;
     while(n&&((uintptr_t)p&3u)){*p++=color;--n;}
+    while(n>=16u){volatile uint32_t *q=(volatile uint32_t *)(void *)p;
+        q[0]=v;q[1]=v;q[2]=v;q[3]=v;p+=16;n-=16u;}   /* fewer loop branches */
     while(n>=4u){*(volatile uint32_t *)(void *)p=v;p+=4;n-=4;}
     while(n--)*p++=color;
 }

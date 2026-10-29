@@ -4,7 +4,7 @@
 # Programy TOS: folder "TOS" na pulpicie.  Obraz: work/atos-aurora.img
 # (budowany przez work/mk-merged.sh; zapisuje ustawienia podczas pracy).
 cd "$(dirname "$0")"; P=$(cd .. && pwd)
-exec "$P/../atari-030-port/hatari-tf536" \
+exec > "$P/work/launch.log" 2>&1; echo "start $(date)"; exec "$P/../atari-030-port/hatari-tf536" \
     --machine megast --cpulevel 3 --cpuclock 32 --memsize 4 --ttram 64 \
     --tf536 on --graphics-card vofa --gfx-chip et4000 --mono \
     --tos "$P/build/bios_mste.bin" --patch-tos false --mmu off \

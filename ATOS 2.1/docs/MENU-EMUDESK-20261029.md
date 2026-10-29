@@ -120,3 +120,29 @@ w jednostkach hires, 12288/s):
 - Kolumna boczna My Atari (ikony dyskow/folderow) malowana tylko przy zmianie
   podswietlenia lub rozmiaru (fb_side_painted).
 - Usuniete testy F1..F5 (script_*) z pulpitu - miejsce w budzecie 32 KB.
+
+### Zwiecha ~0,5 s przy dwukliku (wejscie do katalogu) - 29.10, trzecia runda
+
+Nowe liczniki jadra (hires, 12288/s): kdbg_batch_cyc/_n/_max (rysowanie
+batcha), kdbg_kind_cyc[16]/kdbg_kind_n[16] (koszt wg rodzaju elementu),
+kdbg_dir_cyc/_n/_max (wywolanie 52, odczyt katalogu).  Pomiar zmiany katalogu
+w My Atari:
+
+| element | przed | po |
+|---|---|---|
+| odczyt katalogu (call 52) | 1 ms | 1 ms |
+| batch razem | 235 ms | 57 ms |
+| 5 ikon GUI_ICON_RGB | 130 ms | 15 ms |
+| FILL | 38 ms | 21 ms |
+| ikony pulpitu przy starcie (13) | 405 ms | 56 ms |
+
+- kgfx_icon_color: 3 mnozenia 32-bit (wywolania __mulsi3 w buildzie -m68000)
+  + wywolanie funkcji NA KAZDY PIKSEL.  Teraz wskazniki wierszy przesuwane
+  dodawaniem, etykieta tez.
+- mark_dirty() przy rysowaniu w powierzchnie okna WM: wspolrzedne okna
+  traktowane jak ekranowe -> 16 wpisow span na kazdy glif i zbedny flush
+  lewego gornego rogu ekranu do ET4000.  kgfx_offscreen=1 na czas batcha do
+  powierzchni (kernel_exception.c) - uszkodzenie zglasza kompozytor.
+- chunky_span: petla rozwinieta x4.
+- work/.mkaurora: obraz AURORA budowany na Macu przez watcher (kopiowanie
+  800 MB przez montowanie w VM bylo za wolne).
