@@ -146,3 +146,32 @@ w My Atari:
 - chunky_span: petla rozwinieta x4.
 - work/.mkaurora: obraz AURORA budowany na Macu przez watcher (kopiowanie
   800 MB przez montowanie w VM bylo za wolne).
+
+## Optymalizacja srodowiska pulpitu (29.10, runda 4)
+
+Nowe liczniki: kdbg_vflush_cyc/_max, kdbg_vring[16] (ostatnie 16 flushy z
+praca: hi16 = hires, lo16 = slowa/16), kdbg_vbench[4] (jednorazowy pomiar
+szyny: 32768 odczytow long z front, 32768 z cienia, 8192 zapisow long do
+karty), kdbg_rt_cyc/_n/_max (opoznienie zapytanie->odpowiedz miedzy
+procesami).  Pomiar w Hatari, 68030/32 MHz, ET4000 800x600x8:
+
+| | przed | po |
+|---|---|---|
+| pelny flush ekranu (start) | 354 ms | 160 ms |
+| flush przy zmianie katalogu (105K slow skanowanych) | 95 ms | 71 ms |
+| flush przy otwarciu My Atari (132K slow) | 222 ms | 196 ms |
+| szyna: 32K odczytow front / cien / 8K zapisow karty | | 6 / 10-29 / 7 ms |
+
+- kvideo_flush (8 bpp, big-endian): wskazniki zamiast indeksow, cztery pary
+  slow porownywane naraz; wczesniej mnozenie y*maxw na kazda pare slow.
+- icon_blit(): wspolna szybka sciezka ikon kolorowych dla pulpitu, kolumny
+  My Atari i DOCKU (kgfx_icon_small_draw mial te sama petle z mnozeniami
+  na piksel - kazda zmiana podswietlenia w docku).
+
+Co zostaje (nie ruszone celowo):
+- Przy otwarciu okna dominuje zapis nowych pikseli do ET4000 (~0,2 s dla
+  okna 552x380).  To przepustowosc karty; cien juz pomija niezmienione slowa.
+- Cache danych 68030 jest wylaczony (CACR=0x11, tylko cache instrukcji).
+  Wlaczenie przyspieszyloby wszystko po stronie CPU 2-3x, ale wymaga
+  rozstrzygniecia spojnosci z DMA (dyskietka/ACSI/IDE w ST-RAM), VRAM i IO -
+  na TF536 bez MMU nie da sie tego zrobic bez testu na sprzecie.

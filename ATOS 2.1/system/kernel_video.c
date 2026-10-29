@@ -74,7 +74,7 @@ static void card_put16(volatile uint8_t *card,unsigned offset,uint16_t v)
  card[offset*2]=(uint8_t)(v>>8);card[offset*2+1]=(uint8_t)v;
 #endif
 }
-static void card_put32(volatile uint8_t *card,unsigned offset,uint16_t lo,uint16_t hi)
+static __attribute__((unused)) void card_put32(volatile uint8_t *card,unsigned offset,uint16_t lo,uint16_t hi)
 {
 #if KVIDEO_CARD_BIG_ENDIAN
  *(volatile uint32_t *)(card+offset*2)=((uint32_t)lo<<16)|(uint32_t)hi;
@@ -251,7 +251,34 @@ static void rebuild_map16(void)
  map16_dirty=0u;
 }
 
+uint32_t kdbg_vflush_cyc,kdbg_vflush_max,kdbg_vring[16],kdbg_vring_i;
+static void kvideo_flush_inner(void);
 void kvideo_flush(void)
+{
+    extern uint32_t kernel_user_hires_clock(void);
+    uint32_t t0=kernel_user_hires_clock(),a0=kdbg_flush_area;
+    kvideo_flush_inner();
+    t0=kernel_user_hires_clock()-t0;kdbg_vflush_cyc+=t0;if(t0>kdbg_vflush_max)kdbg_vflush_max=t0;
+    /* ring of the last 16 flushes that did work: hi16 = hires, lo16 = words/16 */
+    if(kdbg_flush_area!=a0){kdbg_vring[kdbg_vring_i++&15u]=(t0<<16)|((kdbg_flush_area-a0)>>4);}
+}
+/* One-off bus benchmark (probe): hires counts for 32768 long reads of the
+   front buffer, of the shadow, and 8192 long writes to the card (rewriting
+   what the shadow says is already there, so nothing visible changes). */
+uint32_t kdbg_vbench[4];
+static void vbench(void)
+{
+    extern uint32_t kernel_user_hires_clock(void);
+    uint32_t t,i,acc=0;
+    const volatile uint32_t *f=(const volatile uint32_t *)front;
+    const volatile uint32_t *sh=(const volatile uint32_t *)(const void *)shadow;
+    volatile uint32_t *c=(volatile uint32_t *)(void *)card;
+    t=kernel_user_hires_clock();for(i=0;i<32768u;++i)acc+=f[i];kdbg_vbench[0]=kernel_user_hires_clock()-t;
+    t=kernel_user_hires_clock();for(i=0;i<32768u;++i)acc+=sh[i];kdbg_vbench[1]=kernel_user_hires_clock()-t;
+    t=kernel_user_hires_clock();for(i=0;i<8192u;++i)c[i]=sh[i];kdbg_vbench[2]=kernel_user_hires_clock()-t;
+    kdbg_vbench[3]=acc;
+}
+static void kvideo_flush_inner(void)
 {
  unsigned y,x;const volatile uint16_t *src=(const volatile uint16_t *)front;
  uint16_t maxw=row_words();
@@ -301,6 +328,7 @@ void kvideo_flush(void)
   return;
  }
  ++kvideo_dbg_copies;
+ {static uint8_t benched;if(!benched&&!full&&mode_w>=800u){benched=1u;vbench();}}
  {unsigned y0=full?0u:row_min,y1=full?mode_h:row_max;
   if(y0>=y1){full=0;pending=0;return;}
   for(y=y0;y<y1;y++){
@@ -322,8 +350,35 @@ void kvideo_flush(void)
     ++begin;
    }
    kdbg_flush_area+=(uint32_t)(end-begin);
+#if KVIDEO_CARD_BIG_ENDIAN
+   /* Pointer walk, four pairs compared per step: a changed-window flush is
+      mostly UNCHANGED words (white list background), and the per-pair index
+      arithmetic + volatile loads cost ~3x the memory traffic itself
+      (95 ms for a 105K-word My Atari folder change). */
+   {const unsigned rowbase=y*(unsigned)maxw;
+    const uint32_t *s32=(const uint32_t *)(const void *)(src+rowbase+begin);
+    uint32_t *h32=(uint32_t *)(void *)(shadow+rowbase+begin);
+    volatile uint32_t *c32=(volatile uint32_t *)(void *)(card+(uint32_t)(rowbase+begin)*2u);
+    unsigned pairs=(end-begin)>>1,written=0;
+    x=begin+(pairs<<1);
+    if(full){
+     written=pairs<<1;
+     while(pairs--){uint32_t v=*s32++;*c32++=v;*h32++=v;}
+    }else{
+     while(pairs>=4u){
+      if(s32[0]!=h32[0]||s32[1]!=h32[1]||s32[2]!=h32[2]||s32[3]!=h32[3]){
+       unsigned k;
+       for(k=0;k<4u;++k){uint32_t v=s32[k];if(v!=h32[k]){c32[k]=v;h32[k]=v;written+=2u;}}
+      }
+      s32+=4;h32+=4;c32+=4;pairs-=4u;
+     }
+     while(pairs--){uint32_t v=*s32;if(v!=*h32){*c32=v;*h32=v;written+=2u;}++s32;++h32;++c32;}
+    }
+    kdbg_flush_words+=written;}
+#else
+   {const unsigned rowbase=y*(unsigned)maxw;   /* one multiply per row, not per word pair */
    for(x=begin;x+1u<end;x+=2u){
-    unsigned offset=y*(unsigned)maxw+x;
+    unsigned offset=rowbase+x;
     /* Para slow: jedno porownanie 32-bit zamiast czterech odczytow 16-bit
        (front i cien sa w RAM; karta dostaje zapis tylko przy zmianie). */
     const volatile uint32_t *s32=(const volatile uint32_t *)(const void *)(src+offset);
@@ -340,7 +395,8 @@ void kvideo_flush(void)
 #endif
      *((uint32_t *)(void *)(shadow+offset))=v;kdbg_flush_words+=2u;
     }
-   }
+   }}
+#endif
    if(x<end){
     unsigned offset=y*(unsigned)maxw+x;uint16_t v=src[offset];
     if(full||shadow[offset]!=v){card_put16(card,offset,v);shadow[offset]=v;++kdbg_flush_words;}

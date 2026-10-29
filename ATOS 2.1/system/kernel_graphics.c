@@ -1444,6 +1444,31 @@ int kgfx_icon_from_png(uint8_t slot,const uint8_t *png,uint32_t png_size)
    rozmiar jest runtime (icon_px), a granice uszkodzen bierze sie z pol w/h
    elementu GUI_ICON_RGB. */
 typedef char kgfx_icon_size_matches_contract[(ICON_SIZE==GUI_ICON_COLOR_SIZE)?1:-1];
+/* Masked icon blit into a chunky surface, clipped to (cx,cy,cw,ch).  Row
+   pointers advance by addition: the old per-pixel loops did three 32-bit
+   multiplies per pixel (__mulsi3 calls on the -m68000 build) plus a function
+   call - ~26 ms per 64 px icon, and the dock redrew its 32 px icons the same
+   way on every hover change. */
+static void icon_blit(const surface_t *s,int32_t x,int32_t y,const icon_color_t *ic,uint16_t size,
+                      int32_t cx,int32_t cy,int32_t cw,int32_t ch)
+{
+    uint32_t pitch=(uint32_t)s->line_words*2u;
+    int32_t px0=cx-x,px1=cx+cw-x,py0=cy-y,py1=cy+ch-y,k;
+    const uint8_t *mrow,*prow;volatile uint8_t *row;
+    if(px0<0)px0=0;
+    if(px1>(int32_t)size)px1=(int32_t)size;
+    if(py0<0)py0=0;
+    if(py1>(int32_t)size)py1=(int32_t)size;
+    if(px0>=px1||py0>=py1)return;
+    mrow=ic->mask+(((uint32_t)py0*size)>>3);
+    prow=ic->pixels+(uint32_t)py0*size;
+    row=(volatile uint8_t *)s->words+(uint32_t)(y+py0)*pitch+(uint32_t)x;
+    for(k=py0;k<py1;++k,mrow+=size>>3,prow+=size,row+=pitch){
+        int32_t q;
+        for(q=px0;q<px1;++q)
+            if(mrow[q>>3]&(uint8_t)(0x80u>>(q&7)))row[q]=(uint8_t)(ICON_PAL_BASE+prow[q]);
+    }
+}
 void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
 {
     const icon_color_t *ic;surface_t s;cursor_guard_t guard;
@@ -1466,21 +1491,7 @@ void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
        32-bit multiplies per pixel (__mulsi3 calls on the -m68000 build) plus a
        function call: ~26 ms per 64 px icon, 130 ms for the five icons of the
        My Atari side column on every folder change. */
-    {uint32_t pitch=(uint32_t)s.line_words*2u;
-     int32_t px0=cx-x,px1=cx+cw-x,py0=cy-y,py1=cy+ch-y;
-     const uint8_t *mrow,*prow;volatile uint8_t *row;
-     if(px0<0)px0=0;
-     if(px1>(int32_t)icon_px)px1=(int32_t)icon_px;
-     if(py0<0)py0=0;
-     if(py1>(int32_t)icon_px)py1=(int32_t)icon_px;
-     mrow=ic->mask+(((uint32_t)py0*icon_px)>>3);
-     prow=ic->pixels+(uint32_t)py0*icon_px;
-     row=(volatile uint8_t *)s.words+(uint32_t)(y+py0)*pitch+(uint32_t)x;
-     for(k=py0;k<py1;++k,mrow+=icon_px>>3,prow+=icon_px,row+=pitch){
-         int32_t q;
-         for(q=px0;q<px1;++q)
-             if(mrow[q>>3]&(uint8_t)(0x80u>>(q&7)))row[q]=(uint8_t)(ICON_PAL_BASE+prow[q]);
-     }}
+    icon_blit(&s,x,y,ic,icon_px,cx,cy,cw,ch);
     /* label shadow first (AURORA: light wallpaper), then the glyphs */
     {int32_t lx=x+((int32_t)icon_px-(int32_t)len*8)/2,ly=y+(int32_t)icon_px;int pass;
      for(pass=kgfx_label_shadow?0:1;pass<2&&label;++pass){
@@ -1613,7 +1624,6 @@ void kgfx_icon_small_draw(int32_t x,int32_t y,uint8_t id)
 {
     const icon_color_t *ic;surface_t s;cursor_guard_t guard;
     int32_t cx=x,cy=y,cw=(int32_t)icon_small_px,ch=(int32_t)icon_small_px;
-    uint16_t px,py;
     if(id>=icon_small_count)return;
     ic=&icon_small_table[id];
     if(!ic->mask||!ic->pixels)return;
@@ -1621,12 +1631,7 @@ void kgfx_icon_small_draw(int32_t x,int32_t y,uint8_t id)
     if(!s.chunky)return;
     if(!clip_rect(&cx,&cy,&cw,&ch))return;
     guard=cursor_guard_begin(cx,cy,cw,ch);
-    for(py=0;py<icon_small_px;py++)for(px=0;px<icon_small_px;px++){
-        if(x+(int32_t)px<cx||y+(int32_t)py<cy||x+(int32_t)px>=cx+cw||y+(int32_t)py>=cy+ch)continue;
-        if(ic->mask[((uint32_t)py*icon_small_px+px)>>3]&(uint8_t)(0x80u>>(px&7u)))
-            surface_pixel_set(&s,(uint16_t)(x+px),(uint16_t)(y+py),
-                (uint8_t)(ICON_PAL_BASE+ic->pixels[(uint32_t)py*icon_small_px+px]));
-    }
+    icon_blit(&s,x,y,ic,(uint16_t)icon_small_px,cx,cy,cw,ch);
     cursor_guard_end(guard);
     mark_dirty(cx,cy,cw,ch);
 }

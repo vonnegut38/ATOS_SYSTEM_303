@@ -386,8 +386,25 @@ int kernel_user_notify_visibility(uint32_t pid,uint32_t visible)
     return user_message_post_from(0u,pid,value);
 }
 
+/* Request/reply latency between processes (probe counters, hires): A->B
+   starts a pair, the next B->A closes it.  Shows what a synchronous service
+   call (desktop -> GFX broker -> reply) really costs in scheduling. */
+uint32_t kdbg_rt_cyc,kdbg_rt_n,kdbg_rt_max;
+static uint32_t rt_from[8],rt_to[8],rt_t[8];
+static void rt_note(uint32_t from,uint32_t to)
+{
+    unsigned k,free_k=8u;uint32_t now=kernel_user_hires_clock();
+    for(k=0;k<8u;++k){
+        if(rt_from[k]==to&&rt_to[k]==from){
+            uint32_t d=now-rt_t[k];kdbg_rt_cyc+=d;++kdbg_rt_n;if(d>kdbg_rt_max)kdbg_rt_max=d;
+            rt_from[k]=0;return;}
+        if(rt_from[k]==from||(!rt_from[k]&&free_k==8u))free_k=k;
+    }
+    if(free_k<8u){rt_from[free_k]=from;rt_to[free_k]=to;rt_t[free_k]=now;}
+}
 static int32_t user_message_send(uint32_t pid,const uint32_t value[4])
 {
+    rt_note(current_process->pid,pid);
     /* Bridge: a client addressing the kernel's GFX service with the message
        protocol ({op,xy,0,sub}) must reach the game-mode code. */
     {uint32_t gfx=kernel_user_service_pid("SYSTEM.GFX");

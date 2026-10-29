@@ -31,7 +31,7 @@ if [ -f "$WORK/.probeimg" ]; then
   while read -r im; do
     [ -z "$im" ] && continue; t=$(basename "$im" .img)
     cp "$im" "$WORK/pi-$t.img"
-    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" || $3=="wm_damage_pixels" || $3=="kdbg_flush_words" || $3=="kdbg_flush_area" || $3=="wm_frames" || $3=="kdbg_recompose_cycles" || $3=="kdbg_deco_cycles" || $3=="kdbg_flush_cycles" || $3=="ksess_mx" || $3=="ksess_my" || $3 ~ /^kdbg_(batch|dir|kind)_(cyc|n|max)$/ {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
+    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" || $3=="wm_damage_pixels" || $3=="kdbg_flush_words" || $3=="kdbg_flush_area" || $3=="wm_frames" || $3=="kdbg_recompose_cycles" || $3=="kdbg_deco_cycles" || $3=="kdbg_flush_cycles" || $3=="ksess_mx" || $3=="ksess_my" || $3 ~ /^kdbg_(batch|dir|kind|rt|vflush)_(cyc|n|max)$/ || $3=="kdbg_vbench" || $3=="kdbg_vring" || $3=="kdbg_vring_i" {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
     PROBE_TRACE="$(cat "$WORK/.trace" 2>/dev/null || echo mem,io_write)" KSYMS="$KS" PROBE_TAG="pi-$t" python3 "$WORK/probe_mmuconf.py" "$WORK/pi-$t.img" > /dev/null 2>&1
     [ -f "$WORK/.keepimg" ] || rm -f "$WORK/pi-$t.img"
   done < "$WORK/.probeimg"
