@@ -652,7 +652,11 @@ void kernel_main(const boot_handoff_t *h)
          tos_vdi_init();
 #endif
          runtime_handoff.console_puts("ATOS 2.0: NATIVE TEXT SESSIONS 80x25\n");
-         ksessions_init(shell,runtime_handoff.video_mode==2u?~0:0);
+         /* Sessions (and with them the mouse pump) were tied to a mono Shifter
+            from the time ATOS drew on the Shifter; with the VOFA card the
+            monitor on the Shifter port does not matter (colour monitor: the
+            desktop took no clicks at all). */
+         ksessions_init(shell,(runtime_handoff.video_mode==2u||kvideo_is_vofa())?~0:0);
          shell->start();
          /* Auto-start the desktop: the user should never have to type
             'desktop.app'.  It becomes the GUI keyboard owner and enters desktop
