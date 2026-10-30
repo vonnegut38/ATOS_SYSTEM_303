@@ -1307,6 +1307,7 @@ static void fb_full_path(char *out,int row)
     out[i]=0;
 }
 static int tos_program_path(const char *path);
+static void tos_rc_notice(const char *path,int32_t rc);
 /* Launch the current directory's file by its full path. */
 static void fb_run(const char *name)
 {
@@ -1316,8 +1317,10 @@ static void fb_run(const char *name)
     if(i&&sp.path[i-1]!='\\')sp.path[i++]='\\';
     for(j=0;name[j]&&i<62u;++j)sp.path[i++]=(char)name[j];
     sp.path[i]=0;
-    if(tos_program_path(sp.path))r=gui_call(ATOS_CALL_TOS_RUN,1,0,(void *)(uintptr_t)sp.path,0);
-    else r=gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0);
+    if(tos_program_path(sp.path)){
+        r=gui_call(ATOS_CALL_TOS_RUN,1,0,(void *)(uintptr_t)sp.path,0);
+        if(r<0){tos_rc_notice(sp.path,r);return;}   /* "NAME TOS RC -n": which failure */
+    }else r=gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0);
     show_notice(r<0?"RUN FAILED":"STARTED");
 }
 /* Open the row: ".." goes up, a directory is entered, a program is launched.
