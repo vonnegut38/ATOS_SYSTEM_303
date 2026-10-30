@@ -192,6 +192,12 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         vofa_et4000_vram_fill((uintptr_t)VOFA_MEM, ST_MIRROR_PITCH * ST_MIRROR_H, 0u);
     }
 
+    /* Mono monitor (MFP GPIP7 low): put the Shifter in high resolution, as
+       the ROM would, so the RAM-TOS reads back a consistent mode (a Shifter
+       left in low resolution next to a mono monitor stalls its boot). */
+    if (!(*(volatile uint8_t *)0xFFFFFA01u & 0x80u))
+        *(volatile uint8_t *)0xFFFF8260u = 2u;
+
     kdbg_excl_stage = 8u;
     ((launch_t)(void *)(blob + ST_MIRROR_OFF_LAUNCH))(img, (void *)(uintptr_t)beg, size, entry,
                                                      (uint32_t)(uintptr_t)vbr);

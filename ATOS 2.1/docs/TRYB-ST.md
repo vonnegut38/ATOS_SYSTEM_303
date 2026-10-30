@@ -18,7 +18,12 @@ działają w oknie świata TOS.  ATOS oddaje im wtedy całą maszynę:
    ustawia katalog programu i robi `Pexec`.  Po wyjściu z programu - albo
    po resecie Hatari - wraca ATOS.
 
-Hatari musi mieć `--monitor rgb --mmu on` (launchery URUCHOM-ATOS-*).
+W Hatari tryb ST wymaga `--monitor rgb --mmu on`: przy `--mono` Hatari zawsze
+zwraca wysoką rozdzielczość z $FF8260, więc lustro nie widzi trybu gry.  Pulpit
+ATOS w Hatari z `--monitor rgb` nie przyjmuje kliknięć (do zbadania), dlatego
+normalne launchery zostają przy `--mono`, a gra ma osobny launcher
+URUCHOM-YOOMP-ST.command z obrazem work/atos-gry.img (\SYSTEM\STMODE.GO,
+work/mk_gry.py) - ATOS od razu przechodzi w tryb ST i startuje Yoomp.
 Joystick w porcie 1: strzałki, ogień = lewy Option/Alt (work/atos-joy.cfg).
 
 Gry na obrazie: work/games/<NAZWA> -> `\GAMES\<NAZWA>` (work/mk-games.sh,
