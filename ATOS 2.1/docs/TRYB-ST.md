@@ -68,6 +68,21 @@ czekający na promień na liczniku nie zadziała); zmiany palety w trakcie
 ramki (rastry) nie są widoczne; DMA nie generuje przerwania końca ramki
 (Timer A / GPIP7).
 
+Microwire ($8922): rejestr danych zeruje się w każdym VBL (na STE wysuwa
+się do zera w 16 us; programy na to czekają).
+
+RAM-TOS siedzi w TT-RAM (0x03800000, port/emutos emutos.ld z ATOS_EXCL): w
+ST-RAM zajmuje tylko 6,4 KB (zmienne systemowe i .low_stram), jak TOS z ROM-u.
+Wcześniej leżał od 0x2140 i dema STE, które traktują pamięć od ~$10000 jako
+swoją, nadpisywały go.  Bez ekranu powitalnego i bez puli Alt-RAM.
+Lustro rysuje tylko linie mieszczące się w ST-RAM (phystop).
+
+Sprawdzone: demo Stardust (Daze Marketing 1994, sekwencja warp, wolno
+rozpowszechniane) - \GAMES\STARDUST\TUNNEL.PRG: działa, sterowanie
+joystickiem, przewijanie sprzętowe STE.  Dolny pasek demo pokazuje przez
+podział ekranu (Timer B zapisuje licznik obrazu w trakcie ramki) - lustro
+pokazuje tylko górną część obrazu do końca ramki.
+
 Test: \GAMES\STETEST\STETEST.PRG (system/stetest.c) - 15 odcieni rampy i
 znacznik przesunięty o 8 pikseli na środek ekranu.
 Uwaga: najpierw próbowałem przechwytywać te strony wyjątkami MMU (strona

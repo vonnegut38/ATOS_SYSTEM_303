@@ -71,7 +71,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         return fail(3u, -11);
     entry = ((uint32_t)img[4] << 24) | ((uint32_t)img[5] << 16) | ((uint32_t)img[6] << 8) | img[7];
     beg = ((uint32_t)img[8] << 24) | ((uint32_t)img[9] << 16) | ((uint32_t)img[10] << 8) | img[11];
-    if (img[0] != 0x60u || beg < 0x800u || beg > 0x10000u || entry < beg || entry >= beg + size)
+    /* The RAM-TOS is linked into TT-RAM at 0x03800000 (port/emutos
+       emutos.ld, ATOS_EXCL); older images sat in low ST-RAM. */
+    if (img[0] != 0x60u || entry < beg || entry >= beg + size ||
+        !((beg >= 0x800u && beg <= 0x10000u) || (beg >= 0x03800000u && beg < 0x03C00000u)))
         return fail(4u, -66);
 
     blob_size = (uint32_t)(st_mirror_blob_end - st_mirror_blob_start);
@@ -240,6 +243,17 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
        left in low resolution next to a mono monitor stalls its boot). */
     if (!(*(volatile uint8_t *)0xFFFFFA01u & 0x80u))
         *(volatile uint8_t *)0xFFFF8260u = 2u;
+
+    {   /* nothing the mirror needs may lie where the RAM-TOS is copied */
+        uint32_t lo = beg, hi = beg + size + 0x100000u;   /* + its BSS */
+        uint32_t objs[4];
+        unsigned k;
+        objs[0] = (uint32_t)(uintptr_t)blob; objs[1] = (uint32_t)(uintptr_t)m;
+        objs[2] = (uint32_t)(uintptr_t)vbr;  objs[3] = (uint32_t)(uintptr_t)img;
+        for (k = 0; k < 4u; ++k)
+            if (objs[k] >= lo && objs[k] < hi)
+                return fail(10u, -39);
+    }
 
     kdbg_excl_stage = 8u;
     ((launch_t)(void *)(blob + ST_MIRROR_OFF_LAUNCH))(img, (void *)(uintptr_t)beg, size, entry,

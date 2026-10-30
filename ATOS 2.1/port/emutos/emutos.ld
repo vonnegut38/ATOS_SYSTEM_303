@@ -50,6 +50,14 @@ MEMORY
 #if CONF_WITH_STATIC_ALT_RAM
     altram : ORIGIN = STATIC_ALT_RAM_ADDRESS, LENGTH = 1M
 #endif
+#ifdef ATOS_EXCL
+    /* ATOS exclusive ST mode: the RAM-TOS's code and variables live in TT-RAM
+       so that low ST-RAM is as free as under a ROM TOS.  STE demos and games
+       treat everything above ~$10000 as theirs and overwrote a RAM-TOS that
+       sat at 0x2140.  Only sysvars and .low_stram (< 0x8000) stay in ST-RAM.
+       The ATOS kernel copies the image here (system/st_excl.c). */
+    excltt : ORIGIN = 0x03800000, LENGTH = 4M
+#endif
 #ifdef MACHINE_ATOS_THREAD
     /* The world runs as an ATOS thread: its code and variable space live in
        TT-RAM (the kernel owns the low 550 KB), while the fixed-address parts
@@ -68,7 +76,10 @@ REGION_ALIAS("REGION_RAM", stram)
 #endif
 
 /* Regions used by EmuTOS sections */
-#ifdef MACHINE_ATOS_THREAD
+#ifdef ATOS_EXCL
+REGION_ALIAS("REGION_READ_ONLY", excltt)
+REGION_ALIAS("REGION_READ_WRITE", excltt)
+#elif defined(MACHINE_ATOS_THREAD)
 /* The world is an ATOS thread: code and variables in TT-RAM, the fixed
    absolute parts (sysvars, .low_stram, __end_os_stram) in low ST-RAM. */
 REGION_ALIAS("REGION_READ_ONLY", worldtt)

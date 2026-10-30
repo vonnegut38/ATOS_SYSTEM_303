@@ -20,6 +20,14 @@ extern st_mirror_state_t *mstate_ptr;
 #define SHIFTER_RES      HW8(0xFF8260u)
 #define SHIFTER_PAL      ((volatile uint16_t *)(uintptr_t)ST_IO_ALIAS(0xFF8240u))
 
+/* phystop ($42E): end of ST-RAM as the running TOS sees it */
+static uint32_t st_phystop(void)
+{
+    uint32_t v;
+    __asm__ __volatile__("move.l 0x42e.w,%0" : "=d"(v));
+    return v;
+}
+
 static void io_pause(void)
 {
     __asm__ __volatile__("nop\n\tnop\n\tnop\n\tnop");
@@ -215,6 +223,12 @@ static void ste_sync(st_mirror_state_t *m)
     v[0x05u] = HW8(0xFF8205u);
     v[0x07u] = HW8(0xFF8207u);
     v[0x09u] = HW8(0xFF8209u);
+    /* microwire (LMC1992 volume/tone): the data register shifts out to zero
+       in 16 us on an STE and programs wait for that; here the transfer ends
+       by the next VBL (the mask register keeps its value, as after a full
+       rotation) */
+    m->dpage[0x22u] = 0;
+    m->dpage[0x23u] = 0;
     dma_tick(m);
 }
 
@@ -234,7 +248,7 @@ static void dac_set_ste(st_mirror_state_t *m, unsigned index, uint16_t c)
 
 /* Low resolution with STE line width and fine scroll: each 16-pixel group
    takes its planes from two source groups shifted by hscroll. */
-static uint32_t mirror_low_ste(st_mirror_state_t *m, uint32_t base, int full)
+static uint32_t mirror_low_ste(st_mirror_state_t *m, uint32_t base, int full, unsigned lines)
 {
     uint32_t *sh = (uint32_t *)(void *)m->shadow;
     volatile uint8_t *row = m->card + ST_MIRROR_TOP * ST_MIRROR_PITCH;
@@ -243,7 +257,7 @@ static uint32_t mirror_low_ste(st_mirror_state_t *m, uint32_t base, int full)
     uint32_t stride = 160u + 2u * m->vpage[0x0fu] + (hs ? 8u : 0u), written = 0;
     if (!hs && m->vpage[0x64u])
         hs = m->vpage[0x64u] & 15u;             /* 8264: scroll without the extra fetch */
-    for (y = 0; y < 200u; ++y, row += 2u * ST_MIRROR_PITCH, base += stride) {
+    for (y = 0; y < lines; ++y, row += 2u * ST_MIRROR_PITCH, base += stride) {
         const uint16_t *src = (const uint16_t *)(uintptr_t)base;
         volatile uint32_t *c0 = (volatile uint32_t *)(void *)row;
         volatile uint32_t *c1 = (volatile uint32_t *)(void *)(row + ST_MIRROR_PITCH);
@@ -282,11 +296,26 @@ static void mirror_frame_ste(st_mirror_state_t *m)
 {
     volatile uint8_t *vp = m->vpage;
     uint32_t base = ((uint32_t)vp[0x01u] << 16) | ((uint32_t)vp[0x03u] << 8) | (vp[0x0du] & 0xfeu);
-    unsigned res = vp[0x60u] & 3u, i;
+    unsigned res = vp[0x60u] & 3u, i, lines;
     int full = !m->valid || res != m->res;
 
-    if (res == 3u || base + 32000u > 0x00400000u)
+    if (res == 3u)
         return;
+    {   /* only lines inside ST-RAM: a read past its end is a bus error
+           inside the program's VBL.  Line width and fine scroll make the STE
+           picture longer than 32000 bytes; programs that split the screen
+           (video counter written by a raster interrupt) set a width that
+           would run off the end only below the split. */
+        uint32_t stride = 160u + 2u * vp[0x0fu] + ((vp[0x65u] | vp[0x64u]) & 15u ? 8u : 0u);
+        uint32_t top = st_phystop();
+        if (top < 0x80000u || top > 0x00400000u)
+            top = 0x00400000u;
+        if (base < 0x800u || base + 160u + 8u > top || (res && base + 32000u > top))
+            return;
+        lines = 200u;
+        while (lines && base + (lines - 1u) * stride + 168u > top)
+            --lines;
+    }
     if (res != m->res) {
         card_clear(m);
         m->res = (uint8_t)res;
@@ -310,7 +339,7 @@ static void mirror_frame_ste(st_mirror_state_t *m)
         m->spal[i] = c;
         dac_set_ste(m, i, c);
     }
-    m->groups += mirror_low_ste(m, base, full);
+    m->groups += mirror_low_ste(m, base, full, lines);
     m->valid = 1u;
 }
 
@@ -337,8 +366,13 @@ void mirror_frame(void)
 
     base = ((uint32_t)SHIFTER_BASE_HI << 16) | ((uint32_t)SHIFTER_BASE_MID << 8);
     res = SHIFTER_RES & 3u;
-    if (res == 3u || base + 32000u > 0x00400000u)
-        return;                         /* not a screen we can show */
+    {
+        uint32_t top = st_phystop();
+        if (top < 0x80000u || top > 0x00400000u)
+            top = 0x00400000u;
+        if (res == 3u || base < 0x800u || base + 32000u > top)
+            return;                     /* not a screen we can show */
+    }
     full = !m->valid || res != m->res;
     if (res != m->res) {
         card_clear(m);

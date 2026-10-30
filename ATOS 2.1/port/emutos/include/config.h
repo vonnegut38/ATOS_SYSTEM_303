@@ -632,6 +632,23 @@
  * extensions.  bios/atos.c provides the replacements through the host API
  * table in include/atos.h - screen, timer/VBL, IKBD bytes and disk.
  */
+#ifdef ATOS_EXCL
+/* ATOS exclusive ST mode: no welcome screen (the game starts straight away)
+   and no Alt-RAM pool - TT-RAM holds ATOS's mirror, the RAM-TOS itself and
+   the parameters, and must not be handed out to programs. */
+# undef  INITINFO_DURATION
+# define INITINFO_DURATION 0
+# ifndef ALWAYS_SHOW_INITINFO
+#  define ALWAYS_SHOW_INITINFO 0
+# endif
+# ifndef CONF_WITH_ALT_RAM
+#  define CONF_WITH_ALT_RAM 0
+# endif
+# ifndef CONF_WITH_TTRAM
+#  define CONF_WITH_TTRAM 0
+# endif
+#endif
+
 #ifdef MACHINE_ATOS
 /*
  * Two builds of the world:

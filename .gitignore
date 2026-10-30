@@ -48,3 +48,6 @@ display-demo/_claude_tmp/
 # Python (harnessy) - artefakty wykonania
 __pycache__/
 *.pyc
+
+# freely distributed demos/games installed on the images but not kept in git
+ATOS 2.1/work/games/STARDUST/
