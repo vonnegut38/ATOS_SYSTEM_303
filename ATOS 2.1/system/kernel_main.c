@@ -414,6 +414,7 @@ void kernel_main(const boot_handoff_t *h)
     /* No banner or system table: the ROM POST already lists CPU/RAM, and the
        single LOADING COMPONENTS status line carries the rest. Only failures
        print a full line (the user's request). */
+    {extern uint32_t kernel_st_ram_bytes;kernel_st_ram_bytes=h->st_ram_bytes;}
     if(!kmem_init(h->st_ram_bytes,h->tt_ram_bytes,(uint32_t)(uintptr_t)&__image_memory_end)){h->console_puts("MEMORY MANAGER: FAILED\n");for(;;)__asm__ volatile("stop #0x2700");}
     /* TOS disables the blitter when an 030 is present, and the TF536 community
        removes the chip outright: an accelerator replaces the 68000, so the
@@ -673,6 +674,17 @@ void kernel_main(const boot_handoff_t *h)
          /* Refuses internally without TT-RAM.  Jumping into the world means
             the kernel is gone, so it only happens when the user asks for it
             with a marker file: install \SYSTEM\WORLD.GO to try it. */
+         /* Test hook: \SYSTEM\STMODE.GO ("A" or "C") goes straight into the
+            exclusive ST mode (system/st_excl.c). */
+         {uint32_t sz=0;uint8_t at=0;char d[128];uint32_t got=0,k;
+          if(kfat_stat_path("\\SYSTEM\\STMODE.GO",&sz,&at)==FAT_FILE_FOUND&&sz<sizeof d&&
+             kfat_load_path("\\SYSTEM\\STMODE.GO",d,sizeof d-1u,&got)==FAT_FILE_FOUND&&got){
+              extern int32_t st_excl_start(uint32_t,const char *);
+              /* "A", "C", "AD" (debug stop) or "C C:\\DIR\\PROG.PRG" */
+              d[got]=0;
+              for(k=0;k<got;++k)if(d[k]=='\r'||d[k]=='\n')d[k]=0;
+              (void)st_excl_start(((d[0]=='C'||d[0]=='c')?2u:0u)|((got>1u&&d[1]=='D')?0x100u:0u),
+                                  (got>2u&&d[1]==' '&&d[2])?d+2:0);}}
          if(world_load(0)==0)
          {
              uint32_t go_size=0;uint8_t go_attr=0;

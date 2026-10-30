@@ -1290,10 +1290,47 @@ static void world_kill_try(void)
 }
 
 /* -1 = the world does not take TOS programs (caller uses the old persona). */
+/* TOS.CFG next to a program asks for the exclusive (full-screen) ST mode:
+   FULLSCREEN=1.  Games that program the ST chips themselves cannot run in
+   the window; system/st_excl.c gives them the whole machine. */
+static int world_wants_fullscreen(const char *atos_path)
+{
+    char cfg[96], buf[256];
+    uint32_t i, cut = 0, n = 0, size = 0, k;
+    uint8_t attr = 0;
+    static const char key[] = "FULLSCREEN=";
+    for (i = 0; atos_path[i]; ++i)
+        if (atos_path[i] == '\\') cut = i;
+    if (cut + 9u >= sizeof cfg) return 0;
+    for (i = 0; i < cut; ++i) cfg[i] = atos_path[i];
+    for (k = 0; "\\TOS.CFG"[k]; ++k) cfg[i++] = "\\TOS.CFG"[k];
+    cfg[i] = 0;
+    if (kfat_stat_path(cfg, &size, &attr) != FAT_FILE_FOUND || size == 0) return 0;
+    if (kfat_read_path_at(cfg, 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND) return 0;
+    buf[n] = 0;
+    for (i = 0; i < n; ++i)
+        if (buf[i] >= 'a' && buf[i] <= 'z') buf[i] = (char)(buf[i] - 32);
+    for (i = 0; i + 11u < n; ++i) {
+        if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
+        for (k = 0; key[k] && buf[i + k] == key[k]; ++k) ;
+        if (!key[k]) return buf[i + 11u] == '1' || buf[i + 11u] == 'Y';
+    }
+    return 0;
+}
+
 int32_t world_request_run(const char *atos_path)
 {
     world_mailbox_t *mb = WORLD_MAILBOX_T;
     uint32_t i, cut = 0, n;
+
+    if (atos_path && atos_path[0] == '\\' && world_wants_fullscreen(atos_path)) {
+        extern int32_t st_excl_start(uint32_t, const char *);
+        char prg[120];
+        prg[0] = 'C'; prg[1] = ':';
+        for (i = 0; atos_path[i] && i < sizeof prg - 3u; ++i) prg[2 + i] = atos_path[i];
+        prg[2 + i] = 0;
+        return st_excl_start(2u, prg);		/* returns only on failure */
+    }
 
     if (!g_world_enabled || !atos_path || !atos_path[0])
         return -1;

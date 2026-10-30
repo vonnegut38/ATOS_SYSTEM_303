@@ -2279,6 +2279,14 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         if(services->floppy_mount)(void)services->floppy_mount();
         if(!services->floppy_read_file(name,pointer1,argument0,&fsize)){user_syscall_result=-1;return 0;}
         user_syscall_result=(int32_t)fsize;return 0;}
+    if(call==92u){extern int32_t st_excl_start(uint32_t,const char *);
+        /* Exclusive ST mode: returns only on failure.  a0 = optional program. */
+        char prg[120];unsigned i=0;
+        if(pointer0){
+            if(!user_string((const char *)pointer0,sizeof prg)){user_syscall_result=-0x3c0;return 0;}
+            for(;i<sizeof prg-1u&&((const char *)pointer0)[i];++i)prg[i]=((const char *)pointer0)[i];}
+        prg[i]=0;
+        user_syscall_result=st_excl_start(argument0&0xffu,prg[0]?prg:0);return 0;}
     if(call==91u){char label[12];unsigned i;
         extern int32_t kernel_floppy_format(uint32_t op,uint32_t arg,const char *label);
         label[0]=0;

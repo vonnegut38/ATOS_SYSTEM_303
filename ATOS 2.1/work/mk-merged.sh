@@ -41,5 +41,8 @@ python3 "$P/tools/img_get.py" "$OUT" '\SYSTEM\LAUNCH.CFG' "$T/LAUNCH.CFG" > /dev
 grep -q '^TOS=' "$T/LAUNCH.CFG" || printf 'TOS=*D\\TOS\n' >> "$T/LAUNCH.CFG"; put "$T/LAUNCH.CFG" --data
 python3 "$P/tools/img_get.py" "$OUT" '\SYSTEM\DESKTOP.CFG' "$T/DESKTOP.CFG" > /dev/null
 grep -q '^TOS=' "$T/DESKTOP.CFG" || printf 'TOS=2,1\n' >> "$T/DESKTOP.CFG"; put "$T/DESKTOP.CFG" --data
+# 5. tryb wylaczny ST: RAM-TOS + gry z TOS.CFG FULLSCREEN=1 (\GAMES\YOOMP)
+put "$P/build/system/STTOS.IMG" --data
+bash "$W/mk-games.sh" "$OUT" > /dev/null
 echo "gotowe: $OUT"
 python3 "$P/tools/img_dir.py" "$OUT" '\TOS' | tr '\n' ' '; echo

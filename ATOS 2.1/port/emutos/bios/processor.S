@@ -274,6 +274,13 @@ m68000:
 pi_chk030:
         cmpi.b  #30,_mcpu+3
         jne     pi_chk040
+#ifdef ATOS_EXCL
+        // ATOS exclusive ST mode runs 68000 games and demos: depackers and
+        // self-modifying code expect no caches at all (as on a TT with the
+        // caches switched off in the desktop).
+        moveq   #0,d0
+        jra     init_cacr
+#endif
 
 // We're running on a 68030 or a 68ec030
 

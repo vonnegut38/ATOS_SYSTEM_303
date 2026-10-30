@@ -609,7 +609,14 @@ static void bios_init(void)
 
     /* Boot hard disks */
     KDEBUG(("disk_try_dmaboot()\n"));
+#ifndef ATOS_EXCL
     disk_try_dmaboot();
+#else
+    /* ATOS exclusive ST mode: the hard disk is the ATOS volume and its boot
+       sector is ATOS's own (checksum 0x1234) - running it here started the
+       ATOS boot code under EmuTOS (illegal instruction).  EmuTOS's own driver
+       mounts the partitions anyway. */
+#endif
 
     KDEBUG(("bios_init() end\n"));
 }
@@ -846,6 +853,15 @@ void biosmain(void)
      */
     if (FIRST_BOOT)
         bootdev = blkdev_avail(DEFAULT_BOOTDEV) ? DEFAULT_BOOTDEV : FLOPPY_BOOTDEV;
+#ifdef ATOS_EXCL
+    /* ATOS exclusive ST mode: the boot drive chosen in ATOS (A: for a game
+       disk) is left in TT-RAM next to the magic 'EXCL'. */
+    if (*(volatile ULONG *)0x03F08000UL == 0x4558434cUL) {
+        WORD want = (WORD)*(volatile UBYTE *)0x03F08007UL;
+        if (want >= 0 && want < BLKDEVNUM && blkdev_avail(want))
+            bootdev = want;
+    }
+#endif
 #ifdef MACHINE_ATOS_WINDOW
     /* The world's sysvars start as a copy of ATOS's page 0, so FIRST_BOOT and
        the inherited _bootdev say nothing about the world.  Its boot drive is
@@ -911,6 +927,44 @@ void biosmain(void)
     }
 #endif
 
+#ifdef ATOS_EXCL
+    /* ATOS exclusive ST mode with a program: ATOS left its path at
+       0x03F08080 ("C:\\GAMES\\X\\X.PRG").  Run it from its own folder instead
+       of the AUTO folder, and when it ends go back to ATOS with a cold boot
+       of the ROM (the ATOS BIOS): MMU off, VBR 0, reset vector. */
+    if (*(volatile ULONG *)0x03F08000UL == 0x4558434cUL && *(volatile char *)0x03F08080UL) {
+        char *prg = (char *)0x03F08080UL;
+        char dir[128];
+        WORD i, last = -1;
+        if (prg[0] && prg[1] == ':') {
+            Dsetdrv((prg[0] & 0x1f) - 1);
+            prg += 2;
+        }
+        for (i = 0; prg[i] && i < 127; ++i) {
+            dir[i] = prg[i];
+            if (prg[i] == '\\')
+                last = i;
+        }
+        if (last > 0) {
+            dir[last] = 0;
+            Dsetpath(dir);
+        }
+        Pexec(PE_LOADGO, prg, "", NULL);
+        __asm__ volatile(
+            "move.w  #0x2700,%%sr\n\t"
+            "lea     zero_tc(%%pc),%%a0\n\t"
+            ".long   0xf0104000\n\t"          /* pmove (a0),tc: MMU off */
+            "moveq   #0,%%d0\n\t"
+            ".long   0x4e7b0801\n\t"          /* movec d0,vbr */
+            "clr.l   0x426.w\n\t"             /* no reset hook */
+            "clr.l   0x420.w\n\t"             /* cold: no memvalid */
+            "lea     0x1000.w,%%sp\n\t"
+            "move.l  0x00e00004,%%a0\n\t"
+            "jmp     (%%a0)\n\t"
+            "zero_tc: .long 0\n\t"
+            ::: "d0", "a0", "memory");
+    }
+#endif
     autoexec();                 /* autoexec PRGs from AUTO folder */
 
     /* clear commandline */

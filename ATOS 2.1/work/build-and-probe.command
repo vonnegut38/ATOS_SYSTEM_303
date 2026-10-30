@@ -36,7 +36,7 @@ if [ -f "$WORK/.probeimg" ]; then
   while read -r im; do
     [ -z "$im" ] && continue; t=$(basename "$im" .img)
     cp "$im" "$WORK/pi-$t.img"
-    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" || $3=="wm_damage_pixels" || $3=="kdbg_flush_words" || $3=="kdbg_flush_area" || $3=="wm_frames" || $3=="kdbg_recompose_cycles" || $3=="kdbg_deco_cycles" || $3=="kdbg_flush_cycles" || $3=="ksess_mx" || $3=="ksess_my" || $3 ~ /^kdbg_(batch|dir|kind|rt|vflush)_(cyc|n|max)$/ || $3=="kdbg_vbench" || $3=="kdbg_vring" || $3=="kdbg_vring_i" {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
+    KS=$(m68k-elf-nm "$P/build/system/kernel.elf" | awk '$3 ~ /^kdbg_uf_/ || $3=="kdbg_floppy_status" || $3=="kdbg_floppy_op" || $3=="kdbg_floppy_back" || $3=="wm_damage_pixels" || $3=="kdbg_flush_words" || $3=="kdbg_flush_area" || $3=="wm_frames" || $3=="kdbg_recompose_cycles" || $3=="kdbg_deco_cycles" || $3=="kdbg_flush_cycles" || $3=="ksess_mx" || $3=="ksess_my" || $3 ~ /^kdbg_(batch|dir|kind|rt|vflush)_(cyc|n|max)$/ || $3 ~ /^kdbg_excl_/ || $3=="kdbg_vbench" || $3=="kdbg_vring" || $3=="kdbg_vring_i" {printf "%s=%s ", $3, $1}')"$(cat "$WORK/.ksx" 2>/dev/null)"
     PROBE_TRACE="$(cat "$WORK/.trace" 2>/dev/null || echo mem,io_write)" KSYMS="$KS" PROBE_TAG="pi-$t" python3 "$WORK/probe_mmuconf.py" "$WORK/pi-$t.img" > /dev/null 2>&1
     [ -f "$WORK/.keepimg" ] || rm -f "$WORK/pi-$t.img"
   done < "$WORK/.probeimg"
@@ -88,6 +88,7 @@ for v in $VARIANTS; do
     thread) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD" ;;
     window|full) DEFS="-DMACHINE_ATOS -DMACHINE_ATOS_THREAD -DMACHINE_ATOS_WINDOW $(cat "$WORK/.extradef" 2>/dev/null)" ;;
     ref) continue ;;            # only the reference machines below
+    kernel) continue ;;         # KERNEL.SYS only (no world, no probe)
     *) echo "nieznany wariant $v"; continue ;;
   esac
   echo; echo "######## wariant: $v   DEF=$DEFS"

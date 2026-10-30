@@ -402,10 +402,16 @@ valid_st_mmu_config:
 #if !defined(__mcoldfire__) && !defined(MACHINE_LISA)
         // first, reset the VBR
         // it may have been modified before emutos-ram or soft reset
+#ifndef ATOS_EXCL
         move.l  #vbr_ok,16     // must be 68000 if we get illegal instrn error
         moveq   #0,d0
         MOVEC_D0_VBR           // initialise VBR to zero
 vbr_ok:
+#else
+        // ATOS exclusive ST mode: ATOS points the VBR at its own table, which
+        // forwards every vector to page 0 and taps the VBL to mirror the
+        // Shifter screen onto the ET4000.  Keep it.
+#endif
 #endif
 
 #if CONF_WITH_RESET && !defined(MACHINE_AMIGA)
@@ -475,7 +481,7 @@ cache_done:
 /*
  * disable the MMU
  */
-#if !defined(__mcoldfire__) && !defined(MACHINE_LISA)
+#if !defined(__mcoldfire__) && !defined(MACHINE_LISA) && !defined(ATOS_EXCL)
         move.l  #not_68030,0x2c    // PMOVE is lineF on non-68030 systems
         lea     zero,a0
         PMOVE_A0_TTR0              // first we initialise the TTRs (ACRs on a 68ec030)
@@ -494,6 +500,8 @@ not_68030:
                                    //  on a 68ec040)
 mmu_done:
 #endif
+/* ATOS_EXCL: the PMMU tree set up by ATOS stays (24-bit address mirror and
+   the empty ROM area 0xFC0000-0xFEFFFF mapped to zeros, see st_excl.c). */
 
 /*
  * Check, if we should jump to a reset vector after warmboot

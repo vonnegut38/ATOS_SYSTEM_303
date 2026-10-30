@@ -34,6 +34,11 @@ E = ["--machine", "megast", "--cpulevel", "3", "--cpuclock", "32", "--memsize", 
      "--trace", os.environ.get("PROBE_TRACE", "mem,io_write"), "--trace-file", TRACE]
 for i in range(8):
     E += ["--acsi", "%d=none" % i]
+# work/.pextra: extra Hatari arguments (one line, split on spaces)
+try:
+    E += open(P + "/work/.pextra").read().split()
+except OSError:
+    pass
 if _hb:
     HB = _hb
     E += ["--natfeats", "on", "--sound", "44100"]
@@ -93,6 +98,12 @@ try:
                 for nm, v in (("ksess_mx", x), ("ksess_my", y)):
                     if nm in _ks:
                         h.cmd("hatari-debug w $%x %s" % (_ks[nm], " ".join("$%02x" % c for c in v.to_bytes(4, "big"))), delay=0.8)
+            elif k.startswith("ev:"):
+                h.cmd("hatari-event " + k[3:].replace("_", " "), delay=0.5)
+            elif k.startswith("dbg:"):
+                h.cmd("hatari-debug " + k[4:].replace("_", " "), delay=0.8)
+            elif k.startswith("shot:"):
+                h.screenshot("/Users/xxx/Documents/Deepseek_test/atos2-tools/shots/world/%s-%s.png" % (TAG, k[5:]), settle=1.0)
             elif k == "dbl":
                 h.cmd("hatari-event doubleclick", delay=0.6)
             elif k.startswith("w:"):

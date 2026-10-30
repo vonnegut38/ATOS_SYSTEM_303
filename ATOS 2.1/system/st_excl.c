@@ -1,0 +1,199 @@
+/*
+ * st_excl.c - exclusive ST mode: hand the whole machine to a plain EmuTOS
+ * (RAM-TOS \SYSTEM\STTOS.IMG, built from port/emutos with -DATOS_EXCL) and
+ * show the Shifter screen on the ET4000 through the mirror blob
+ * (include/st_mirror.h, system/st_mirror*.{S,c}).
+ *
+ * This is a one-way trip, like booting a different OS: the RAM-TOS is copied
+ * over the ATOS kernel.  Back to ATOS = reset.  It is meant for games and
+ * demos that program the ST chips themselves and can never run in a window.
+ */
+#include <stdint.h>
+#include "st_mirror.h"
+#include "kernel_fat.h"
+#include "kernel_memory.h"
+#include "vofa_et4000.h"
+
+extern const uint8_t st_mirror_blob_start[], st_mirror_blob_end[];
+extern int kvideo_program_mode_format(uint16_t width, uint16_t height, uint8_t bpp);
+extern uint8_t kvideo_dac_value6(uint8_t v);
+
+uint32_t kernel_st_ram_bytes;
+volatile uint32_t kdbg_excl_stage, kdbg_excl_err;
+volatile uint32_t kdbg_excl_blob, kdbg_excl_state, kdbg_excl_vbr;
+
+static void *tt_alloc(uint32_t bytes)
+{
+    uint8_t *p = (uint8_t *)kmem_alloc(bytes, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+    /* Everything here must survive the RAM-TOS and the program it runs, which
+       only know ST-RAM: refuse an ST-RAM fallback. */
+    if (p && (uint32_t)(uintptr_t)p < 0x01000000u) {
+        kmem_free(p, KMEM_OWNER_KERNEL);
+        return 0;
+    }
+    if (p) {
+        uint32_t i;
+        for (i = 0; i < bytes; ++i)
+            p[i] = 0;
+    }
+    return p;
+}
+
+static int32_t fail(uint32_t stage, int32_t err)
+{
+    kdbg_excl_stage = stage;
+    kdbg_excl_err = (uint32_t)err;
+    return err;
+}
+
+/* bootdrive: 0 = A:, 2 = C: ...; prg: optional program for the RAM-TOS to
+   run instead of its desktop ("C:\\GAMES\\X\\X.PRG"); when it ends the
+   RAM-TOS reboots into ATOS.  Returns only on failure (< 0). */
+int32_t st_excl_start(uint32_t bootdrive, const char *prg)
+{
+    static const char path[] = "\\SYSTEM\\STTOS.IMG";
+    uint32_t size = 0, got = 0, entry, beg, i, blob_size;
+    uint8_t attr = 0, *img, *blob;
+    st_mirror_state_t *m;
+    uint32_t *vbr;
+    uint8_t *tramp;
+    typedef void (*launch_t)(const void *, void *, uint32_t, uint32_t, uint32_t);
+
+    kdbg_excl_stage = 1u;
+    if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND || size < 0x400u || size > 0x80000u)
+        return fail(1u, -33);
+    img = (uint8_t *)tt_alloc(size + 16u);
+    if (!img)
+        return fail(2u, -39);
+    if (kfat_load_path(path, img, size, &got) != FAT_FILE_FOUND || got != size)
+        return fail(3u, -11);
+    entry = ((uint32_t)img[4] << 24) | ((uint32_t)img[5] << 16) | ((uint32_t)img[6] << 8) | img[7];
+    beg = ((uint32_t)img[8] << 24) | ((uint32_t)img[9] << 16) | ((uint32_t)img[10] << 8) | img[11];
+    if (img[0] != 0x60u || beg < 0x800u || beg > 0x10000u || entry < beg || entry >= beg + size)
+        return fail(4u, -66);
+
+    blob_size = (uint32_t)(st_mirror_blob_end - st_mirror_blob_start);
+    blob = (uint8_t *)tt_alloc(blob_size + 16u);
+    m = (st_mirror_state_t *)tt_alloc(sizeof(*m));
+    vbr = (uint32_t *)tt_alloc(1024u + 256u * 6u + 16u);
+    if (!blob || !m || !vbr)
+        return fail(5u, -39);
+    for (i = 0; i < blob_size; ++i)
+        blob[i] = st_mirror_blob_start[i];
+    if (*(uint32_t *)(void *)(blob + ST_MIRROR_OFF_MAGIC) != ST_MIRROR_MAGIC)
+        return fail(6u, -66);
+
+    /* mirror state */
+    m->card = (volatile uint8_t *)(uintptr_t)VOFA_MEM;
+    m->io = (volatile uint8_t *)(uintptr_t)VOFA_IO;
+    m->res = 0xffu;
+    m->every = 2u;                         /* 25 fps: leaves the game its main-loop time */
+    for (i = 0; i < 64u; ++i)
+        m->dac[i] = kvideo_dac_value6((uint8_t)i);
+    for (i = 0; i < 256u; ++i) {
+        uint16_t d = 0;
+        unsigned b;
+        for (b = 0; b < 8u; ++b)
+            if (i & (0x80u >> b))
+                d |= (uint16_t)(0xc000u >> (2u * b));
+        m->dbl[i] = d;
+    }
+    m->magic = ST_MIRROR_MAGIC;
+    *(st_mirror_state_t **)(void *)(blob + ST_MIRROR_OFF_STATE) = m;
+
+    /* VBR table: every vector forwards to page 0, except VBL and bus error. */
+    tramp = (uint8_t *)(vbr + 256);
+    for (i = 0; i < 256u; ++i) {
+        uint8_t *t = tramp + i * 6u;
+        t[0] = 0x2fu; t[1] = 0x38u;             /* move.l (n*4).w,-(sp) */
+        t[2] = (uint8_t)((i * 4u) >> 8); t[3] = (uint8_t)(i * 4u);
+        t[4] = 0x4eu; t[5] = 0x75u;             /* rts */
+        vbr[i] = (uint32_t)(uintptr_t)t;
+    }
+    vbr[2] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_BUSERR);
+    vbr[28] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_VBL);
+    kdbg_excl_blob = (uint32_t)(uintptr_t)blob;
+    kdbg_excl_state = (uint32_t)(uintptr_t)m;
+    kdbg_excl_vbr = (uint32_t)(uintptr_t)vbr;
+
+    /* parameters for the RAM-TOS: magic + boot drive */
+    {
+        volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
+        p[0] = 'E'; p[1] = 'X'; p[2] = 'C'; p[3] = 'L';
+        p[4] = 0; p[5] = 0; p[6] = (uint8_t)((bootdrive & 0x100u) ? 'D' : 0); p[7] = (uint8_t)bootdrive;
+        /* where everything is, for a debugger after the kernel is gone */
+        ((volatile uint32_t *)(void *)p)[2] = (uint32_t)(uintptr_t)m;
+        ((volatile uint32_t *)(void *)p)[3] = (uint32_t)(uintptr_t)vbr;
+        ((volatile uint32_t *)(void *)p)[4] = (uint32_t)(uintptr_t)blob;
+        {   /* +0x80: program path (up to 119 characters) */
+            volatile char *d = (volatile char *)(p + 0x80);
+            uint32_t k = 0;
+            if (prg)
+                for (; prg[k] && k < 119u; ++k)
+                    d[k] = (char)((prg[k] >= 'a' && prg[k] <= 'z') ? prg[k] - 32 : prg[k]);
+            d[k] = 0;
+        }
+        /* +0x18: top of ST-RAM for the RAM-TOS's phystop (see launch) */
+        ((volatile uint32_t *)(void *)p)[6] = kernel_st_ram_bytes ? kernel_st_ram_bytes : 0x400000u;
+    }
+
+    /* PMMU tree (68030, TC = E | PS 32K | TIA 8 | TIB 9):
+         level A, 16 MB per entry: 0 -> level B table, the TT-RAM blocks
+         identity, every other block mirrors the 24-bit ST space - so a
+         program written for the 68000 that stores to $0FFF8240 (an absolute
+         long with junk in the top byte, harmless with 24 address lines)
+         reaches the palette instead of a bus error (Rick Dangerous does);
+         level B, 32 KB pages of the ST space: identity, except the empty ROM
+         area 0xFC0000-0xFEFFFF, which reads as zeros (a TOS 1.x ROM lives
+         there on an ST and some programs checksum it).  The RAM-TOS keeps
+         this tree (port/emutos startup.S, ATOS_EXCL). */
+    {
+        uint32_t *la = (uint32_t *)tt_alloc(256u * 4u + 16u);
+        uint32_t *lb = (uint32_t *)tt_alloc(512u * 4u + 16u);
+        uint8_t *zp = (uint8_t *)kmem_alloc(0x8000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)ST_EXCL_PARAMS;
+        extern volatile uint32_t g_world_tt_bytes;
+        uint32_t tt_blocks = g_world_tt_bytes >> 24;
+        if (la && lb && zp && (uint32_t)(uintptr_t)zp >= 0x01000000u) {
+            for (i = 0; i < 0x8000u; ++i)
+                zp[i] = 0;
+            if (tt_blocks == 0u || tt_blocks > 15u)
+                tt_blocks = 4u;
+            for (i = 0; i < 256u; ++i) {
+                if (i == 0u)
+                    la[i] = (uint32_t)(uintptr_t)lb | 2u;
+                else if (i <= tt_blocks)
+                    la[i] = (i << 24) | 1u;
+                else
+                    la[i] = 0x00000041u;        /* mirror of block 0, cache inhibit */
+            }
+            for (i = 0; i < 512u; ++i) {
+                uint32_t a = i << 15;
+                if (a >= 0x00fc0000u && a < 0x00ff0000u)
+                    lb[i] = (uint32_t)(uintptr_t)zp | 0x45u;   /* zeros, read-only, CI */
+                else if (a >= 0x00c00000u)
+                    lb[i] = a | 0x41u;                         /* card, ROM, I/O: CI */
+                else
+                    lb[i] = a | 1u;
+            }
+            p[16] = 0x7fff0002u;                    /* +0x40 CRP: limit 7FFF, short table */
+            p[17] = (uint32_t)(uintptr_t)la;        /* +0x44 */
+            p[18] = 0x80f08900u;                    /* +0x48 TC */
+        } else {
+            p[16] = p[17] = p[18] = 0;
+        }
+    }
+
+    /* the card: 640x480, 16 colours, planar; black */
+    {
+        int r = kvideo_program_mode_format(640u, 480u, 4u);
+        if (r < 0)
+            return fail(7u, r);
+        vofa_et4000_vram_fill((uintptr_t)VOFA_MEM, ST_MIRROR_PITCH * ST_MIRROR_H, 0u);
+    }
+
+    kdbg_excl_stage = 8u;
+    ((launch_t)(void *)(blob + ST_MIRROR_OFF_LAUNCH))(img, (void *)(uintptr_t)beg, size, entry,
+                                                     (uint32_t)(uintptr_t)vbr);
+    return fail(9u, -1);                        /* not reached */
+}

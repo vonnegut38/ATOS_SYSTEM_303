@@ -223,6 +223,17 @@ int kvideo_set_palette(uint8_t index,uint16_t color)
 /* Full-precision RAMDAC entry (8 bits per gun in, 6 bits per gun to the
    driver, which scales to the detected DAC).  Used by the exclusive game mode,
    whose palettes are finer than the 12-bit system colours. */
+/* 6-bit gun -> the value this RAMDAC expects (as vofa_et4000 dac_scale);
+   used by the exclusive ST mode mirror, which writes the DAC itself. */
+uint8_t kvideo_dac_value6(uint8_t v)
+{
+ uint8_t type=(vofa_service&&vofa_service->version>=4u&&vofa_service->dac_type)?vofa_service->dac_type():VOFA_DAC_DEFAULT;
+ v&=(uint8_t)0x3fu;
+ if(type==VOFA_DAC_15BIT)return (uint8_t)(v>>1);
+ if(type==VOFA_DAC_24BIT)return (uint8_t)((v<<2)|(v>>4));
+ if(type==VOFA_DAC_UNKNOWN)return (uint8_t)(v>>1);
+ return v;
+}
 int kvideo_set_palette_rgb(uint8_t index,uint8_t r,uint8_t g,uint8_t b)
 {
  if(!vofa_service||!vofa_io||!vofa_service->set_palette)return -1;

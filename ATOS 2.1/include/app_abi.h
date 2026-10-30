@@ -136,10 +136,14 @@ enum atos_app_syscall {
                                    powierzchni okna (0,0); 0=ok, <0=blad */
     ATOS_CALL_PALETTE = 90,      /* d1=first d2=count a0=uint16_t rgb[count];
                                    count=0 przywraca palete motywu */
-    ATOS_CALL_FLOPPY_FORMAT = 91 /* d1=op (0 track, 1 file system, 2 done)
+    ATOS_CALL_FLOPPY_FORMAT = 91, /* d1=op (0 track, 1 file system, 2 done)
                                    d2=drive<<16|track<<8|side (op1: sides<<8)
                                    a0=label (op1) ; 0 = ok, <0 = error,
                                    -100 = write track impossible (ST image) */
+    ATOS_CALL_ST_EXCL = 92       /* d1=boot drive (0=A:, 2=C:): exclusive ST
+                                   mode (plain EmuTOS owns the machine, screen
+                                   mirrored to the ET4000).  Returns only on
+                                   failure (<0); back to ATOS = reset. */
 };
 
 /* App-visible directory entry (opcodes 13/52); mirrors the kernel's

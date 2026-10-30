@@ -912,6 +912,17 @@ static int atari_partition(UWORD unit,LONG *devices_available)
     }
 
     hd_size = rs->hd_siz;
+#ifdef ATOS_EXCL
+    /* ATOS root sectors leave hd_siz zero: take the disk size, at least as
+     * large as the furthest flagged partition, so VALID_PARTITION accepts them. */
+    if (hd_size == 0) {
+        int i;
+        hd_size = units[unit].size;
+        for (i = 0; i < 4; i++)
+            if ((rs->part[i].flg & 1) && rs->part[i].st + rs->part[i].siz > hd_size)
+                hd_size = rs->part[i].st + rs->part[i].siz;
+    }
+#endif
 
     /* Verify this is an Atari rootsector: */
     if (!VALID_PARTITION(&rs->part[0], hd_size) &&

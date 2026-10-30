@@ -18,7 +18,9 @@ put "$P/build/system/SETTINGS.APP" --directory SYSTEM/APP
 put "$W/theme/MENU.CFG" --data          # pasek menu: DESK FILE VIEW OPTIONS
 put "$W/theme/ICONS.DAT" --data
 put "$W/theme/WALL.DAT" --data
+put "$P/build/system/STTOS.IMG" --data      # RAM-TOS trybu wylacznego ST (system/st_excl.c)
 bash "$W/mk-sound.sh" "$OUT" > /dev/null   # MODPLAY + ESP32, utwory, PRE2
+bash "$W/mk-games.sh" "$OUT" > /dev/null   # gry (TOS.CFG FULLSCREEN=1 -> tryb ST)
 printf 'DOCK=CENTER\nDOCKOPEN=1\nSHADOW=1\nWALL=1\nWALLSEL=5\n' > "$T/LOOK.CFG"; put "$T/LOOK.CFG" --data
 cat > "$T/DOCK.CFG" <<'D'
 COMMANDER=\SYSTEM\APP\AC.APP
