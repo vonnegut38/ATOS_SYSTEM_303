@@ -743,3 +743,29 @@ trace                  = 11045 linii, 10708 z PC w obrazie świata
 z obecnym światem (jego start wyłącza PMMU przez `PMOVE`, a emulacja MMU
 w Hatari zmienia wtedy zachowanie zapisów). Flaga będzie potrzebna dopiero
 przy właściwej izolacji PMMU.
+
+
+## 29. Obrazy testowe bez zajmowania miejsca (2026-10-28)
+
+Powód: `work/` zebrał 34 obrazy po 768 MB (6 GB), bo każdy eksperyment robił
+własną kopię. Na APFS `cp -c` **klonuje** plik (copy-on-write), więc nowy obraz
+testowy kosztuje ~1 MB, dopóki się w niego nie pisze.
+
+Nowe narzędzie: `tools/make-test-image.sh`
+
+```
+tools/make-test-image.sh NAME [--kernel F] [--world F] [--marker] [--force] [--base F]
+```
+
+- klonuje `work/atos-v10-clean.img` (albo `--base`),
+- instaluje `build/system/KERNEL.SYS`,
+- opcjonalnie `\SYSTEM\WORLD.IMG` z `--world` i znacznik `\SYSTEM\WORLD.GO`
+  z `--marker`,
+- nie nadpisuje istniejącego obrazu bez `--force`.
+
+**Sprawdzone:** `tools/make-test-image.sh demo` → obraz 1,1 MB (nie 768 MB),
+ATOS bootuje z niego normalnie (zrzut `atos2-tools/shots/rom/clone-boot.png`).
+
+Sprzątanie z 28.10: usunięto 32 obrazy testowe (5,3 GB) i drzewa w `/tmp`
+(450 MB). Zostały: baza `atos-v10-clean.img` i kopia
+`ATOS_AKTUALNY-backup-20261012.img`.
