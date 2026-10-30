@@ -4,7 +4,7 @@
 # Programy TOS: folder "TOS" na pulpicie.  Obraz: work/atos-merged.img
 # (budowany przez work/mk-merged.sh; zapisuje ustawienia podczas pracy).
 # Gry pelnoekranowe ST: My Atari > C: > GAMES > YOOMP > YOOMP.PRG (TOS.CFG
-# FULLSCREEN=1).  Joystick w porcie 1 = strzalki, OGIEN = lewy Option (Alt);
+# FULLSCREEN=1).  Joystick w porcie 1 = strzalki, OGIEN = prawy Shift;
 # tryb ST wymaga w Hatari --monitor rgb i --mmu on.
 cd "$(dirname "$0")"; P=$(cd .. && pwd)
 exec "$P/../display-demo/hatari-scalony-20261017" -c "$P/work/atos-joy.cfg" \

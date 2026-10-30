@@ -24,7 +24,21 @@ Pulpit z monitorem kolorowym nie przyjmował kliknięć: jądro włączało sesj
 nimi pompę myszy, ksessions_pump) tylko przy Shifterze mono - poprawione,
 z kartą VOFA sesje działają zawsze (system/kernel_main.c).
 Uruchomienie: My Atari > C: > GAMES > YOOMP > YOOMP.PRG (dwuklik).
-Joystick w porcie 1: strzałki, ogień = lewy Option/Alt (work/atos-joy.cfg).
+Joystick w porcie 1: strzałki, ogień = prawy Shift (work/atos-joy.cfg; lewy
+Alt musi zostać klawiszem Alt dla Alt+F4).
+
+## Wyjście z gry: Alt+F4
+
+Działa w każdej grze trybu ST.  Blob lustra przejmuje przerwanie ACIA
+klawiatury (wektor MFP 0x118, st_mirror_entry.S `acia_entry`): najpierw
+obsługa programu, potem `mirror_acia()` czyta bajt, który program właśnie
+odebrał (6850 trzyma ostatni bajt), pomija pakiety myszy/joysticka i śledzi
+Alt (0x38/0xB8) + F4 (0x3E).  W następnym VBL `mirror_dialog()` przy
+zamaskowanych przerwaniach wycisza YM, pokazuje na karcie pytanie i czyta
+ACIA sam: **Y** (lub Z) - zimny start ROM-u, czyli powrót do ATOS;
+**N** lub Esc - dźwięk, paleta i obraz wracają, gra rusza dalej.
+Ograniczenia: gry, które czytają klawiaturę bez przerwania ACIA albo
+przestawiają bazę wektorów MFP, nie zobaczą skrótu.
 
 Gry na obrazie: work/games/<NAZWA> -> `\GAMES\<NAZWA>` (work/mk-games.sh,
 wołany z mk-aurora.sh i mk-merged.sh).  Obecnie: YOOMP (freeware,

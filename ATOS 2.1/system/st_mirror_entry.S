@@ -9,7 +9,7 @@ mirror_base:
     bra.w   launch_entry            /* +0 */
     bra.w   vbl_entry               /* +4 */
     bra.w   buserr_entry            /* +8 */
-    .long   0                       /* +12 */
+    bra.w   acia_entry              /* +12 */
     .globl  mstate_ptr
 mstate_ptr:
     .long   0                       /* +16 filled by ATOS */
@@ -88,9 +88,50 @@ vbl_entry:
     rts
 mirror_post:
     movem.l %d0-%d7/%a0-%a6,-(%sp)
-    bsr.l   mirror_frame
+    bsr.l   mirror_post_frame
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     rte
+
+/* IKBD ACIA (MFP GPIP4, vector 0x118): the program's handler first, exactly
+   as without ATOS, then mirror_acia() looks at the byte it received (the
+   6850 keeps the last byte readable).  The ACIA status taken before the
+   handler says whether there was a byte at all. */
+acia_entry:
+    move.l  %d0,-(%sp)
+    moveq   #0,%d0
+    move.b  0xfffffc00.w,%d0        /* status: reading it consumes nothing */
+    move.l  %d0,-(%sp)
+    move.w  #0x0118,-(%sp)          /* format 0, vector offset 0x118 */
+    pea     acia_post(%pc)
+    move.w  %sr,-(%sp)
+    move.l  0x118.w,-(%sp)
+    rts
+acia_post:
+    movem.l %d0-%d7/%a0-%a6,-(%sp)
+    move.l  60(%sp),-(%sp)          /* status before the handler */
+    bsr.l   mirror_acia
+    addq.l  #4,%sp
+    movem.l (%sp)+,%d0-%d7/%a0-%a6
+    addq.l  #4,%sp
+    move.l  (%sp)+,%d0
+    rte
+
+/* Back to ATOS: a cold boot of the ROM (the ATOS BIOS), as the RAM-TOS does
+   when its program ends (port/emutos bios.c): MMU off, VBR 0, reset vector. */
+    .globl  mirror_reboot
+mirror_reboot:
+    move.w  #0x2700,%sr
+    lea     zero_tc(%pc),%a0
+    .long   0xf0104000              /* pmove (a0),tc: MMU off */
+    moveq   #0,%d0
+    .long   0x4e7b0801              /* movec d0,vbr */
+    clr.l   0x426.w                 /* no reset hook */
+    clr.l   0x420.w                 /* cold: no memvalid */
+    lea     0x1000.w,%sp
+    move.l  0x00e00004,%a0
+    jmp     (%a0)
+zero_tc:
+    .long   0
 
 /* Bus error (vector 2): complete reads from the empty ROM area, else forward. */
 buserr_entry:

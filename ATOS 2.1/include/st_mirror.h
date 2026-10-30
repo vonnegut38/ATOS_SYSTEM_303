@@ -22,6 +22,7 @@
  *   +0  bra launch        (src, dst, bytes, entry, vbr) - never returns
  *   +4  bra vbl_entry
  *   +8  bra buserr_entry
+ *   +12 bra acia_entry    (keyboard: Alt+F4 asks "end the game?")
  *   +16 struct st_mirror_state *  (filled by ATOS)
  *   +20 'MIRR'
  *
@@ -35,6 +36,7 @@
 #define ST_MIRROR_OFF_LAUNCH 0u
 #define ST_MIRROR_OFF_VBL    4u
 #define ST_MIRROR_OFF_BUSERR 8u
+#define ST_MIRROR_OFF_ACIA   12u          /* IKBD ACIA interrupt (MFP vector 0x118) */
 #define ST_MIRROR_OFF_STATE  16u
 #define ST_MIRROR_OFF_MAGIC  20u
 
@@ -64,6 +66,9 @@ typedef struct st_mirror_state {
     uint16_t dbl[256];                     /* byte -> 16 bits, every bit doubled */
     /* bus error diagnostics */
     uint32_t be_count, be_done, be_addr, be_pc, be_ssw, be_fmt, be_op;
+    /* Alt+F4: keyboard bytes seen after the program's ACIA handler */
+    uint32_t kb_bytes, kb_dialogs;
+    uint8_t  kb_alt, kb_skip, quit_req, kb_pad;
     uint8_t  shadow[32000];                /* ST screen as shown on the card */
 } st_mirror_state_t;
 

@@ -9,6 +9,7 @@
  */
 #include <stdint.h>
 #include "st_mirror.h"
+#include "font8.h"
 
 extern st_mirror_state_t *mstate_ptr;
 
@@ -142,6 +143,8 @@ static uint32_t mirror_high(st_mirror_state_t *m, const uint32_t *scr, int full)
     return written;
 }
 
+static void mirror_dialog(st_mirror_state_t *m);
+
 void mirror_frame(void)
 {
     st_mirror_state_t *m = mstate_ptr;
@@ -175,6 +178,124 @@ void mirror_frame(void)
     else
         m->groups += mirror_high(m, (const uint32_t *)(uintptr_t)base, full);
     m->valid = 1u;
+}
+
+/* VBL tail: the mirror, then the Alt+F4 question if it was asked for. */
+void mirror_post_frame(void)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    mirror_frame();
+    if (m && m->magic == ST_MIRROR_MAGIC && m->quit_req)
+        mirror_dialog(m);
+}
+
+/*
+ * ---- Alt+F4: "end the game and go back to ATOS?" -------------------------
+ * The keyboard belongs to the program, so the hot key is spotted after the
+ * program's own ACIA handler has taken the byte (mirror_acia).  The question
+ * runs inside the VBL with every interrupt masked: the program stands still,
+ * the YM is muted, the card shows the question, the ACIA is read directly.
+ * N (or Esc) restores the sound, the palette and the picture and returns to
+ * the program; Y reboots into ATOS.
+ */
+#define ACIA_CTRL (*(volatile uint8_t *)0xFFFFFC00u)
+#define ACIA_DATA (*(volatile uint8_t *)0xFFFFFC02u)
+#define YM_SEL    (*(volatile uint8_t *)0xFFFF8800u)
+#define YM_DATA   (*(volatile uint8_t *)0xFFFF8802u)
+
+/* IKBD packets: header byte -> bytes that follow (they are not keys) */
+static unsigned ikbd_follow(uint8_t b)
+{
+    switch (b) {
+    case 0xf6: return 7u;               /* status report */
+    case 0xf7: return 5u;               /* absolute mouse */
+    case 0xfc: return 6u;               /* time of day */
+    case 0xfd: return 2u;               /* both joysticks */
+    case 0xfe: case 0xff: return 1u;    /* joystick 0/1 */
+    default:   return b >= 0xf8u ? 2u : 0u;   /* relative mouse */
+    }
+}
+
+void mirror_acia(uint32_t status_before)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    uint8_t b;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !(status_before & 1u))
+        return;
+    /* A new byte already waiting would be lost by a read: leave it. */
+    if (ACIA_CTRL & 1u)
+        return;
+    b = ACIA_DATA;                      /* the byte the handler just took */
+    ++m->kb_bytes;
+    if (m->kb_skip) { --m->kb_skip; return; }
+    if (b >= 0xf6u) { m->kb_skip = (uint8_t)ikbd_follow(b); return; }
+    if (b == 0x38u) m->kb_alt = 1u;             /* Alt down */
+    else if (b == 0xb8u) m->kb_alt = 0u;        /* Alt up */
+    else if (b == 0x3eu && m->kb_alt) m->quit_req = 1u;   /* F4 with Alt */
+}
+
+/* one text line, characters 16x16 (the 8x8 font doubled), colour 1 */
+static void dialog_text(st_mirror_state_t *m, unsigned y, const char *t)
+{
+    unsigned n = 0, i, r, gx;
+    while (t[n]) ++n;
+    gx = (80u - 2u * n) / 2u;           /* 8-pixel groups from the left */
+    for (i = 0; i < n; ++i) {
+        const uint8_t *g = emutos_font8[(uint8_t)t[i]];
+        for (r = 0; r < 16u; ++r) {
+            uint16_t d = m->dbl[g[r >> 1]];
+            volatile uint32_t *c = (volatile uint32_t *)(void *)
+                (m->card + (y + r) * ST_MIRROR_PITCH + (gx + 2u * i) * 4u);
+            c[0] = (uint32_t)(d >> 8) << 24;    /* plane 0 only: colour 1 */
+            c[1] = (uint32_t)(d & 0xffu) << 24;
+        }
+    }
+}
+
+extern void mirror_reboot(void) __attribute__((noreturn));
+
+static void mirror_dialog(st_mirror_state_t *m)
+{
+    uint16_t sr;
+    uint8_t vol[3], skip = 0, b;
+    unsigned i;
+    int done = 0;
+
+    __asm__ __volatile__("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+    ++m->kb_dialogs;
+    for (i = 0; i < 3u; ++i) {          /* mute the YM, keep its volumes */
+        YM_SEL = (uint8_t)(8u + i); vol[i] = YM_SEL;
+        YM_DATA = 0;
+    }
+    card_clear(m);
+    dac_set(m, 0u, 0u, 0u, 0u);
+    dac_set(m, 1u, 7u, 7u, 7u);
+    dialog_text(m, 200u, "Zakonczyc gre i wrocic");
+    dialog_text(m, 224u, "do ATOS?");
+    dialog_text(m, 264u, "Y = tak    N = nie");
+
+    while (!done) {
+        if (!(ACIA_CTRL & 1u))
+            continue;
+        b = ACIA_DATA;
+        if (skip) { --skip; continue; }
+        if (b >= 0xf6u) { skip = (uint8_t)ikbd_follow(b); continue; }
+        if (b == 0x15u || b == 0x2cu)           /* Y (or Z on a QWERTZ map) */
+            mirror_reboot();
+        if (b == 0x31u || b == 0x01u)           /* N or Esc */
+            done = 1;
+    }
+
+    for (i = 0; i < 3u; ++i) {
+        YM_SEL = (uint8_t)(8u + i);
+        YM_DATA = vol[i];
+    }
+    m->quit_req = 0u;
+    m->kb_alt = 0u;
+    m->kb_skip = 0u;
+    m->valid = 0u;                      /* next frame: picture and palette again */
+    m->phase = m->every;
+    __asm__ __volatile__("move.w %0,%%sr" :: "d"(sr) : "memory");
 }
 
 /*
