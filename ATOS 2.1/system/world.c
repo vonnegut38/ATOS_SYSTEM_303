@@ -1293,6 +1293,7 @@ static void world_kill_try(void)
 /* TOS.CFG next to a program asks for the exclusive (full-screen) ST mode:
    FULLSCREEN=1.  Games that program the ST chips themselves cannot run in
    the window; system/st_excl.c gives them the whole machine. */
+static int world_cfg_ste;			/* last TOS.CFG read had MACHINE=STE */
 static int world_wants_fullscreen(const char *atos_path)
 {
     char cfg[96], buf[256];
@@ -1310,6 +1311,13 @@ static int world_wants_fullscreen(const char *atos_path)
     buf[n] = 0;
     for (i = 0; i < n; ++i)
         if (buf[i] >= 'a' && buf[i] <= 'z') buf[i] = (char)(buf[i] - 32);
+    world_cfg_ste = 0;
+    for (i = 0; i + 11u < n; ++i) {
+        static const char mkey[] = "MACHINE=STE";
+        if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
+        for (k = 0; mkey[k] && buf[i + k] == mkey[k]; ++k) ;
+        if (!mkey[k]) world_cfg_ste = 1;
+    }
     for (i = 0; i + 11u < n; ++i) {
         if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
         for (k = 0; key[k] && buf[i + k] == key[k]; ++k) ;
@@ -1329,7 +1337,7 @@ int32_t world_request_run(const char *atos_path)
         prg[0] = 'C'; prg[1] = ':';
         for (i = 0; atos_path[i] && i < sizeof prg - 3u; ++i) prg[2 + i] = atos_path[i];
         prg[2 + i] = 0;
-        return st_excl_start(2u, prg);		/* returns only on failure */
+        return st_excl_start(2u | (world_cfg_ste ? 0x200u : 0u), prg);	/* returns only on failure */
     }
 
     if (!g_world_enabled || !atos_path || !atos_path[0])

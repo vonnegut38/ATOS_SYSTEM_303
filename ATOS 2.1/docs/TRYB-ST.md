@@ -49,3 +49,27 @@ Dekadence, rozpowszechniany bez zmian razem z YOOMP.TXT).
 
 Test bez pulpitu: `\SYSTEM\STMODE.GO` = `C C:\GAMES\YOOMP\YOOMP.PRG`
 (work/stmode.txt + work/mk_sttest.py -> work/st-test.img).
+
+## Tryb STE (TOS.CFG `MACHINE=STE`)
+
+Mega ST nie ma rejestrów STE.  W trybie STE drzewo PMMU dostaje 256-bajtowe
+strony w obszarze I/O, a strony $FF8200 (Shifter), $FF8900 (DMA dźwięku,
+microwire) i $FF9200 (joypady) są mapowane na strony RAM w TT-RAM
+("rejestry-cienie", st_excl.c).  Programy czytają i piszą je z pełną
+prędkością, bez wyjątków; EmuTOS sam wykrywa STE (`_MCH` = STE, `_VDO` = STE,
+`_SND` z DMA).  Raz na ramkę `ste_sync()` (st_mirror.c) przepisuje do
+prawdziwego Shiftera adres ekranu, 50/60 Hz i rozdzielczość, odświeża bajty
+licznika obrazu i liczy pozycję DMA (dźwięk idzie donikąd - docelowo STM32).
+Lustro bierze z cieni: młodszy bajt adresu ($820D), szerokość linii ($820F),
+płynny przesuw ($8265/$8264) i paletę 4096 kolorów.
+
+Ograniczenia: licznik obrazu ($8205-09) ma wartość z ostatniego VBL (kod
+czekający na promień na liczniku nie zadziała); zmiany palety w trakcie
+ramki (rastry) nie są widoczne; DMA nie generuje przerwania końca ramki
+(Timer A / GPIP7).
+
+Test: \GAMES\STETEST\STETEST.PRG (system/stetest.c) - 15 odcieni rampy i
+znacznik przesunięty o 8 pikseli na środek ekranu.
+Uwaga: najpierw próbowałem przechwytywać te strony wyjątkami MMU (strona
+nieważna + dokończenie dostępu przez bufor danych ramki 68030, DF = 0);
+emulacja MMU w Hatari zapętla wtedy instrukcję, stąd cienie w RAM.

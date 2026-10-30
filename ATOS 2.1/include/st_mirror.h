@@ -40,6 +40,17 @@
 #define ST_MIRROR_OFF_STATE  16u
 #define ST_MIRROR_OFF_MAGIC  20u
 
+/* Direct path to the I/O registers for the blob: block 0x80 of the PMMU
+   tree is an untranslated mirror of the 24-bit space, so these addresses
+   never hit the pages the STE mode traps. */
+#define ST_IO_ALIAS(a)      (0x80000000u | ((uint32_t)(a) & 0x00ffffffu))
+
+/* STE mode: these 256-byte I/O pages are mapped to RAM pages ("shadow"
+   registers) by the PMMU; the blob keeps them in step with the hardware */
+#define STE_PAGE_VIDEO      0x00ff8200u    /* Shifter: 820D 820F 8265, 4096-colour palette */
+#define STE_PAGE_DMA        0x00ff8900u    /* DMA sound + microwire (sound goes nowhere) */
+#define STE_PAGE_JOY        0x00ff9200u    /* enhanced joystick ports */
+
 /* Exclusive-mode parameters for the RAM-TOS (port/emutos, -DATOS_EXCL). */
 #define ST_EXCL_PARAMS      0x03F08000u
 #define ST_EXCL_MAGIC       0x4558434cu    /* 'EXCL' */
@@ -69,6 +80,16 @@ typedef struct st_mirror_state {
     /* Alt+F4: keyboard bytes seen after the program's ACIA handler */
     uint32_t kb_bytes, kb_dialogs;
     uint8_t  kb_alt, kb_skip, quit_req, kb_pad;
+    /* STE mode (TOS.CFG MACHINE=STE): the emulated STE registers */
+    uint8_t  ste;                          /* 1 = STE registers emulated */
+    uint8_t  ste_res;                      /* resolution last mirrored */
+    uint8_t  ste_pad[2];
+    volatile uint8_t *vpage;               /* RAM page seen at 0xFF8200 (Shifter, STE) */
+    volatile uint8_t *dpage;               /* RAM page seen at 0xFF8900 (DMA sound) */
+    uint32_t dma_cur;                      /* DMA sound position (no sound is made) */
+    uint32_t dma_on;                       /* DMA was running at the last VBL */
+    uint8_t  hw_sync, hw_res, hw_hi, hw_mid;   /* last values given to the real Shifter */
+    uint16_t spal[16];                     /* STE palette on the card */
     uint8_t  shadow[32000];                /* ST screen as shown on the card */
 } st_mirror_state_t;
 

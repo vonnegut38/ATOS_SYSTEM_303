@@ -1923,3 +1923,11 @@ check-settings:
 	build/tests/test_settings_app
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/test_settings_config.c -o build/tests/test_settings_config
 	build/tests/test_settings_config
+
+# STETEST.PRG: STE emulation check for the exclusive ST mode (docs/TRYB-ST.md)
+build/system/stetest.o: system/stetest.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+build/system/STETEST.PRG: build/system/stetest.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/stetest.elf build/system/tos_start.o build/system/stetest.o
+	python3 tools/mk_tosprg.py build/system/stetest.elf build/system/STETEST.PRG

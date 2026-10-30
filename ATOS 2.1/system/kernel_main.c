@@ -687,8 +687,10 @@ void kernel_main(const boot_handoff_t *h)
               /* "A", "C", "AD" (debug stop) or "C C:\\DIR\\PROG.PRG" */
               d[got]=0;
               for(k=0;k<got;++k)if(d[k]=='\r'||d[k]=='\n')d[k]=0;
-              (void)st_excl_start(((d[0]=='C'||d[0]=='c')?2u:0u)|((got>1u&&d[1]=='D')?0x100u:0u),
-                                  (got>2u&&d[1]==' '&&d[2])?d+2:0);}}
+              /* "CS C:\\..." = STE mode */
+              (void)st_excl_start(((d[0]=='C'||d[0]=='c')?2u:0u)|((got>1u&&d[1]=='D')?0x100u:0u)|
+                                  ((got>1u&&d[1]=='S')?0x200u:0u),
+                                  (got>2u&&d[1]==' '&&d[2])?d+2:((got>3u&&d[1]=='S'&&d[2]==' ')?d+3:0));}}
          if(world_load(0)==0)
          {
              uint32_t go_size=0;uint8_t go_attr=0;

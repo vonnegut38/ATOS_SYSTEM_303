@@ -59,6 +59,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     uint8_t *tramp;
     typedef void (*launch_t)(const void *, void *, uint32_t, uint32_t, uint32_t);
 
+    int ste = (bootdrive & 0x200u) != 0;      /* TOS.CFG MACHINE=STE */
+
     kdbg_excl_stage = 1u;
     if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND || size < 0x400u || size > 0x80000u)
         return fail(1u, -33);
@@ -88,6 +90,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     m->io = (volatile uint8_t *)(uintptr_t)VOFA_IO;
     m->res = 0xffu;
     m->every = 2u;                         /* 25 fps: leaves the game its main-loop time */
+    m->ste = (uint8_t)ste;
     for (i = 0; i < 64u; ++i)
         m->dac[i] = kvideo_dac_value6((uint8_t)i);
     for (i = 0; i < 256u; ++i) {
@@ -121,7 +124,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     {
         volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
         p[0] = 'E'; p[1] = 'X'; p[2] = 'C'; p[3] = 'L';
-        p[4] = 0; p[5] = 0; p[6] = (uint8_t)((bootdrive & 0x100u) ? 'D' : 0); p[7] = (uint8_t)bootdrive;
+        p[4] = 0; p[5] = 0; p[6] = (uint8_t)((bootdrive & 0x100u) ? 'D' : 0); p[7] = (uint8_t)(bootdrive & 0xffu);
         /* where everything is, for a debugger after the kernel is gone */
         ((volatile uint32_t *)(void *)p)[2] = (uint32_t)(uintptr_t)m;
         ((volatile uint32_t *)(void *)p)[3] = (uint32_t)(uintptr_t)vbr;
@@ -151,11 +154,29 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     {
         uint32_t *la = (uint32_t *)tt_alloc(256u * 4u + 16u);
         uint32_t *lb = (uint32_t *)tt_alloc(512u * 4u + 16u);
+        uint32_t *lc = (uint32_t *)kmem_alloc(128u * 4u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        /* STE: RAM pages standing in for 0xFF8200, 0xFF8900, 0xFF9200 */
+        uint8_t *shp = (uint8_t *)kmem_alloc(0x300u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        if (ste && shp) {
+            volatile uint8_t *hw = (volatile uint8_t *)0xFFFF8200u;
+            for (i = 0; i < 0x300u; ++i)
+                shp[i] = 0;
+            for (i = 0x200u; i < 0x300u; ++i)
+                shp[i] = 0xffu;                 /* joypads: nothing pressed */
+            shp[0x01] = hw[0x01]; shp[0x03] = hw[0x03]; shp[0x0a] = hw[0x0a]; shp[0x60] = hw[0x60];
+            for (i = 0x40u; i < 0x60u; ++i)
+                shp[i] = hw[i];
+            m->vpage = shp;
+            m->dpage = shp + 0x100u;
+            m->hw_sync = shp[0x0a]; m->hw_res = shp[0x60]; m->hw_hi = shp[0x01]; m->hw_mid = shp[0x03];
+        } else if (ste)
+            ste = 0, m->ste = 0;
         uint8_t *zp = (uint8_t *)kmem_alloc(0x8000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
         volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)ST_EXCL_PARAMS;
         extern volatile uint32_t g_world_tt_bytes;
         uint32_t tt_blocks = g_world_tt_bytes >> 24;
-        if (la && lb && zp && (uint32_t)(uintptr_t)zp >= 0x01000000u) {
+        if (la && lb && lc && zp && (uint32_t)(uintptr_t)zp >= 0x01000000u &&
+            (uint32_t)(uintptr_t)lc >= 0x01000000u) {
             for (i = 0; i < 0x8000u; ++i)
                 zp[i] = 0;
             if (tt_blocks == 0u || tt_blocks > 15u)
@@ -165,8 +186,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                     la[i] = (uint32_t)(uintptr_t)lb | 2u;
                 else if (i <= tt_blocks)
                     la[i] = (i << 24) | 1u;
+                else if (ste && i != 0x80u)
+                    la[i] = (uint32_t)(uintptr_t)lb | 2u;   /* 24-bit mirror through the same pages */
                 else
-                    la[i] = 0x00000041u;        /* mirror of block 0, cache inhibit */
+                    la[i] = 0x00000041u;        /* mirror of block 0, cache inhibit (0x80: blob I/O alias) */
             }
             for (i = 0; i < 512u; ++i) {
                 uint32_t a = i << 15;
@@ -177,9 +200,28 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                 else
                     lb[i] = a | 1u;
             }
+            if (ste) {
+                /* STE: the last 32 KB block (0xFF8000, the I/O area) gets
+                   256-byte pages; the STE-only pages are invalid and fault
+                   into the blob (mirror_io), the rest maps straight through.
+                   TC: PS 256 B, TIA 8, TIB 9, TIC 7; levels A/B terminate
+                   early everywhere else. */
+                for (i = 0; i < 128u; ++i) {
+                    uint32_t a = 0x00ff8000u + (i << 8);
+                    if (a == STE_PAGE_VIDEO)
+                        lc[i] = (uint32_t)(uintptr_t)shp | 1u;
+                    else if (a == STE_PAGE_DMA)
+                        lc[i] = (uint32_t)(uintptr_t)(shp + 0x100u) | 1u;
+                    else if (a == STE_PAGE_JOY)
+                        lc[i] = (uint32_t)(uintptr_t)(shp + 0x200u) | 1u;
+                    else
+                        lc[i] = a | 0x41u;
+                }
+                lb[511] = (uint32_t)(uintptr_t)lc | 2u;
+            }
             p[16] = 0x7fff0002u;                    /* +0x40 CRP: limit 7FFF, short table */
             p[17] = (uint32_t)(uintptr_t)la;        /* +0x44 */
-            p[18] = 0x80f08900u;                    /* +0x48 TC */
+            p[18] = ste ? 0x80808970u : 0x80f08900u;   /* +0x48 TC */
         } else {
             p[16] = p[17] = p[18] = 0;
         }
