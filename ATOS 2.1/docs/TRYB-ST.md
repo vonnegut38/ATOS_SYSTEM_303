@@ -35,7 +35,10 @@ obsługa programu, potem `mirror_acia()` czyta bajt, który program właśnie
 odebrał (6850 trzyma ostatni bajt), pomija pakiety myszy/joysticka i śledzi
 Alt (0x38/0xB8) + F4 (0x3E).  W następnym VBL `mirror_dialog()` przy
 zamaskowanych przerwaniach wycisza YM, pokazuje na karcie pytanie i czyta
-ACIA sam: **Y** (lub Z) - zimny start ROM-u, czyli powrót do ATOS;
+ACIA sam (pytanie po angielsku: "End the game and return to ATOS?"):
+**Y** (lub Z) - instrukcja RESET (zeruje MFP, YM, IKBD, FDC, jak przycisk
+reset; bez niej start BIOS-u wisiał na timerach gry) i zimny start ROM-u,
+czyli powrót do ATOS;
 **N** lub Esc - dźwięk, paleta i obraz wracają, gra rusza dalej.
 Ograniczenia: gry, które czytają klawiaturę bez przerwania ACIA albo
 przestawiają bazę wektorów MFP, nie zobaczą skrótu.

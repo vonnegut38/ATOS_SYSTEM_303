@@ -958,6 +958,7 @@ void biosmain(void)
             ".long   0x4e7b0801\n\t"          /* movec d0,vbr */
             "clr.l   0x426.w\n\t"             /* no reset hook */
             "clr.l   0x420.w\n\t"             /* cold: no memvalid */
+            "reset\n\t"                       /* MFP, YM, IKBD, FDC as the reset button */
             "lea     0x1000.w,%%sp\n\t"
             "move.l  0x00e00004,%%a0\n\t"
             "jmp     (%%a0)\n\t"

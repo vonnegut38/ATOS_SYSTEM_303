@@ -190,7 +190,7 @@ void mirror_post_frame(void)
 }
 
 /*
- * ---- Alt+F4: "end the game and go back to ATOS?" -------------------------
+ * ---- Alt+F4: "End the game and return to ATOS?" -------------------------
  * The keyboard belongs to the program, so the hot key is spotted after the
  * program's own ACIA handler has taken the byte (mirror_acia).  The question
  * runs inside the VBL with every interrupt masked: the program stands still,
@@ -270,9 +270,9 @@ static void mirror_dialog(st_mirror_state_t *m)
     card_clear(m);
     dac_set(m, 0u, 0u, 0u, 0u);
     dac_set(m, 1u, 7u, 7u, 7u);
-    dialog_text(m, 200u, "Zakonczyc gre i wrocic");
-    dialog_text(m, 224u, "do ATOS?");
-    dialog_text(m, 264u, "Y = tak    N = nie");
+    dialog_text(m, 200u, "End the game and");
+    dialog_text(m, 224u, "return to ATOS?");
+    dialog_text(m, 264u, "Y = yes    N = no");
 
     while (!done) {
         if (!(ACIA_CTRL & 1u))

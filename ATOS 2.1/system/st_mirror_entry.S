@@ -127,6 +127,11 @@ mirror_reboot:
     .long   0x4e7b0801              /* movec d0,vbr */
     clr.l   0x426.w                 /* no reset hook */
     clr.l   0x420.w                 /* cold: no memvalid */
+    /* RESET pulses the peripherals' reset line, as the reset button does:
+       MFP (timers, interrupt enables), YM, IKBD, FDC, GLUE.  The game left
+       its timers and interrupts running and the ATOS BIOS does not reset
+       them itself; with them still firing the boot hung in the BIOS. */
+    reset
     lea     0x1000.w,%sp
     move.l  0x00e00004,%a0
     jmp     (%a0)
