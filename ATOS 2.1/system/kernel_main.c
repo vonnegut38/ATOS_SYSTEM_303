@@ -392,10 +392,6 @@ static void boot_loaded(const char *label)
 
 void kernel_main(const boot_handoff_t *h)
 {
-    /* Kernel-start counter in TT-RAM: kernel_entry() zeroes the whole BSS, so
-       only an address outside it can count restarts.  See
-       docs/TOSBOX-ANALIZA-ec4eaec-20261028.md §3.1. */
-    ++(*(volatile uint32_t *)(uintptr_t)0x03F00404u);
     enum block_state block_state;
     uint8_t i;
     int fat_mounted=0;
@@ -415,6 +411,20 @@ void kernel_main(const boot_handoff_t *h)
        single LOADING COMPONENTS status line carries the rest. Only failures
        print a full line (the user's request). */
     {extern uint32_t kernel_st_ram_bytes;kernel_st_ram_bytes=h->st_ram_bytes;}
+    /*
+     * The host table, the world image window and the kernel's TT pool live at
+     * FIXED addresses above 0x01000000 (see docs/TOSBOX-MAPA-PAMIECI-*).  A
+     * machine without TT-RAM therefore cannot run ATOS at all: touching those
+     * addresses is a bus fault in the first instructions.  Say so instead of
+     * dying with an exception - measured on a plain STE, where the very first
+     * write to 0x03F00404 raised LONG BUS FAULT.
+     */
+    if(h->tt_ram_bytes<4u*1024u*1024u)
+    {
+        h->console_puts("ATOS REQUIRES TT-RAM (4-64 MB).\n");
+        h->console_puts("THIS MACHINE REPORTS NONE - CANNOT START.\n");
+        for(;;)__asm__ volatile("stop #0x2700");
+    }
     if(!kmem_init(h->st_ram_bytes,h->tt_ram_bytes,(uint32_t)(uintptr_t)&__image_memory_end)){h->console_puts("MEMORY MANAGER: FAILED\n");for(;;)__asm__ volatile("stop #0x2700");}
     /* TOS disables the blitter when an 030 is present, and the TF536 community
        removes the chip outright: an accelerator replaces the 68000, so the

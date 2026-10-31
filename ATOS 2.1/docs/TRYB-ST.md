@@ -88,3 +88,28 @@ znacznik przesunięty o 8 pikseli na środek ekranu.
 Uwaga: najpierw próbowałem przechwytywać te strony wyjątkami MMU (strona
 nieważna + dokończenie dostępu przez bufor danych ramki 68030, DF = 0);
 emulacja MMU w Hatari zapętla wtedy instrukcję, stąd cienie w RAM.
+
+
+## Wymagania maszyny (pomiary 2026-10-31)
+
+Tryb ST (także `MACHINE=STE`) wymaga maszyny **z TT-RAM**: tablica hosta jądra
+i okno świata leżą pod stałymi adresami powyżej `0x01000000`.  Sprawdzone:
+
+| konfiguracja Hatari | wynik |
+|---|---|
+| `--machine megast --ttram 64 --tf536 on --monitor rgb --mmu on` | **działa**: Stardust (`CS C:\GAMES\STARDUST\TUNNEL.PRG`) rysuje intro i animuje tunel w 50 Hz |
+| `--machine ste --ttram 64 --monitor rgb --mmu on` | **nie działa**: STE nie dostaje TT-RAM (Hatari ignoruje `--ttram` dla STE, status pokazuje `4MB STE`), więc jądro dostaje bus error |
+
+Tryb STE jest emulowany **wewnątrz świata** (strony MMU za `0xFF8200`,
+`0xFF8900`, `0xFF9200` w `system/st_excl.c`), a nie przez maszynę STE Hatari.
+Do uruchomienia potrzebny jest MegaST+TF536 (albo TT).
+
+Od 2026-10-31 jądro zamiast bus erroru wypisuje:
+
+```
+ATOS REQUIRES TT-RAM (4-64 MB).
+THIS MACHINE REPORTS NONE - CANNOT START.
+```
+
+(przyczyna: pierwsza instrukcja `kernel_main` pisała licznik diagnostyczny pod
+`0x03F00404`, czyli w TT-RAM - usunięte).
