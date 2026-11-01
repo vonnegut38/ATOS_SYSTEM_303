@@ -53,7 +53,7 @@ if [ -f "$WORK/.launch" ]; then
   open "$WORK/$L"
   exit 0
 fi
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/cross-mint/bin:$PATH"
+export PATH="/usr/local/bin:/usr/local/bin:$HOME/cross-mint/bin:$PATH"
 for d in "$HOME"/cross-mint/*/bin "$HOME"/cross-mint/*/*/bin; do [ -d "$d" ] && PATH="$d:$PATH"; done
 MAKE=$(command -v gmake || command -v make)
 SUM="$WORK/build-and-probe.result.txt"

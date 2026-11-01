@@ -23,7 +23,7 @@ WANT = ("gfx_requests", "wm_requests_total", "wm_requests_last",
 
 
 def symbol_map(elf):
-    nm = shutil.which("m68k-elf-nm") or "/opt/homebrew/opt/m68k-elf-binutils/bin/m68k-elf-nm"
+    nm = shutil.which("m68k-elf-nm") or "/usr/local/opt/m68k-elf-binutils/bin/m68k-elf-nm"
     out = subprocess.check_output([nm, elf]).decode()
     syms = {}
     for line in out.splitlines():

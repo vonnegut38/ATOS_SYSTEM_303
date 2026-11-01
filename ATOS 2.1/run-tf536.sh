@@ -3,7 +3,7 @@
 # ATOS 2.0 na docelowej konfiguracji: Mega ST + TF536 (68030, 64 MB ALT-RAM,
 # IDE) + karta ET4000 (VOFA/STGA). Uruchamia lokalnie zbudowany, spatchowany
 # Hatari z ../atari-030-port (opcje --tf536 / --graphics-card nie istnieja w
-# stockowym /opt/homebrew/bin/hatari).
+# stockowym /usr/local/bin/hatari).
 #
 #   ./run-tf536.sh              # ET4000 (VOFA), boot z IDE TF536
 #   GFX=shifter ./run-tf536.sh  # sam Shifter

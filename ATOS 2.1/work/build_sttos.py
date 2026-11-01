@@ -1,7 +1,7 @@
 # EmuTOS RAM-TOS for the ATOS exclusive ST mode (-DATOS_EXCL), UK = 50 Hz.
 import subprocess, os, shutil
 env = dict(os.environ)
-env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.path.expanduser("~/cross-mint/bin") + ":" + env["PATH"]
+env["PATH"] = "/usr/local/bin:/usr/local/bin:" + os.path.expanduser("~/cross-mint/bin") + ":" + env["PATH"]
 for d in __import__("glob").glob(os.path.expanduser("~/cross-mint/*/bin")):
     env["PATH"] = d + ":" + env["PATH"]
 P = "/Users/xxx/Documents/Deepseek_test/ATOS 2.1"
