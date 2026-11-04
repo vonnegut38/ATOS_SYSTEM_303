@@ -14,6 +14,7 @@ mirror_base:
 mstate_ptr:
     .long   0                       /* +16 filled by ATOS */
     .long   0x4d495252              /* +20 'MIRR' */
+    bra.w   timerb_entry            /* +24 */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -114,6 +115,26 @@ acia_post:
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     addq.l  #4,%sp
     move.l  (%sp)+,%d0
+    rte
+
+/* MFP Timer B (vector 0x120), STE mode: a look at the video counter and
+   the palette before the program's handler (mirror_tb_pre), the handler
+   itself as without ATOS, then mirror_tb_post() notes a video counter the
+   handler wrote (a split screen).  Only the C scratch registers are saved:
+   Timer B can fire on every line. */
+timerb_entry:
+    movem.l %d0-%d1/%a0-%a1,-(%sp)
+    bsr.l   mirror_tb_pre
+    movem.l (%sp)+,%d0-%d1/%a0-%a1
+    move.w  #0x0120,-(%sp)          /* format 0, vector offset 0x120 */
+    pea     timerb_post(%pc)
+    move.w  %sr,-(%sp)
+    move.l  0x120.w,-(%sp)
+    rts
+timerb_post:
+    movem.l %d0-%d1/%a0-%a1,-(%sp)
+    bsr.l   mirror_tb_post
+    movem.l (%sp)+,%d0-%d1/%a0-%a1
     rte
 
 /* Back to ATOS: a cold boot of the ROM (the ATOS BIOS), as the RAM-TOS does

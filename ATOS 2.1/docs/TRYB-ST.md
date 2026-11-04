@@ -65,7 +65,7 @@ płynny przesuw ($8265/$8264) i paletę 4096 kolorów.
 
 Ograniczenia: licznik obrazu ($8205-09) ma wartość z ostatniego VBL (kod
 czekający na promień na liczniku nie zadziała); zmiany palety w trakcie
-ramki (rastry) nie są widoczne; DMA nie generuje przerwania końca ramki
+ramki (rastry) nie są widoczne (poza jednym podziałem ekranu, niżej); DMA nie generuje przerwania końca ramki
 (Timer A / GPIP7).
 
 Microwire ($8922): rejestr danych zeruje się w każdym VBL (na STE wysuwa
@@ -79,9 +79,22 @@ Lustro rysuje tylko linie mieszczące się w ST-RAM (phystop).
 
 Sprawdzone: demo Stardust (Daze Marketing 1994, sekwencja warp, wolno
 rozpowszechniane) - \GAMES\STARDUST\TUNNEL.PRG: działa, sterowanie
-joystickiem, przewijanie sprzętowe STE.  Dolny pasek demo pokazuje przez
-podział ekranu (Timer B zapisuje licznik obrazu w trakcie ramki) - lustro
-pokazuje tylko górną część obrazu do końca ramki.
+joystickiem, przewijanie sprzętowe STE, dolny pasek (wynik, ENERGY).
+
+Podział ekranu (2026-11-04): pasek pod obrazem demo robi przez Timer B, który
+w połowie ramki zapisuje licznik obrazu ($8205-09 = 0x6678c od linii 188),
+zeruje $820F/$8265 i ustawia inną paletę.  W trybie STE wektor Timer B
+(VBR 0x48, adres 0x120) idzie przez blob: `mirror_tb_pre` (przed obsługą
+programu: licznik prawdziwego Shiftera, bajty licznika w cieniu, paleta),
+potem obsługa programu bez zmian, potem `mirror_tb_post` - jeśli program
+zapisał licznik, zapamiętuje pierwszy taki podział w ramce: linię (z
+licznika prawdziwego Shiftera, który biegnie dalej po swojemu), nowy adres,
+$820F/$8265/$8264, paletę przed i po.  Lustro rysuje linie powyżej podziału
+od adresu ekranu z paletą sprzed podziału, a od linii podziału - od nowego
+adresu.  Karta ma jedną paletę 16 kolorów, więc pasek dostaje najbliższe
+kolory obrazu nad nim (palette_map).  Podział trzyma się do 8 ramek bez
+nowego (demo w 25 fps i lustro co druga ramka nie zawsze trafiają na ramkę
+z podziałem).
 
 Test: \GAMES\STETEST\STETEST.PRG (system/stetest.c) - 15 odcieni rampy i
 znacznik przesunięty o 8 pikseli na środek ekranu.

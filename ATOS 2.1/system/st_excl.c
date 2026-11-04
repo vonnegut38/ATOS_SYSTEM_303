@@ -119,6 +119,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     vbr[2] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_BUSERR);
     vbr[28] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_VBL);
     vbr[0x46] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_ACIA);   /* MFP 6: IKBD ACIA */
+    if (ste)
+        vbr[0x48] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_TIMERB);   /* MFP 8: Timer B */
     kdbg_excl_blob = (uint32_t)(uintptr_t)blob;
     kdbg_excl_state = (uint32_t)(uintptr_t)m;
     kdbg_excl_vbr = (uint32_t)(uintptr_t)vbr;

@@ -246,31 +246,61 @@ static void dac_set_ste(st_mirror_state_t *m, unsigned index, uint16_t c)
     }
 }
 
-/* Low resolution with STE line width and fine scroll: each 16-pixel group
-   takes its planes from two source groups shifted by hscroll. */
-static uint32_t mirror_low_ste(st_mirror_state_t *m, uint32_t base, int full, unsigned lines)
+/* STE fine scroll: 8265 shifts and fetches one extra group per line,
+   8264 shifts without the extra fetch. */
+static uint32_t ste_stride(uint8_t lw, uint8_t r65, uint8_t r64, unsigned *hs)
 {
-    uint32_t *sh = (uint32_t *)(void *)m->shadow;
-    volatile uint8_t *row = m->card + ST_MIRROR_TOP * ST_MIRROR_PITCH;
+    unsigned h = r65 & 15u;
+    uint32_t stride = 160u + 2u * lw + (h ? 8u : 0u);
+    if (!h && r64)
+        h = r64 & 15u;
+    *hs = h;
+    return stride;
+}
+
+/* 16 pixels in 4 planes: every pixel's colour through map[] */
+static void remap_group(const uint8_t *map, uint32_t *p)
+{
+    uint32_t q0 = 0, q1 = 0, q2 = 0, q3 = 0, bit;
+    for (bit = 0x8000u; bit; bit >>= 1) {
+        unsigned c = map[((p[0] & bit) ? 1u : 0u) | ((p[1] & bit) ? 2u : 0u) |
+                         ((p[2] & bit) ? 4u : 0u) | ((p[3] & bit) ? 8u : 0u)];
+        if (c & 1u) q0 |= bit;
+        if (c & 2u) q1 |= bit;
+        if (c & 4u) q2 |= bit;
+        if (c & 8u) q3 |= bit;
+    }
+    p[0] = q0; p[1] = q1; p[2] = q2; p[3] = q3;
+}
+
+/* Low resolution with STE line width and fine scroll: each 16-pixel group
+   takes its planes from two source groups shifted by hscroll.  ST lines
+   y0..y0+n-1 from base; map (or 0) recolours them for the card palette. */
+static uint32_t mirror_low_ste(st_mirror_state_t *m, unsigned y0, unsigned n, uint32_t base,
+                               uint32_t stride, unsigned hs, int full, const uint8_t *map)
+{
+    uint32_t *sh = (uint32_t *)(void *)m->shadow + y0 * 40u;
+    volatile uint8_t *row = m->card + (ST_MIRROR_TOP + 2u * y0) * ST_MIRROR_PITCH;
     const uint16_t *dbl = m->dbl;
-    unsigned hs = m->vpage[0x65u] & 15u, y, j;
-    uint32_t stride = 160u + 2u * m->vpage[0x0fu] + (hs ? 8u : 0u), written = 0;
-    if (!hs && m->vpage[0x64u])
-        hs = m->vpage[0x64u] & 15u;             /* 8264: scroll without the extra fetch */
-    for (y = 0; y < lines; ++y, row += 2u * ST_MIRROR_PITCH, base += stride) {
+    unsigned y, j;
+    uint32_t written = 0;
+    for (y = 0; y < n; ++y, row += 2u * ST_MIRROR_PITCH, base += stride) {
         const uint16_t *src = (const uint16_t *)(uintptr_t)base;
         volatile uint32_t *c0 = (volatile uint32_t *)(void *)row;
         volatile uint32_t *c1 = (volatile uint32_t *)(void *)(row + ST_MIRROR_PITCH);
         for (j = 0; j < 20u; ++j, src += 4, sh += 2, c0 += 4, c1 += 4) {
-            uint32_t p0 = src[0], p1 = src[1], p2 = src[2], p3 = src[3];
+            uint32_t p[4];
             uint32_t a, b, d0, d1, d2, d3, v;
+            p[0] = src[0]; p[1] = src[1]; p[2] = src[2]; p[3] = src[3];
             if (hs) {
-                p0 = ((p0 << hs) | (src[4] >> (16u - hs))) & 0xffffu;
-                p1 = ((p1 << hs) | (src[5] >> (16u - hs))) & 0xffffu;
-                p2 = ((p2 << hs) | (src[6] >> (16u - hs))) & 0xffffu;
-                p3 = ((p3 << hs) | (src[7] >> (16u - hs))) & 0xffffu;
+                p[0] = ((p[0] << hs) | (src[4] >> (16u - hs))) & 0xffffu;
+                p[1] = ((p[1] << hs) | (src[5] >> (16u - hs))) & 0xffffu;
+                p[2] = ((p[2] << hs) | (src[6] >> (16u - hs))) & 0xffffu;
+                p[3] = ((p[3] << hs) | (src[7] >> (16u - hs))) & 0xffffu;
             }
-            a = (p0 << 16) | p1; b = (p2 << 16) | p3;
+            if (map)
+                remap_group(map, p);
+            a = (p[0] << 16) | p[1]; b = (p[2] << 16) | p[3];
             if (!full && a == sh[0] && b == sh[1])
                 continue;
             sh[0] = a; sh[1] = b;
@@ -292,27 +322,148 @@ static uint32_t mirror_low_ste(st_mirror_state_t *m, uint32_t base, int full, un
     return written;
 }
 
+/*
+ * ---- STE split screens (Timer B) ----------------------------------------
+ * Demos and games put a status panel under the picture by writing the video
+ * counter from a Timer B handler: from the next line on the Shifter shows
+ * another address, often with another line width, fine scroll and palette.
+ * The RAM Shifter page keeps only the last value of each register, so the
+ * Timer B hook notes the first such write of every frame: the line (from the
+ * real Shifter's counter, which runs on regardless), the new address and
+ * registers, the palette before and after.  The card has one 16-colour
+ * palette: the panel is drawn with the nearest colours of the picture above.
+ */
+static uint16_t ste_lin(uint16_t c, unsigned sh)
+{
+    unsigned n = (c >> sh) & 0xfu;
+    return (uint16_t)(((n & 7u) << 1) | (n >> 3));
+}
+
+/* map[i] = card colour (of have[]) nearest to want[i]; 1 if not identity */
+static int palette_map(const uint16_t *want, const uint16_t *have, uint8_t *map)
+{
+    unsigned i, j;
+    int remap = 0;
+    for (i = 0; i < 16u; ++i) {
+        uint32_t best = 0xffffffffu;
+        unsigned bj = i;
+        if (want[i] == have[i]) { map[i] = (uint8_t)i; continue; }
+        for (j = 0; j < 16u; ++j) {
+            int dr = (int)ste_lin(want[i], 8u) - (int)ste_lin(have[j], 8u);
+            int dg = (int)ste_lin(want[i], 4u) - (int)ste_lin(have[j], 4u);
+            int db = (int)ste_lin(want[i], 0u) - (int)ste_lin(have[j], 0u);
+            uint32_t d = (uint32_t)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
+            if (d < best) { best = d; bj = j; }
+        }
+        map[i] = (uint8_t)bj;
+        if (bj != i) remap = 1;
+    }
+    return remap;
+}
+
+static uint32_t hw_counter(void)
+{
+    return ((uint32_t)HW8(0xFF8205u) << 16) | ((uint32_t)HW8(0xFF8207u) << 8) | HW8(0xFF8209u);
+}
+
+void mirror_tb_pre(void)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    volatile uint8_t *v;
+    const volatile uint16_t *pal;
+    unsigned i;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste || m->tb_done)
+        return;
+    v = m->vpage;
+    ++m->tb_calls;
+    m->tb_cnt = hw_counter();
+    m->tb_vc[0] = v[0x05u]; m->tb_vc[1] = v[0x07u]; m->tb_vc[2] = v[0x09u];
+    pal = (const volatile uint16_t *)(const volatile void *)(v + 0x40u);
+    for (i = 0; i < 16u; ++i)
+        m->tb_pal[i] = pal[i];
+}
+
+void mirror_tb_post(void)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    volatile uint8_t *v;
+    const volatile uint16_t *pal;
+    uint32_t base, d, line;
+    unsigned i, k;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste || m->tb_done)
+        return;
+    v = m->vpage;
+    if (v[0x05u] == m->tb_vc[0] && v[0x07u] == m->tb_vc[1] && v[0x09u] == m->tb_vc[2])
+        return;                                 /* the counter was not written */
+    m->tb_done = 1u;
+    /* the line from the real counter: the base this frame started with is
+       the one given at the last VBL or, if that came too late, the one before */
+    for (k = 0; k < 2u; ++k) {
+        base = k ? m->hw_base_prev : (((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8));
+        if (m->tb_cnt < base)
+            continue;
+        d = m->tb_cnt - base;
+        if (d >= 200u * 160u)
+            continue;
+        for (line = 0; d >= 160u; d -= 160u)
+            ++line;
+        if (line == 0u)
+            return;
+        m->sp.line = (uint16_t)line;
+        m->sp.addr = ((uint32_t)v[0x05u] << 16) | ((uint32_t)v[0x07u] << 8) | (v[0x09u] & 0xfeu);
+        m->sp.lw = v[0x0fu]; m->sp.hs = v[0x65u]; m->sp.hs4 = v[0x64u];
+        pal = (const volatile uint16_t *)(const volatile void *)(v + 0x40u);
+        for (i = 0; i < 16u; ++i) {
+            m->sp.pal[i] = (uint16_t)(pal[i] & 0x0fffu);
+            m->sp.tpal[i] = (uint16_t)(m->tb_pal[i] & 0x0fffu);
+        }
+        m->sp.valid = 1u;
+        ++m->tb_splits;
+        return;
+    }
+}
+
+/* VBL: the split of the frame that just ended becomes the one to mirror */
+static void split_frame_end(st_mirror_state_t *m)
+{
+    uint32_t *d = (uint32_t *)(void *)&m->act;
+    const uint32_t *s = (const uint32_t *)(const void *)&m->sp;
+    unsigned i;
+    if (m->sp.valid) {
+        for (i = 0; i < sizeof(st_split_t) / 4u; ++i)
+            d[i] = s[i];
+        m->act_age = 0u;
+    } else if (m->act.valid && ++m->act_age > 8u)
+        m->act.valid = 0u;      /* no split for 8 frames: one picture again */
+    /* a frame without a split keeps the last one: programs at 25 fps (and
+       the mirror itself) do not always see a split in every frame */
+    m->sp.valid = 0u;
+    m->tb_done = 0u;
+}
+
 static void mirror_frame_ste(st_mirror_state_t *m)
 {
     volatile uint8_t *vp = m->vpage;
     uint32_t base = ((uint32_t)vp[0x01u] << 16) | ((uint32_t)vp[0x03u] << 8) | (vp[0x0du] & 0xfeu);
-    unsigned res = vp[0x60u] & 3u, i, lines;
+    unsigned res = vp[0x60u] & 3u, i, lines, hs, split;
     int full = !m->valid || res != m->res;
+    uint32_t stride, top;
 
     if (res == 3u)
         return;
+    split = (res == 0u && m->act.valid && m->act.line < 200u) ? m->act.line : 200u;
+    stride = ste_stride(vp[0x0fu], vp[0x65u], vp[0x64u], &hs);
     {   /* only lines inside ST-RAM: a read past its end is a bus error
            inside the program's VBL.  Line width and fine scroll make the STE
            picture longer than 32000 bytes; programs that split the screen
            (video counter written by a raster interrupt) set a width that
            would run off the end only below the split. */
-        uint32_t stride = 160u + 2u * vp[0x0fu] + ((vp[0x65u] | vp[0x64u]) & 15u ? 8u : 0u);
-        uint32_t top = st_phystop();
+        top = st_phystop();
         if (top < 0x80000u || top > 0x00400000u)
             top = 0x00400000u;
         if (base < 0x800u || base + 160u + 8u > top || (res && base + 32000u > top))
             return;
-        lines = 200u;
+        lines = split;
         while (lines && base + (lines - 1u) * stride + 168u > top)
             --lines;
     }
@@ -332,14 +483,26 @@ static void mirror_frame_ste(st_mirror_state_t *m)
         m->valid = 1u;
         return;
     }
-    for (i = 0; i < 16u; ++i) {
-        uint16_t c = (uint16_t)(((uint16_t)vp[0x40u + 2u * i] << 8 | vp[0x41u + 2u * i]) & 0x0fffu);
+    for (i = 0; i < 16u; ++i) {                 /* above a split: its own palette */
+        uint16_t c = split < 200u ? m->act.tpal[i]
+                   : (uint16_t)(((uint16_t)vp[0x40u + 2u * i] << 8 | vp[0x41u + 2u * i]) & 0x0fffu);
         if (!full && c == m->spal[i])
             continue;
         m->spal[i] = c;
         dac_set_ste(m, i, c);
     }
-    m->groups += mirror_low_ste(m, base, full, lines);
+    m->groups += mirror_low_ste(m, 0u, lines, base, stride, hs, full, 0);
+    if (split < 200u) {
+        uint8_t map[16];
+        uint32_t b2 = m->act.addr, st2 = ste_stride(m->act.lw, m->act.hs, m->act.hs4, &hs);
+        unsigned n2 = 200u - split;
+        int remap = palette_map(m->act.pal, m->spal, map);
+        if (b2 >= 0x800u && b2 + 168u <= top) {
+            while (n2 && b2 + (n2 - 1u) * st2 + 168u > top)
+                --n2;
+            m->groups += mirror_low_ste(m, split, n2, b2, st2, hs, full, remap ? map : 0);
+        }
+    }
     m->valid = 1u;
 }
 
@@ -353,8 +516,11 @@ void mirror_frame(void)
     if (!m || m->magic != ST_MIRROR_MAGIC)
         return;
     ++m->frames;
-    if (m->ste)
+    if (m->ste) {
+        split_frame_end(m);
+        m->hw_base_prev = ((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8);
         ste_sync(m);
+    }
     if (++m->phase < m->every)
         return;
     m->phase = 0;

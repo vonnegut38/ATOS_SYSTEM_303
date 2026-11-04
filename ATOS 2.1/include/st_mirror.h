@@ -25,6 +25,7 @@
  *   +12 bra acia_entry    (keyboard: Alt+F4 asks "end the game?")
  *   +16 struct st_mirror_state *  (filled by ATOS)
  *   +20 'MIRR'
+ *   +24 bra timerb_entry  (STE: split screens, MFP vector 0x120)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -39,6 +40,7 @@
 #define ST_MIRROR_OFF_ACIA   12u          /* IKBD ACIA interrupt (MFP vector 0x118) */
 #define ST_MIRROR_OFF_STATE  16u
 #define ST_MIRROR_OFF_MAGIC  20u
+#define ST_MIRROR_OFF_TIMERB 24u          /* MFP Timer B (vector 0x120): STE split screens */
 
 /* Direct path to the I/O registers for the blob: block 0x80 of the PMMU
    tree is an untranslated mirror of the 24-bit space, so these addresses
@@ -59,6 +61,17 @@
 #define ST_MIRROR_H         480u
 #define ST_MIRROR_PITCH     320u           /* 4 bytes per 8 pixels */
 #define ST_MIRROR_TOP       40u            /* 400 visible lines, centred */
+
+/* STE split screen: a Timer B handler that writes the video counter
+   ($FF8205-09) mid-frame starts a second picture (a status panel) below
+   that line, with its own line width, fine scroll and palette. */
+typedef struct st_split {
+    uint32_t addr;                         /* video counter written by the program */
+    uint16_t line;                         /* first ST line of the second picture */
+    uint8_t  lw, hs, hs4, valid, pad[2];   /* 820F, 8265, 8264 after the handler */
+    uint16_t pal[16];                      /* palette of the second picture */
+    uint16_t tpal[16];                     /* palette above the split */
+} st_split_t;
 
 typedef struct st_mirror_state {
     uint32_t magic;
@@ -90,6 +103,15 @@ typedef struct st_mirror_state {
     uint32_t dma_on;                       /* DMA was running at the last VBL */
     uint8_t  hw_sync, hw_res, hw_hi, hw_mid;   /* last values given to the real Shifter */
     uint16_t spal[16];                     /* STE palette on the card */
+    /* Timer B hook (STE split screens) */
+    uint32_t tb_calls, tb_splits;          /* diagnostics */
+    uint32_t tb_cnt;                       /* real video counter before the program's handler */
+    uint32_t hw_base_prev;                 /* real screen base one frame earlier */
+    uint8_t  tb_vc[3], tb_done;            /* RAM counter bytes before the handler; split seen */
+    uint32_t act_age;                      /* frames since act was last seen */
+    uint16_t tb_pal[16];                   /* palette before the handler */
+    st_split_t sp;                         /* split of the frame being displayed */
+    st_split_t act;                        /* split of the last full frame (mirrored) */
     uint8_t  shadow[32000];                /* ST screen as shown on the card */
 } st_mirror_state_t;
 
