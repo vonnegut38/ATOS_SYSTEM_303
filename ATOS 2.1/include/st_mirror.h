@@ -26,6 +26,7 @@
  *   +16 struct st_mirror_state *  (filled by ATOS)
  *   +20 'MIRR'
  *   +24 bra timerb_entry  (STE: split screens, MFP vector 0x120)
+ *   +28 top of the mirror's stack in TT-RAM (filled by ATOS)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -41,6 +42,8 @@
 #define ST_MIRROR_OFF_STATE  16u
 #define ST_MIRROR_OFF_MAGIC  20u
 #define ST_MIRROR_OFF_TIMERB 24u          /* MFP Timer B (vector 0x120): STE split screens */
+#define ST_MIRROR_OFF_STACK  28u          /* top of the mirror's own stack (TT-RAM), filled by ATOS */
+#define ST_MIRROR_STACK      0x2000u
 
 /* Direct path to the I/O registers for the blob: block 0x80 of the PMMU
    tree is an untranslated mirror of the 24-bit space, so these addresses
@@ -109,6 +112,16 @@ typedef struct st_mirror_state {
     uint32_t hw_base_prev;                 /* real screen base one frame earlier */
     uint8_t  tb_vc[3], tb_done;            /* RAM counter bytes before the handler; split seen */
     uint32_t act_age;                      /* frames since act was last seen */
+    uint32_t cost_ticks;                   /* 200 Hz ticks spent mirroring (diagnostics) */
+    uint32_t hz_first;                     /* 200 Hz counter at the first frame */
+    uint32_t t_n, t_sync, t_pal, t_top, t_low;  /* fine time (26 us units) per stage, diagnostics */
+    uint32_t b_st, b_tt, b_loop, b_io, b_done;  /* one-shot micro benchmark (26 us units) */
+    uint32_t busy;                         /* the mirror is drawing (a nested VBL only syncs) */
+    /* Hatari only: NF_ATOS_STMIR draws low resolution lines on the host
+       (0 = not there, the blob's own loops draw) */
+    uint32_t nf_mir;
+    uint32_t nfp[8];                       /* source stride hscroll y0 lines card pitch top */
+    uint8_t  nfmap[16];                    /* colour map */
     uint16_t tb_pal[16];                   /* palette before the handler */
     st_split_t sp;                         /* split of the frame being displayed */
     st_split_t act;                        /* split of the last full frame (mirrored) */

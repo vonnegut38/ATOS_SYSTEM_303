@@ -1,0 +1,115 @@
+--- atari-030-port/hatari-src/src/debug/natfeats.c.przed-stmir	2026-11-04 22:08:38.083240136 +0000
++++ atari-030-port/hatari-src/src/debug/natfeats.c	2026-11-04 22:08:38.115274802 +0000
+@@ -24,6 +24,7 @@
+ #include "nf_scsidrv.h"
+ #include "nf_atos_sound.h"
+ #include "log.h"
++#include "vofa.h"
+ 
+ /* maximum input string length */
+ #define NF_MAX_STRING 4096
+@@ -289,6 +290,93 @@
+ 
+ #define FEATNAME_MAX 16
+ 
++
++/* NF_ATOS_STMIR: the ATOS exclusive-ST-mode mirror (ATOS 2.1 system/st_mirror.c,
++ * mirror_low_ste) done by the host.  The emulated TF536 executes ~2 MIPS
++ * (every access is timed like the 8 MHz ST bus), so converting a 32000-byte
++ * low resolution screen in 68k code took most of each frame.  On real
++ * hardware there is no NatFeat and the blob keeps its own loop.
++ * Argument: guest address of a parameter block (big-endian longs):
++ *   +0 source (ST-RAM) +4 line stride +8 fine scroll (0..15) +12 first line
++ *   +16 lines +20 card address +24 card pitch +28 first card line
++ *   +32 16 bytes colour map (pixel value -> card colour)
++ * Result: 16-pixel groups written. */
++static bool nf_atos_stmir(uint32_t stack, uint32_t subid, uint32_t *retval)
++{
++	static uint16_t dbl[256];
++	static bool dbl_ok;
++	uint32_t pb = STMemory_ReadLong(stack);
++	uint32_t base, stride, hs, y0, n, card, pitch, top, y, j, groups = 0;
++	uint8_t map[16], *vram;
++	int ident = 1, i;
++
++	(void)subid;
++	*retval = 0;
++	if (!STMemory_CheckAreaType(pb, 48, ABFLAG_RAM))
++		return true;
++	if (!dbl_ok) {
++		for (i = 0; i < 256; i++) {
++			uint16_t d = 0;
++			int b;
++			for (b = 0; b < 8; b++)
++				if (i & (0x80 >> b))
++					d |= (uint16_t)(0xc000u >> (2 * b));
++			dbl[i] = d;
++		}
++		dbl_ok = true;
++	}
++	base = STMemory_ReadLong(pb);      stride = STMemory_ReadLong(pb + 4);
++	hs = STMemory_ReadLong(pb + 8) & 15; y0 = STMemory_ReadLong(pb + 12);
++	n = STMemory_ReadLong(pb + 16);    card = STMemory_ReadLong(pb + 20);
++	pitch = STMemory_ReadLong(pb + 24); top = STMemory_ReadLong(pb + 28);
++	for (i = 0; i < 16; i++) {
++		map[i] = STMemory_ReadByte(pb + 32 + i) & 15;
++		if (map[i] != i)
++			ident = 0;
++	}
++	vram = VOFA_GetVram();
++	if (!vram || y0 >= 200 || pitch > 4096)
++		return true;
++	if (n > 200 - y0)
++		n = 200 - y0;
++	for (y = 0; y < n; y++) {
++		uint32_t line = base + y * stride;
++		uint32_t row = (card & (VOFA_VRAM_SIZE - 1)) + (top + 2 * (y0 + y)) * pitch;
++		uint8_t *out;
++		if (!STMemory_CheckAreaType(line, 168, ABFLAG_RAM) || row + 2 * pitch > VOFA_VRAM_SIZE)
++			break;
++		out = vram + row;
++		for (j = 0; j < 20; j++, out += 16) {
++			uint32_t w[8], p[4], d[4];
++			int k, pl;
++			for (k = 0; k < (hs ? 8 : 4); k++)
++				w[k] = STMemory_ReadWord(line + j * 8 + 2 * k);
++			for (k = 0; k < 4; k++)
++				p[k] = hs ? (((w[k] << hs) | (w[k + 4] >> (16 - hs))) & 0xffff) : w[k];
++			if (!ident) {
++				uint32_t q[4] = { 0, 0, 0, 0 }, bit;
++				for (bit = 0x8000; bit; bit >>= 1) {
++					unsigned c = map[((p[0] & bit) ? 1 : 0) | ((p[1] & bit) ? 2 : 0) |
++					                 ((p[2] & bit) ? 4 : 0) | ((p[3] & bit) ? 8 : 0)];
++					for (pl = 0; pl < 4; pl++)
++						if (c & (1u << pl))
++							q[pl] |= bit;
++				}
++				for (pl = 0; pl < 4; pl++)
++					p[pl] = q[pl];
++			}
++			for (pl = 0; pl < 4; pl++)
++				d[pl] = ((uint32_t)dbl[p[pl] >> 8] << 16) | dbl[p[pl] & 0xff];
++			for (k = 0; k < 4; k++)
++				for (pl = 0; pl < 4; pl++)
++					out[k * 4 + pl] = out[pitch + k * 4 + pl] = (uint8_t)(d[pl] >> (24 - 8 * k));
++			groups++;
++		}
++	}
++	*retval = groups;
++	return true;
++}
++
+ static const struct {
+ 	const char *name;	/* feature name */
+ 	bool super;		/* should be called only in supervisor mode */
+@@ -311,7 +399,9 @@
+ 	 * (ATOS_CALL_SOUND_XCHG), ktora sprawdza wlasciciela audio i waliduje
+ 	 * bufory; bezposrednie wywolanie z trybu uzytkownika jest odrzucane
+ 	 * wyjatkiem 8 - to zamierzone (audyt 2026-10-13, punkt B). */
+-	{ "NF_ATOS_SOUND", true, nf_atos_sound }
++	{ "NF_ATOS_SOUND", true, nf_atos_sound },
++	/* ATOS exclusive ST mode: the Shifter -> card mirror done by the host */
++	{ "NF_ATOS_STMIR", true, nf_atos_stmir }
+ #if defined(__linux__)        
+         ,{ "NF_SCSIDRV",  true, nf_scsidrv }
+ #endif

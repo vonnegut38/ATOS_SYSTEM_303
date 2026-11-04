@@ -15,6 +15,9 @@ mstate_ptr:
     .long   0                       /* +16 filled by ATOS */
     .long   0x4d495252              /* +20 'MIRR' */
     bra.w   timerb_entry            /* +24 */
+    .globl  mstack_ptr
+mstack_ptr:
+    .long   0                       /* +28 top of the mirror's TT-RAM stack (ATOS) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -67,6 +70,10 @@ launch_entry:
     tst.l   0x03F08048
     beq.s   5f
     .long   0xf0394c00,0x03F08040   /* pmove 0x03F08040.l,crp */
+    /* TT0 (STE mode): instruction fetches below 16 MB bypass the tree.
+       With 256-byte pages every fetch would need its own ATC entry (22 of
+       them); code never runs from the I/O pages the tree is there for. */
+    .long   0xf0390800,0x03F0804C   /* pmove 0x03F0804C.l,tt0 */
     .long   0xf0394000,0x03F08048   /* pmove 0x03F08048.l,tc */
     .long   0xf0002400              /* pflusha */
 5:  cmp.b   #0x44,0x03F08006        /* 'D': debug stop before the jump */
@@ -87,10 +94,30 @@ vbl_entry:
     move.w  %sr,-(%sp)              /* S=1, IPL 4 as taken */
     move.l  0x70.w,-(%sp)
     rts
+/* The mirror runs on its own stack in TT-RAM: the program's supervisor
+   stack is in ST-RAM, and with the caches off every local of the mirror's
+   loops went over the ST bus (an empty loop cost ~80 cycles a turn).  A VBL
+   nested into the mirror (it lowers the IPL to 3) is already on that
+   stack and stays there. */
 mirror_post:
     movem.l %d0-%d7/%a0-%a6,-(%sp)
+    move.l  mstack_ptr(%pc),%d1
+    beq.s   1f                      /* no stack given: stay */
+    move.l  %sp,%d0
+    cmp.l   %d1,%d0
+    bhi.s   2f                      /* above its top: not on it */
+    move.l  %d1,%d2
+    sub.l   #0x2000,%d2
+    cmp.l   %d2,%d0
+    bhi.s   1f                      /* already on it (nested VBL) */
+2:  move.l  %d1,%a0
+    move.l  %d0,-(%a0)              /* the program's stack pointer */
+    move.l  %a0,%sp
     bsr.l   mirror_post_frame
-    movem.l (%sp)+,%d0-%d7/%a0-%a6
+    move.l  (%sp),%sp
+    bra.s   3f
+1:  bsr.l   mirror_post_frame
+3:  movem.l (%sp)+,%d0-%d7/%a0-%a6
     rte
 
 /* IKBD ACIA (MFP GPIP4, vector 0x118): the program's handler first, exactly
@@ -144,6 +171,7 @@ mirror_reboot:
     move.w  #0x2700,%sr
     lea     zero_tc(%pc),%a0
     .long   0xf0104000              /* pmove (a0),tc: MMU off */
+    .long   0xf0100800              /* pmove (a0),tt0: off */
     moveq   #0,%d0
     .long   0x4e7b0801              /* movec d0,vbr */
     clr.l   0x426.w                 /* no reset hook */

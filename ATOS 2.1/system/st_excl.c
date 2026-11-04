@@ -52,7 +52,7 @@ static int32_t fail(uint32_t stage, int32_t err)
 int32_t st_excl_start(uint32_t bootdrive, const char *prg)
 {
     static const char path[] = "\\SYSTEM\\STTOS.IMG";
-    uint32_t size = 0, got = 0, entry, beg, i, blob_size;
+    uint32_t size = 0, got = 0, entry, beg, i, blob_size, mstack_top;
     uint8_t attr = 0, *img, *blob;
     st_mirror_state_t *m;
     uint32_t *vbr;
@@ -81,8 +81,12 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     blob = (uint8_t *)tt_alloc(blob_size + 16u);
     m = (st_mirror_state_t *)tt_alloc(sizeof(*m));
     vbr = (uint32_t *)tt_alloc(1024u + 256u * 6u + 16u);
-    if (!blob || !m || !vbr)
-        return fail(5u, -39);
+    {
+        uint8_t *stk = (uint8_t *)tt_alloc(ST_MIRROR_STACK + 16u);
+        if (!blob || !m || !vbr || !stk)
+            return fail(5u, -39);
+        mstack_top = ((uint32_t)(uintptr_t)stk + ST_MIRROR_STACK) & ~15u;
+    }
     for (i = 0; i < blob_size; ++i)
         blob[i] = st_mirror_blob_start[i];
     if (*(uint32_t *)(void *)(blob + ST_MIRROR_OFF_MAGIC) != ST_MIRROR_MAGIC)
@@ -104,8 +108,17 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                 d |= (uint16_t)(0xc000u >> (2u * b));
         m->dbl[i] = d;
     }
+    {   /* Hatari: the host can draw the mirror (NatFeat); then every frame */
+        extern int ksnd_nf_probe(const char *name, uint32_t *id_out);
+        uint32_t id = 0;
+        if (ksnd_nf_probe("NF_ATOS_STMIR", &id) == 1 && id) {
+            m->nf_mir = id;
+            m->every = 1u;
+        }
+    }
     m->magic = ST_MIRROR_MAGIC;
     *(st_mirror_state_t **)(void *)(blob + ST_MIRROR_OFF_STATE) = m;
+    *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_STACK) = mstack_top;
 
     /* VBR table: every vector forwards to page 0, except VBL and bus error. */
     tramp = (uint8_t *)(vbr + 256);
@@ -227,8 +240,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             p[16] = 0x7fff0002u;                    /* +0x40 CRP: limit 7FFF, short table */
             p[17] = (uint32_t)(uintptr_t)la;        /* +0x44 */
             p[18] = ste ? 0x80808970u : 0x80f08900u;   /* +0x48 TC */
+            /* +0x4C TT0: block 0, program space (FC 2 and 6), any R/W */
+            p[19] = ste ? 0x00038107u : 0u;
         } else {
-            p[16] = p[17] = p[18] = 0;
+            p[16] = p[17] = p[18] = p[19] = 0;
         }
     }
 

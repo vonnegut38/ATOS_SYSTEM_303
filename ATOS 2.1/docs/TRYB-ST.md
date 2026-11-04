@@ -103,6 +103,24 @@ nieważna + dokończenie dostępu przez bufor danych ramki 68030, DF = 0);
 emulacja MMU w Hatari zapętla wtedy instrukcję, stąd cienie w RAM.
 
 
+## Szybkość w Hatari (2026-11-04)
+
+Pomiary (licznik VBL Hatari na sekundę zegara ściennego, Mac i9):
+- 68030 dokładny cyklowo (`--cpu-exact on`) + MMU: 12-28% czasu rzeczywistego,
+  bez dokładności cyklowej: 100%.  Launcher gier (`URUCHOM_ATOS_GRY.command`)
+  ma teraz `--cpu-exact off --compatible off`.
+- Emulowany TF536 wykonuje ~2 mln instrukcji/s (każdy dostęp liczony jak
+  szyna ST 8 MHz): pusta pętla 8000 obrotów = 20 ms.  Programowe lustro
+  ekranu 320x200 kosztowało ~77 ms na klatkę i zabierało grze cały procesor.
+- Dlatego w Hatari lustro robi host: NatFeat `NF_ATOS_STMIR` (nasz fork,
+  src/debug/natfeats.c) - ta sama konwersja co mirror_low_ste (przesuw,
+  szerokość linii, mapa kolorów, podwojenie pikseli).  st_excl.c sprawdza go
+  przy starcie (ksnd_nf_probe); jest -> lustro co klatkę (50 fps), brak
+  (prawdziwy sprzęt) -> pętle 68k jak dotąd.
+- Lustro rysuje z IPL 3 na własnym stosie w TT-RAM; VBL zagnieżdżony w
+  rysowaniu robi tylko synchronizację - program nie gubi ramek VBL.
+- Uwaga sprzętowa: macOS zgłaszał `CPU_Speed_Limit = 47` (i9 dławiony).
+
 ## Wymagania maszyny (pomiary 2026-10-31)
 
 Tryb ST (także `MACHINE=STE`) wymaga maszyny **z TT-RAM**: tablica hosta jądra

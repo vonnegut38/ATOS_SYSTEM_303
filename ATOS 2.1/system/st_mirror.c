@@ -28,6 +28,26 @@ static uint32_t st_phystop(void)
     return v;
 }
 
+/* _hz_200 ($4BA): 200 Hz tick counter of the running TOS (diagnostics) */
+static uint32_t hz200(void)
+{
+    uint32_t v;
+    __asm__ __volatile__("move.l 0x4ba.w,%0" : "=d"(v));
+    return v;
+}
+
+/* fine clock: 200 Hz ticks * 192 + MFP Timer C count (2.4576 MHz / 64) */
+static uint32_t tnow(void)
+{
+    uint32_t h1, h2, d;
+    do {
+        h1 = hz200();
+        d = HW8(0xFFFA23u);
+        h2 = hz200();
+    } while (h1 != h2);
+    return h1 * 192u + (192u - (d ? d : 192u));
+}
+
 static void io_pause(void)
 {
     __asm__ __volatile__("nop\n\tnop\n\tnop\n\tnop");
@@ -276,9 +296,31 @@ static void remap_group(const uint8_t *map, uint32_t *p)
 /* Low resolution with STE line width and fine scroll: each 16-pixel group
    takes its planes from two source groups shifted by hscroll.  ST lines
    y0..y0+n-1 from base; map (or 0) recolours them for the card palette. */
+/* NatFeat call (Hatari): the host draws n lines from y0 */
+static uint32_t nf_mirror(st_mirror_state_t *m, unsigned y0, unsigned n, uint32_t base,
+                          uint32_t stride, unsigned hs, const uint8_t *map)
+{
+    register uint32_t d0 __asm__("d0");
+    unsigned i;
+    m->nfp[0] = base; m->nfp[1] = stride; m->nfp[2] = hs; m->nfp[3] = y0;
+    m->nfp[4] = n; m->nfp[5] = (uint32_t)(uintptr_t)m->card; m->nfp[6] = ST_MIRROR_PITCH;
+    m->nfp[7] = ST_MIRROR_TOP;
+    for (i = 0; i < 16u; ++i)
+        m->nfmap[i] = map ? map[i] : (uint8_t)i;
+    __asm__ __volatile__("move.l %1,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tclr.l -(%%sp)\n\t"
+                         ".word 0x7301\n\tlea 12(%%sp),%%sp"
+                         : "=d"(d0)
+                         : "r"((uint32_t)(uintptr_t)m->nfp), "r"(m->nf_mir)
+                         : "d1", "a0", "a1", "memory", "cc");
+    return d0;
+}
+
 static uint32_t mirror_low_ste(st_mirror_state_t *m, unsigned y0, unsigned n, uint32_t base,
                                uint32_t stride, unsigned hs, int full, const uint8_t *map)
 {
+    if (m->nf_mir)
+        return nf_mirror(m, y0, n, base, stride, hs, map);
+    {
     uint32_t *sh = (uint32_t *)(void *)m->shadow + y0 * 40u;
     volatile uint8_t *row = m->card + (ST_MIRROR_TOP + 2u * y0) * ST_MIRROR_PITCH;
     const uint16_t *dbl = m->dbl;
@@ -320,6 +362,7 @@ static uint32_t mirror_low_ste(st_mirror_state_t *m, unsigned y0, unsigned n, ui
         }
     }
     return written;
+    }
 }
 
 /*
@@ -447,7 +490,7 @@ static void mirror_frame_ste(st_mirror_state_t *m)
     uint32_t base = ((uint32_t)vp[0x01u] << 16) | ((uint32_t)vp[0x03u] << 8) | (vp[0x0du] & 0xfeu);
     unsigned res = vp[0x60u] & 3u, i, lines, hs, split;
     int full = !m->valid || res != m->res;
-    uint32_t stride, top;
+    uint32_t stride, top, t0 = tnow();
 
     if (res == 3u)
         return;
@@ -483,6 +526,8 @@ static void mirror_frame_ste(st_mirror_state_t *m)
         m->valid = 1u;
         return;
     }
+    m->t_sync += tnow() - t0;
+    t0 = tnow();
     for (i = 0; i < 16u; ++i) {                 /* above a split: its own palette */
         uint16_t c = split < 200u ? m->act.tpal[i]
                    : (uint16_t)(((uint16_t)vp[0x40u + 2u * i] << 8 | vp[0x41u + 2u * i]) & 0x0fffu);
@@ -491,7 +536,11 @@ static void mirror_frame_ste(st_mirror_state_t *m)
         m->spal[i] = c;
         dac_set_ste(m, i, c);
     }
+    m->t_pal += tnow() - t0;
+    t0 = tnow();
     m->groups += mirror_low_ste(m, 0u, lines, base, stride, hs, full, 0);
+    m->t_top += tnow() - t0;
+    ++m->t_n;
     if (split < 200u) {
         uint8_t map[16];
         uint32_t b2 = m->act.addr, st2 = ste_stride(m->act.lw, m->act.hs, m->act.hs4, &hs);
@@ -506,12 +555,41 @@ static void mirror_frame_ste(st_mirror_state_t *m)
     m->valid = 1u;
 }
 
+/* The RAM-TOS runs games with the caches off (self-modifying code and
+   depackers).  The mirror's loops are fetched from TT-RAM: without the
+   instruction cache every fetch is a bus cycle and one frame took ~77 ms.
+   The instruction cache is on only while the mirror runs and is cleared
+   when it is switched off again, so the game never sees stale entries. */
+static uint32_t icache_on(void)
+{
+    uint32_t old, v = 0x00000009u;              /* EI | CI */
+    __asm__ __volatile__("movec %%cacr,%0\n\tmovec %1,%%cacr" : "=&d"(old) : "d"(v) : "memory");
+    return old;
+}
+
+static void icache_off(uint32_t old)
+{
+    uint32_t v = (old & ~0x00000001u) | 0x00000008u;   /* as before, I-cache cleared */
+    if (old & 1u)
+        v = old | 0x00000008u;
+    __asm__ __volatile__("movec %0,%%cacr" :: "d"(v) : "memory");
+}
+
+static void mirror_frame_body(void);
+
+
 void mirror_frame(void)
 {
+    uint32_t c = icache_on();
+    mirror_frame_body();
+    icache_off(c);
+}
+
+static void mirror_frame_st(st_mirror_state_t *m);
+
+static void mirror_frame_body(void)
+{
     st_mirror_state_t *m = mstate_ptr;
-    uint32_t base;
-    unsigned res;
-    int full;
 
     if (!m || m->magic != ST_MIRROR_MAGIC)
         return;
@@ -521,14 +599,30 @@ void mirror_frame(void)
         m->hw_base_prev = ((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8);
         ste_sync(m);
     }
-    if (++m->phase < m->every)
-        return;
+    if (m->busy || ++m->phase < m->every)
+        return;                 /* nested into a frame being drawn: sync only */
     m->phase = 0;
     ++m->mirrored;
+    m->busy = 1u;
+    /* VBLs may come in while drawing (IPL 3): the program's VBL keeps 50 Hz */
+    __asm__ __volatile__("move.w #0x2300,%%sr" ::: "memory");
     if (m->ste) {
+        uint32_t t0 = hz200(), f0 = tnow();
+        if (!m->hz_first) m->hz_first = t0;
         mirror_frame_ste(m);
-        return;
-    }
+        m->cost_ticks += hz200() - t0;
+        m->t_low += tnow() - f0;
+    } else
+        mirror_frame_st(m);
+    __asm__ __volatile__("move.w #0x2700,%%sr" ::: "memory");
+    m->busy = 0u;
+}
+
+static void mirror_frame_st(st_mirror_state_t *m)
+{
+    uint32_t base;
+    unsigned res;
+    int full;
 
     base = ((uint32_t)SHIFTER_BASE_HI << 16) | ((uint32_t)SHIFTER_BASE_MID << 8);
     res = SHIFTER_RES & 3u;
@@ -546,7 +640,9 @@ void mirror_frame(void)
     }
     palette_sync(m, res, full);
     m->base = base;
-    if (res == 0u)
+    if (res == 0u && m->nf_mir)
+        m->groups += nf_mirror(m, 0u, 200u, base, 160u, 0u, 0);
+    else if (res == 0u)
         m->groups += mirror_low(m, (const uint32_t *)(uintptr_t)base, full);
     else if (res == 1u)
         m->groups += mirror_mid(m, (const uint32_t *)(uintptr_t)base, full);
@@ -560,7 +656,7 @@ void mirror_post_frame(void)
 {
     st_mirror_state_t *m = mstate_ptr;
     mirror_frame();
-    if (m && m->magic == ST_MIRROR_MAGIC && m->quit_req)
+    if (m && m->magic == ST_MIRROR_MAGIC && m->quit_req && !m->busy)
         mirror_dialog(m);
 }
 
