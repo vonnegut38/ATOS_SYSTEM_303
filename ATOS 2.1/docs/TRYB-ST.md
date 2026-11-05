@@ -126,6 +126,10 @@ Pomiary (licznik VBL Hatari na sekundę zegara ściennego, Mac i9):
   ATOS tryb STE (licznik cflips w stanie lustra): 28,8 i 26,8 klatki/s
   w dwóch oknach po 1082 VBL, emulacja w czasie rzeczywistym, lustro
   50 klatek/s.
+- Powtórka 2026-11-05 po schłodzeniu Maca (CPU_Speed_Limit = 100): te same
+  wyniki (28,2 STE / 28,8 i 26,8 ATOS, emulacja deterministyczna).  Zapas
+  hosta (fast-forward, work/ref_speed_ff.py): 68030 + MMU bez dokładności
+  cyklowej 11x czasu rzeczywistego, z dokładnością cyklową tylko 33%.
 
 ## Wymagania maszyny (pomiary 2026-10-31)
 

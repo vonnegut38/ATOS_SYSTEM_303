@@ -11,6 +11,8 @@ CFGS = {
  "ste030_noexact": ["--machine", "ste", "--cpulevel", "3", "--cpuclock", "32", "--compatible", "off", "--cpu-exact", "off"],
  "ste68000": ["--machine", "ste", "--cpulevel", "0", "--cpuclock", "8"],
 }
+import sys
+FF = "ff" in sys.argv
 for name, extra in CFGS.items():
     fifo = out / ("ctl-%s.fifo" % name); fifo.unlink(missing_ok=True)
     cfg = out / "empty.cfg"; cfg.write_text("")
@@ -19,6 +21,7 @@ for name, extra in CFGS.items():
        "--sound", "off", "--confirm-quit", "false", "--graphics-card", "none",
        "--ide-master", "none", "--ide-slave", "none", "--cmd-fifo", str(fifo), "--log-file", "/tmp/hs-%s.log" % name]
     if "--tf536" not in extra: cmd += ["--tf536", "off", "--ttram", "0"]
+    cmd += ["--fast-forward", "on"] if FF else []
     for i in range(8): cmd += ["--acsi", "%d=none" % i]
     env = dict(os.environ, SDL_VIDEODRIVER="dummy")
     lo = open("/tmp/hs-%s.out" % name, "w")
