@@ -120,6 +120,12 @@ Pomiary (licznik VBL Hatari na sekundę zegara ściennego, Mac i9):
 - Lustro rysuje z IPL 3 na własnym stosie w TT-RAM; VBL zagnieżdżony w
   rysowaniu robi tylko synchronizację - program nie gubi ramek VBL.
 - Uwaga sprzętowa: macOS zgłaszał `CPU_Speed_Limit = 47` (i9 dławiony).
+- Klatki gry (2026-11-05): Stardust w VBL wpisuje licznik obrazu ($8205-09)
+  = początek klatki; liczymy jego zmiany na VBL.  Zwykłe STE w Hatari
+  (68000 8 MHz, work/ref_fps.py, --trace video_ste): 28,2 klatki/s.
+  ATOS tryb STE (licznik cflips w stanie lustra): 28,8 i 26,8 klatki/s
+  w dwóch oknach po 1082 VBL, emulacja w czasie rzeczywistym, lustro
+  50 klatek/s.
 
 ## Wymagania maszyny (pomiary 2026-10-31)
 

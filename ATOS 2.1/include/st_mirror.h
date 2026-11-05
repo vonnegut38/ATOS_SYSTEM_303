@@ -122,6 +122,8 @@ typedef struct st_mirror_state {
     uint32_t nf_mir;
     uint32_t nfp[8];                       /* source stride hscroll y0 lines card pitch top */
     uint8_t  nfmap[16];                    /* colour map */
+    uint32_t flips, last_base;             /* screen address changes seen at VBL (program fps) */
+    uint32_t cflips, last_cnt, vbl_n;      /* video counter written by the program's VBL: changes, VBLs */
     uint16_t tb_pal[16];                   /* palette before the handler */
     st_split_t sp;                         /* split of the frame being displayed */
     st_split_t act;                        /* split of the last full frame (mirrored) */

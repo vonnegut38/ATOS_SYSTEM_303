@@ -232,6 +232,10 @@ static void ste_sync(st_mirror_state_t *m)
 {
     volatile uint8_t *v = m->vpage;
     uint8_t b;
+    {
+        uint32_t sb = ((uint32_t)v[0x01u] << 16) | ((uint32_t)v[0x03u] << 8) | v[0x0du];
+        if (sb != m->last_base) { m->last_base = sb; ++m->flips; }
+    }
     b = v[0x0au];
     if (b != m->hw_sync) { m->hw_sync = b; HW8(0xFF820Au) = b; }
     b = v[0x60u];
@@ -595,6 +599,10 @@ static void mirror_frame_body(void)
         return;
     ++m->frames;
     if (m->ste) {
+        volatile uint8_t *v = m->vpage;
+        uint32_t cv = ((uint32_t)v[0x05u] << 16) | ((uint32_t)v[0x07u] << 8) | v[0x09u];
+        ++m->vbl_n;
+        if (cv != m->last_cnt) { m->last_cnt = cv; ++m->cflips; }
         split_frame_end(m);
         m->hw_base_prev = ((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8);
         ste_sync(m);
