@@ -174,6 +174,7 @@ static uint32_t mirror_high(st_mirror_state_t *m, const uint32_t *scr, int full)
 }
 
 static void mirror_dialog(st_mirror_state_t *m);
+static void dialog_text(st_mirror_state_t *m, unsigned y, const char *t);
 
 /*
  * ---- STE mode ------------------------------------------------------------
@@ -195,36 +196,100 @@ static uint32_t dma_reg24(volatile const uint8_t *d, unsigned off)
     return ((uint32_t)d[off] << 16) | ((uint32_t)d[off + 2u] << 8) | (d[off + 4u] & 0xfeu);
 }
 
+/* NatFeat call (Hatari): bytes of DMA sound, played by the emulator */
+static void nf_sound(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_t rate, int stereo)
+{
+    register uint32_t d0 __asm__("d0");
+    m->nfs[0] = src; m->nfs[1] = bytes; m->nfs[2] = rate; m->nfs[3] = stereo ? 1u : 0u;
+    m->nfs[4] = m->mw_master; m->nfs[5] = m->mw_left; m->nfs[6] = m->mw_right;
+    __asm__ __volatile__("move.l %1,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tclr.l -(%%sp)\n\t"
+                         ".word 0x7301\n\tlea 12(%%sp),%%sp"
+                         : "=d"(d0)
+                         : "r"((uint32_t)(uintptr_t)m->nfs), "r"(m->nf_snd)
+                         : "d1", "a0", "a1", "memory", "cc");
+    ++m->snd_calls;
+    m->snd_bytes += bytes;
+    (void)d0;
+}
+
+/* Once a VBL: the DMA position advances by what it plays in one frame; with
+   the NatFeat (Hatari) those bytes are handed over to be heard.  Loop mode
+   reloads start/end at the end of the buffer, as the STE does. */
 static void dma_tick(st_mirror_state_t *m)
 {
     volatile uint8_t *d = m->dpage;
-    uint32_t start, end, step;
+    uint32_t start, end, rate, hz, frames, bytes;
+    int stereo;
     if (!(d[0x01u] & 1u)) {
         m->dma_on = 0;
         return;
     }
     start = dma_reg24(d, 0x03u);
     end = dma_reg24(d, 0x0fu);
+    if (end <= start)
+        return;
     if (!m->dma_on) {
         m->dma_on = 1;
         m->dma_cur = start;
+        m->dma_acc = 0;
     }
-    step = dma_rate[d[0x21u] & 3u] / 50u;
-    if (!(d[0x21u] & 0x80u))
-        step <<= 1;                             /* stereo: two bytes per sample */
-    m->dma_cur += step;
-    if (m->dma_cur >= end || m->dma_cur < start) {
-        if (d[0x01u] & 2u)
-            m->dma_cur = start;                 /* loop */
-        else {
-            d[0x01u] = (uint8_t)(d[0x01u] & ~1u);
-            m->dma_cur = end;
-            m->dma_on = 0;
+    rate = dma_rate[d[0x21u] & 3u];
+    stereo = !(d[0x21u] & 0x80u);
+    hz = (m->vpage[0x0au] & 2u) ? 50u : 60u;
+    m->dma_acc += rate;
+    frames = m->dma_acc / hz;
+    m->dma_acc -= frames * hz;
+    bytes = stereo ? frames * 2u : frames;
+    if (m->dma_cur < start || m->dma_cur >= end)
+        m->dma_cur = start;
+    while (bytes) {
+        uint32_t piece = end - m->dma_cur;
+        if (piece > bytes)
+            piece = bytes;
+        if (m->nf_snd && piece)
+            nf_sound(m, m->dma_cur, piece, rate, stereo);
+        m->dma_cur += piece;
+        bytes -= piece;
+        if (m->dma_cur >= end) {
+            if (d[0x01u] & 2u) {                /* loop: the next buffer */
+                start = dma_reg24(d, 0x03u);
+                end = dma_reg24(d, 0x0fu);
+                m->dma_cur = start;
+                if (end <= start)
+                    break;
+            } else {
+                d[0x01u] = (uint8_t)(d[0x01u] & ~1u);
+                m->dma_cur = end;
+                m->dma_on = 0;
+                break;
+            }
         }
     }
     d[0x09u] = (uint8_t)(m->dma_cur >> 16);
     d[0x0bu] = (uint8_t)(m->dma_cur >> 8);
     d[0x0du] = (uint8_t)m->dma_cur;
+}
+
+/* LMC1992 command shifted out through the microwire: the bits of the data
+   register where the mask has ones, MSB first (address 10, command, value) */
+static void microwire(st_mirror_state_t *m)
+{
+    volatile uint8_t *d = m->dpage;
+    uint32_t data = ((uint32_t)d[0x22u] << 8) | d[0x23u];
+    uint32_t mask = ((uint32_t)d[0x24u] << 8) | d[0x25u];
+    uint32_t cmd = 0, bit, c, v;
+    if (!data || !mask)
+        return;
+    for (bit = 0x8000u; bit; bit >>= 1)
+        if (mask & bit)
+            cmd = (cmd << 1) | ((data & bit) ? 1u : 0u);
+    if (((cmd >> 9) & 3u) != 2u)
+        return;
+    c = (cmd >> 6) & 7u;
+    v = cmd & 0x3fu;
+    if (c == 3u) m->mw_master = (uint8_t)(v > 40u ? 40u : v);
+    else if (c == 5u) m->mw_left = (uint8_t)(v > 20u ? 20u : v);
+    else if (c == 4u) m->mw_right = (uint8_t)(v > 20u ? 20u : v);
 }
 
 /* Every VBL: RAM Shifter page -> real Shifter, video counter -> RAM page. */
@@ -251,6 +316,7 @@ static void ste_sync(st_mirror_state_t *m)
        in 16 us on an STE and programs wait for that; here the transfer ends
        by the next VBL (the mask register keeps its value, as after a full
        rotation) */
+    microwire(m);
     m->dpage[0x22u] = 0;
     m->dpage[0x23u] = 0;
     dma_tick(m);
@@ -591,9 +657,28 @@ void mirror_frame(void)
 
 static void mirror_frame_st(st_mirror_state_t *m);
 
+/* screen address + palette, as the program set them (STE: the RAM page) */
+static uint32_t screen_sig(st_mirror_state_t *m)
+{
+    uint32_t sig;
+    unsigned i;
+    if (m->ste) {
+        volatile uint8_t *v = m->vpage;
+        sig = ((uint32_t)v[0x01u] << 16) | ((uint32_t)v[0x03u] << 8) | v[0x0du];
+        for (i = 0; i < 32u; ++i)
+            sig = sig * 31u + v[0x40u + i];
+    } else {
+        sig = ((uint32_t)SHIFTER_BASE_HI << 16) | ((uint32_t)SHIFTER_BASE_MID << 8);
+        for (i = 0; i < 16u; ++i)
+            sig = sig * 31u + SHIFTER_PAL[i];
+    }
+    return sig;
+}
+
 static void mirror_frame_body(void)
 {
     st_mirror_state_t *m = mstate_ptr;
+    unsigned i;
 
     if (!m || m->magic != ST_MIRROR_MAGIC)
         return;
@@ -606,6 +691,51 @@ static void mirror_frame_body(void)
         split_frame_end(m);
         m->hw_base_prev = ((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8);
         ste_sync(m);
+    }
+    if (m->hold_on) {
+        /* EmuTOS boots behind ATOS's "Starting ..." screen; the picture comes
+           when it starts the program (flag at params+5, port/emutos bios.c)
+           or after 15 s, whichever is first */
+        volatile uint8_t *pp = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
+        int release = ++m->hold > 750u;
+        if (pp[5]) {
+            /* the program runs; EmuTOS's screen is still up until the program
+               shows its own: wait for a new screen address or palette (or 3 s) */
+            uint32_t sig = screen_sig(m);
+            if (!m->hold_started) { m->hold_started = 1u; m->hold_sig = sig; m->hold_after = 0; }
+            else if (sig != m->hold_sig || ++m->hold_after > 150u)
+                release = 1;
+        }
+        if (release) {
+            m->hold_on = 0u;
+            m->valid = 0u;
+            m->res = 0xffu;     /* clear the card, then the whole picture */
+            for (i = 0; i < 16u; ++i)
+                m->spal[i] = 0xffffu, m->pal[i] = 0xffffu;
+        } else {
+            if (!m->hold_drawn) {
+                char t[40];
+                const volatile char *path = (const volatile char *)(pp + 0x80);
+                unsigned n = 0, k = 0, s0 = 0, s1 = 0, j;
+                while (path[n] && n < 119u) ++n;
+                for (j = 0; j < n; ++j)          /* last two backslashes */
+                    if (path[j] == 0x5c) { s0 = s1; s1 = j + 1u; }
+                /* folder name ("STARDUST"), or the file name for a root program */
+                {
+                    unsigned a = s0, b = s1 ? s1 - 1u : n;
+                    if (!s0 || b <= a) { a = s1; b = n; }
+                    for (j = 0; "Starting "[j]; ++j) t[k++] = "Starting "[j];
+                    for (j = a; j < b && k < 34u; ++j) t[k++] = path[j];
+                    t[k++] = '.'; t[k++] = '.'; t[k++] = '.'; t[k] = 0;
+                }
+                card_clear(m);
+                dac_set(m, 0u, 0u, 0u, 1u);
+                dac_set(m, 1u, 7u, 7u, 7u);
+                dialog_text(m, 232u, t);
+                m->hold_drawn = 1u;
+            }
+            return;
+        }
     }
     if (m->busy || ++m->phase < m->every)
         return;                 /* nested into a frame being drawn: sync only */

@@ -949,6 +949,9 @@ void biosmain(void)
             dir[last] = 0;
             Dsetpath(dir);
         }
+        /* tell the mirror the program starts now: until then the card keeps
+           ATOS's "Starting ..." screen instead of EmuTOS's boot screen */
+        *(volatile UBYTE *)0x03F08005UL = 1;
         Pexec(PE_LOADGO, prg, "", NULL);
         __asm__ volatile(
             "move.w  #0x2700,%%sr\n\t"

@@ -1,14 +1,16 @@
 --- atari-030-port/hatari-src/src/debug/natfeats.c.przed-stmir	2026-11-04 22:08:38.083240136 +0000
-+++ atari-030-port/hatari-src/src/debug/natfeats.c	2026-11-04 22:08:38.115274802 +0000
-@@ -24,6 +24,7 @@
++++ atari-030-port/hatari-src/src/debug/natfeats.c	2026-11-05 17:59:53.735388023 +0000
+@@ -24,6 +24,9 @@
  #include "nf_scsidrv.h"
  #include "nf_atos_sound.h"
  #include "log.h"
 +#include "vofa.h"
++#include "sound.h"
++#include <math.h>
  
  /* maximum input string length */
  #define NF_MAX_STRING 4096
-@@ -289,6 +290,93 @@
+@@ -289,6 +292,193 @@
  
  #define FEATNAME_MAX 16
  
@@ -99,17 +101,135 @@
 +	return true;
 +}
 +
++
++/* NF_ATOS_DMASND: STE DMA sound of the ATOS exclusive ST mode, played by the
++ * emulator as the ATOS Sound accelerator (ESP32) would.  A Mega ST has no DMA
++ * sound; the ATOS mirror blob emulates its registers and, once a VBL, hands
++ * over the bytes the DMA would have played in that frame.  They are resampled
++ * to the output rate and mixed into Hatari's audio in emulated time, so the
++ * stream cannot drift against the emulated machine.
++ * Argument: guest address of a parameter block (big-endian longs):
++ *   +0 source (ST-RAM) +4 bytes +8 rate (Hz) +12 flags (bit 0 stereo)
++ *   +16 LMC1992 master (0..40) +20 left (0..20) +24 right (0..20)
++ * Result: output frames queued. */
++#define DMASND_RING 65536u
++static int16_t dmasnd_ring[DMASND_RING][2];
++static uint32_t dmasnd_w, dmasnd_r;
++static double dmasnd_phase;
++static int16_t dmasnd_last[2];
++uint32_t nf_dmasnd_frames, nf_dmasnd_drops;
++void nf_dmasnd_mix_into(int16_t (*buffer)[2], unsigned pos, unsigned frames, unsigned mask);
++
++static double lmc_gain(uint32_t v, uint32_t max, double floor_db)
++{
++	if (v > max) v = max;
++	if (v == 0) return 0.0;
++	return pow(10.0, (floor_db + 2.0 * v) / 20.0);
++}
++
++static bool nf_atos_dmasnd(uint32_t stack, uint32_t subid, uint32_t *retval)
++{
++	uint32_t pb = STMemory_ReadLong(stack);
++	uint32_t src, bytes, rate, stereo, n, queued = 0;
++	double step, master, gl, gr;
++	(void)subid;
++	*retval = 0;
++	if (!STMemory_CheckAreaType(pb, 28, ABFLAG_RAM) || nAudioFrequency <= 0)
++		return true;
++	src = STMemory_ReadLong(pb);       bytes = STMemory_ReadLong(pb + 4);
++	rate = STMemory_ReadLong(pb + 8);  stereo = STMemory_ReadLong(pb + 12) & 1;
++	master = lmc_gain(STMemory_ReadLong(pb + 16), 40, -80.0);
++	gl = master * lmc_gain(STMemory_ReadLong(pb + 20), 20, -40.0);
++	gr = master * lmc_gain(STMemory_ReadLong(pb + 24), 20, -40.0);
++	if (!bytes || bytes > 0x10000 || rate < 1000 || rate > 60000 ||
++	    !STMemory_CheckAreaType(src, bytes, ABFLAG_RAM))
++		return true;
++	n = stereo ? bytes / 2 : bytes;            /* input frames */
++	step = (double)rate / (double)nAudioFrequency;
++	/* linear interpolation between input frames; the phase carries over */
++	while (dmasnd_phase < (double)n) {
++		uint32_t k = (uint32_t)dmasnd_phase;
++		double f = dmasnd_phase - k;
++		int16_t out[2];
++		int c;
++		for (c = 0; c < 2; c++) {
++			int a, b;
++			uint32_t o = stereo ? 2 * k + c : k;
++			uint32_t o2 = stereo ? 2 * (k + 1) + c : k + 1;
++			a = (int8_t)STMemory_ReadByte(src + o);
++			b = (k + 1 < n) ? (int8_t)STMemory_ReadByte(src + o2) : a;
++			{
++				double v = (a + (b - a) * f) * 192.0 * (c ? gr : gl);
++				out[c] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
++			}
++		}
++		if (((dmasnd_w - dmasnd_r) & 0xffffffffu) >= DMASND_RING - 1) {
++			dmasnd_r++;                       /* full: drop the oldest */
++			nf_dmasnd_drops++;
++		}
++		dmasnd_ring[dmasnd_w % DMASND_RING][0] = out[0];
++		dmasnd_ring[dmasnd_w % DMASND_RING][1] = out[1];
++		dmasnd_w++;
++		queued++;
++		dmasnd_phase += step;
++	}
++	dmasnd_phase -= (double)n;
++	*retval = queued;
++	return true;
++}
++
++/* Called from Sound_GenerateSamples(): add the queued DMA frames (saturated).
++ * More than ~0.25 s waiting means the producer ran ahead: skip to keep the
++ * latency down.  An empty queue repeats nothing (silence). */
++void nf_dmasnd_mix_into(int16_t (*buffer)[2], unsigned pos, unsigned frames, unsigned mask)
++{
++	unsigned i;
++	uint32_t lim = (uint32_t)(nAudioFrequency > 0 ? nAudioFrequency / 4 : 11025);
++	if (dmasnd_w - dmasnd_r > lim + frames) {
++		nf_dmasnd_drops += dmasnd_w - dmasnd_r - lim;
++		dmasnd_r = dmasnd_w - lim;
++	}
++	for (i = 0; i < frames && dmasnd_r != dmasnd_w; i++, dmasnd_r++) {
++		int c;
++		for (c = 0; c < 2; c++) {
++			int v = buffer[(pos + i) & mask][c] + dmasnd_ring[dmasnd_r % DMASND_RING][c];
++			buffer[(pos + i) & mask][c] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
++		}
++		dmasnd_last[0] = dmasnd_ring[dmasnd_r % DMASND_RING][0];
++		dmasnd_last[1] = dmasnd_ring[dmasnd_r % DMASND_RING][1];
++		nf_dmasnd_frames++;
++	}
++}
++
  static const struct {
  	const char *name;	/* feature name */
  	bool super;		/* should be called only in supervisor mode */
-@@ -311,7 +399,9 @@
+@@ -311,7 +501,11 @@
  	 * (ATOS_CALL_SOUND_XCHG), ktora sprawdza wlasciciela audio i waliduje
  	 * bufory; bezposrednie wywolanie z trybu uzytkownika jest odrzucane
  	 * wyjatkiem 8 - to zamierzone (audyt 2026-10-13, punkt B). */
 -	{ "NF_ATOS_SOUND", true, nf_atos_sound }
 +	{ "NF_ATOS_SOUND", true, nf_atos_sound },
 +	/* ATOS exclusive ST mode: the Shifter -> card mirror done by the host */
-+	{ "NF_ATOS_STMIR", true, nf_atos_stmir }
++	{ "NF_ATOS_STMIR", true, nf_atos_stmir },
++	/* ATOS exclusive ST mode: STE DMA sound streamed to the emulated accelerator */
++	{ "NF_ATOS_DMASND", true, nf_atos_dmasnd }
  #if defined(__linux__)        
          ,{ "NF_SCSIDRV",  true, nf_scsidrv }
  #endif
+--- atari-030-port/hatari-src/src/sound.c.przed-dmasnd	2026-11-05 17:59:43.651692315 +0000
++++ atari-030-port/hatari-src/src/sound.c	2026-11-05 17:59:43.697279206 +0000
+@@ -1755,6 +1755,13 @@
+ 		                       (unsigned)Sample_Nbr, AUDIOMIXBUFFER_SIZE_MASK,
+ 		                       (unsigned)nAudioFrequency);
+ 
++	/* ATOS exclusive ST mode: the STE DMA stream (debug/natfeats.c) */
++	if (Sample_Nbr > 0) {
++		extern void nf_dmasnd_mix_into(int16_t (*buffer)[2], unsigned pos, unsigned frames, unsigned mask);
++		nf_dmasnd_mix_into(AudioMixBuffer, (unsigned)AudioMixBuffer_pos_write,
++		                   (unsigned)Sample_Nbr, AUDIOMIXBUFFER_SIZE_MASK);
++	}
++
+ 	AudioMixBuffer_pos_write = (AudioMixBuffer_pos_write + Sample_Nbr) & AUDIOMIXBUFFER_SIZE_MASK;
+ 	nGeneratedSamples += Sample_Nbr;
+ //fprintf ( stderr , "sound_gen out nb=%d ym_pos_rd=%d ym_pos_wr=%d clock=%ld\n" , Sample_Nbr , YM_Buffer_250_pos_read , YM_Buffer_250_pos_write , CPU_Clock );

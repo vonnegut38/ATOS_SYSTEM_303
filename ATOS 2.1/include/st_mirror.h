@@ -124,6 +124,15 @@ typedef struct st_mirror_state {
     uint8_t  nfmap[16];                    /* colour map */
     uint32_t flips, last_base;             /* screen address changes seen at VBL (program fps) */
     uint32_t cflips, last_cnt, vbl_n;      /* video counter written by the program's VBL: changes, VBLs */
+    uint32_t hold;                         /* frames shown as "Starting ..." (EmuTOS hidden) */
+    uint8_t  hold_on, hold_drawn, hold_started, hold_pad;
+    uint32_t hold_sig, hold_after;         /* screen at the program's start; frames since */
+    /* Hatari: NF_ATOS_DMASND plays the emulated STE DMA sound (0 = silent) */
+    uint32_t nf_snd;
+    uint32_t nfs[8];                       /* source bytes rate flags master left right */
+    uint32_t dma_acc;                      /* rate remainder per VBL */
+    uint8_t  mw_master, mw_left, mw_right, mw_pad;   /* LMC1992 (microwire) */
+    uint32_t snd_calls, snd_bytes;         /* diagnostics */
     uint16_t tb_pal[16];                   /* palette before the handler */
     st_split_t sp;                         /* split of the frame being displayed */
     st_split_t act;                        /* split of the last full frame (mirrored) */

@@ -131,6 +131,30 @@ Pomiary (licznik VBL Hatari na sekundę zegara ściennego, Mac i9):
   hosta (fast-forward, work/ref_speed_ff.py): 68030 + MMU bez dokładności
   cyklowej 11x czasu rzeczywistego, z dokładnością cyklową tylko 33%.
 
+## Start gry bez ekranu EmuTOS (2026-11-05)
+
+Dwuklik programu z TOS.CFG FULLSCREEN=1 (np. ikona STARDUST na pulpicie =
+skrót z LAUNCH.CFG do \GAMES\STARDUST\TUNNEL.PRG) przełącza w tryb ST.
+Karta pokazuje wtedy "Starting STARDUST..." (nazwa katalogu programu), a
+EmuTOS startuje za nim: lustro nic nie rysuje, dopóki EmuTOS nie zapisze
+flagi params+5 tuż przed Pexec programu (port/emutos bios.c) i program nie
+zmieni adresu ekranu albo palety (najpóźniej 3 s po starcie, 15 s w ogóle).
+
+## Dźwięk DMA STE (2026-11-05)
+
+Mega ST nie ma DMA dźwięku; jego rejestry są w stronie RAM ($FF8900).  Raz
+na VBL lustro przesuwa pozycję DMA o to, co STE zagrałoby w tej klatce
+(dokładnie: reszta częstotliwości przechodzi na następną klatkę, pętla
+przeładowuje start/koniec jak STE) i oddaje te bajty "akceleratorowi":
+w Hatari NatFeat NF_ATOS_DMASND (debug/natfeats.c) - przepróbkowanie do
+częstotliwości wyjścia i miks z YM w czasie emulowanym (sound.c), bez
+dryfu zegara.  Microwire (LMC1992): z rejestru danych i maski składana jest
+komenda; master (0..40), lewy/prawy (0..20) ustawiają wzmocnienie.
+Sprawdzone: Stardust gra muzykę 25 kHz stereo (work/drive/stardust-dzwiek.wav).
+Na prawdziwym sprzęcie to samo pójdzie do ESP32 (protokół ATOS Sound, łącze
+jeszcze do zrobienia).  Brak: przerwanie końca bufora DMA (Timer A/GPIP7),
+bas/sopran LMC1992, miks YM->LMC.  Zmiany w Hatari: docs/hatari-nf-atos-stmir.patch.
+
 ## Wymagania maszyny (pomiary 2026-10-31)
 
 Tryb ST (także `MACHINE=STE`) wymaga maszyny **z TT-RAM**: tablica hosta jądra

@@ -115,6 +115,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             m->nf_mir = id;
             m->every = 1u;
         }
+        id = 0;
+        if (ksnd_nf_probe("NF_ATOS_DMASND", &id) == 1 && id)
+            m->nf_snd = id;             /* STE DMA sound to the emulated accelerator */
+        m->mw_master = 40u; m->mw_left = 20u; m->mw_right = 20u;   /* LMC1992 0 dB */
     }
     m->magic = ST_MIRROR_MAGIC;
     *(st_mirror_state_t **)(void *)(blob + ST_MIRROR_OFF_STATE) = m;
@@ -154,6 +158,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                 for (; prg[k] && k < 119u; ++k)
                     d[k] = (char)((prg[k] >= 'a' && prg[k] <= 'z') ? prg[k] - 32 : prg[k]);
             d[k] = 0;
+            m->hold_on = (uint8_t)(k != 0u);  /* a program: hide EmuTOS's boot */
+            p[5] = 0;
         }
         /* +0x18: top of ST-RAM for the RAM-TOS's phystop (see launch) */
         ((volatile uint32_t *)(void *)p)[6] = kernel_st_ram_bytes ? kernel_st_ram_bytes : 0x400000u;
