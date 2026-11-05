@@ -63,7 +63,7 @@ static int ide_identify(uint8_t unit)
     ide_out(IDE_REG_COMMAND,0xecu);          /* IDENTIFY DEVICE */
     ide_delay();
     status=ide_in(IDE_REG_COMMAND);
-    if(status==0x00u||status==0xffu)return 0;
+    if(status==0x00u||status==0xffu)return -1;   /* nothing answers on the bus */
     for(i=0u;i<1000000u;++i){status=ide_in(IDE_REG_COMMAND);if(!(status&0x80u))break;}
     if((status&0x01u)||!(status&0x08u))return 0;
     for(i=0u;i<256u;++i)ide_ident[i]=ide_in16();
@@ -105,7 +105,12 @@ int ide_detect(void)
     for(unit=0u;unit<2u;++unit){
         uint8_t attempt,ok=0u;
         for(attempt=0u;attempt<4u&&!ok;++attempt){
-            if(ide_identify(unit))ok=1u;
+            int r=ide_identify(unit);
+            if(r>0)ok=1u;
+            /* An empty position (floating status) will not spin up: only the
+               master is given the cold-start retries, a missing slave is
+               known at once - the four 200k-loop waits cost ~2 s per boot. */
+            else if(r<0&&unit==1u)break;
             else ide_spin_delay();
         }
         if(ok){
@@ -135,7 +140,7 @@ uint32_t ide_capacity_cached(uint8_t unit){return unit<2u?ide_capacity[unit]:0u;
 uint32_t ide_capacity_sectors(uint8_t unit)
 {
     uint32_t lba28,lba48;
-    if(!ide_present(unit)||!ide_identify(unit))return 0u;
+    if(!ide_present(unit)||ide_identify(unit)<=0)return 0u;
     lba28=((uint32_t)ide_ident[61]<<16)|ide_ident[60];
     lba48=((uint32_t)ide_ident[103]<<16)|ide_ident[102];
     return lba28?lba28:lba48;

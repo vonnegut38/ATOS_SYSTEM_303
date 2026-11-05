@@ -27,6 +27,10 @@ static kblock_stats_t stats;
    in kblock_read() used to search twice per sector; this counter makes that
    measurable instead of a claim. */
 static uint32_t cache_searches;
+/* Bumped by every write and cache reset: lets kernel_fat keep one FAT sector
+   of its own and know when it may no longer be trusted. */
+static uint32_t kblock_gen;
+uint32_t kblock_generation(void){return kblock_gen;}
 static void copy_bytes(uint8_t *d,const uint8_t *s,uint32_t n)
 {
     /* Word-copy the aligned middle: the byte loop made every sector copy ~4x
@@ -40,7 +44,8 @@ static void copy_bytes(uint8_t *d,const uint8_t *s,uint32_t n)
     while(n--)*d++=*s++;
 }
 void kblock_cache_clear(void)
-{unsigned i;for(i=0;i<CACHE_SECTORS;i++){tags[i].valid=0;tags[i].rank=0;}}
+{
+    ++kblock_gen;unsigned i;for(i=0;i<CACHE_SECTORS;i++){tags[i].valid=0;tags[i].rank=0;}}
 void kblock_cache_stats(kblock_stats_t *out)
 {
     /* Field by field: a struct assignment would pull in memcpy, and this
@@ -165,6 +170,7 @@ static int disk_write(uint32_t sector,uint16_t count,const void *source)
 int kblock_write(uint32_t sector,uint16_t count,const void *source)
 {
  unsigned i;int slot;
+ ++kblock_gen;
  if(!ready||!source||!count||count>TRANSFER_SECTORS||(uint32_t)count-1u>0xffffffffUL-sector)return 0;
  /* Invalidate first: a failed DMA may have written only part of the run. */
  for(i=0;i<count;i++){slot=lookup(sector+i);if(slot>=0)invalidate((unsigned)slot);}

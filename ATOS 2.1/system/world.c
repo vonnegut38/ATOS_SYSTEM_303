@@ -472,11 +472,26 @@ int world_start(void)
 static int world_prog_running(void);
 static void world_kill_try(void);
 
-/* One slice: the world runs until the next kernel Timer C tick. */
+static uint8_t *world_surface;
+volatile uint32_t g_world_slices_skipped;	/* diagnostics: idle slices not run */
+
+/* One slice: the world runs until the next kernel Timer C tick.
+ * An idle world - no TOS program running, its window closed - is EmuTOS
+ * waiting for events; it gets every 8th slice only.  Before, it took the
+ * rest of every tick of the main loop (~50 slices/s, page 0 swapped four
+ * times each), whatever the desktop and its applications needed.  A run
+ * request (mailbox) or an open window restore every slice at once. */
 void world_service(void)
 {
+    static uint8_t idle_skip;
     if (!g_world_enabled)
         return;
+    /* idle = the launcher agent listens (world booted), nothing to run */
+    if (world_started && ((volatile uint32_t *)(uintptr_t)WORLD_MAILBOX_ADDR)[4] == WORLD_RUN_MAGIC &&
+        !world_prog_running() && world_surface == 0) {
+        if (++idle_skip < 8u) { ++g_world_slices_skipped; return; }
+        idle_skip = 0;
+    }
     world_kill_try();
     ++g_world_slices;
     world_run_slice();
@@ -511,7 +526,6 @@ extern volatile uint32_t kernel_timer_ticks;
 
 volatile uint32_t g_world_presents;	/* diagnostics: frames pushed to the window */
 volatile uint32_t g_world_present_rows;	/* rows expanded in total */
-static uint8_t *world_surface;
 static char world_title[13] = "TOS";	/* tytul okna = nazwa programu (dock, pasek) */
 static uint32_t world_present_at;
 static uint32_t world_kill_at;			/* when the user closed the window */

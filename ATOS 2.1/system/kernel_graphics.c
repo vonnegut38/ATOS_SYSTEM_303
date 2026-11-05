@@ -1556,6 +1556,24 @@ static int icons_lzss(const uint8_t *src,uint32_t size,uint8_t *out,uint32_t raw
     const uint8_t *end=src+size;uint32_t o=0;
     while(src<end&&o<raw){
         uint32_t flags=(uint32_t)*src++;uint32_t bit;
+        /* Fast path: a whole group of 8 items fits (at most 16 input and
+           8*18 output bytes), so no bounds test per byte - pointers only. */
+        if((uint32_t)(end-src)>=16u&&raw-o>=8u*18u){
+            uint8_t *w=out+o;
+            for(bit=8u;bit;--bit,flags>>=1){
+                if(flags&1u){
+                    uint32_t off=((uint32_t)src[0]<<4)|((uint32_t)src[1]>>4);
+                    uint32_t len=(uint32_t)(src[1]&0x0fu)+3u;
+                    const uint8_t *m;
+                    src+=2;
+                    if(!off||off>(uint32_t)(w-out)-floor_off)return 0;
+                    m=w-off;
+                    do *w++=*m++; while(--len);
+                }else *w++=*src++;
+            }
+            o=(uint32_t)(w-out);
+            continue;
+        }
         for(bit=0;bit<8u&&src<end&&o<raw;++bit){
             if(flags&(1u<<bit)){
                 uint32_t off,len;uint8_t lo,hi;

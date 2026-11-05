@@ -4,6 +4,8 @@
 #include "kernel_sessions.h"   /* SESSION_COUNT for the per-console mounts */
 
 static uint8_t sector_buffer[512];
+static uint8_t fat_cache[512];
+static uint32_t fat_cache_lba=0xffffffffUL,fat_cache_gen;
 /* chain_seen to bitmapa lancucha FAT uzywana tylko przez CPU (bez DMA i
    przerwan), wiec trzymamy ja w TT RAM - w ST zostaje tylko io_data,
    ktora uczestniczy w przesylach sektorow. */
@@ -91,9 +93,15 @@ static int read_fat_entry(uint16_t cluster,uint16_t *next)
         *next=(cluster&1u)?(uint16_t)(v>>4):(uint16_t)(v&0x0fffu);
         return 1;
     }
-    {uint32_t offset=(uint32_t)cluster*2u;
-     if(!kblock_read(fat_start+offset/512u,1u,sector_buffer))return 0;
-     *next=le16(sector_buffer+(uint16_t)(offset&511u));return 1;}
+    {uint32_t offset=(uint32_t)cluster*2u,lba=fat_start+offset/512u;
+     /* One FAT sector of our own: walking a chain reads the same sector for
+        256 clusters in a row, and copying it out of the block cache every
+        time was most of the boot (TOSDISK.IMG extents: ~11 s emulated). */
+     if(lba!=fat_cache_lba||kblock_generation()!=fat_cache_gen){
+         if(!kblock_read(lba,1u,fat_cache)){fat_cache_lba=0xffffffffUL;return 0;}
+         fat_cache_lba=lba;fat_cache_gen=kblock_generation();
+     }
+     *next=le16(fat_cache+(uint16_t)(offset&511u));return 1;}
 }
 
 int kfat_tos_bpb(uint16_t words[9])
@@ -166,7 +174,16 @@ enum fat_file_state kfat_find_system_file(const char name[11],uint32_t *size)
 {return locate_system_file(name,0,size);}
 
 static void copy_bytes(uint8_t *destination,const uint8_t *source,uint16_t count)
-{while(count--)*destination++=*source++;}
+{
+    /* longs for the aligned middle when both share the alignment */
+    if((((uintptr_t)destination^(uintptr_t)source)&3u)==0u){
+        while(count&&((uintptr_t)destination&3u)){*destination++=*source++;--count;}
+        while(count>=16u){uint32_t *d=(uint32_t *)(void *)destination;const uint32_t *q=(const uint32_t *)(const void *)source;
+            d[0]=q[0];d[1]=q[1];d[2]=q[2];d[3]=q[3];destination+=16;source+=16;count-=16u;}
+        while(count>=4u){*(uint32_t *)(void *)destination=*(const uint32_t *)(const void *)source;destination+=4;source+=4;count-=4u;}
+    }
+    while(count--)*destination++=*source++;
+}
 
 enum fat_file_state kfat_load_system_file(const char name[11],void *destination,
                                           uint32_t capacity,uint32_t *size)
@@ -372,10 +389,18 @@ static enum fat_file_state load_cluster_file(uint16_t cluster,uint32_t file_size
     if(!needed||needed>cluster_count)return FAT_FILE_CORRUPT;
     remaining=file_size;
     for(index=0;index<needed;++index){if(cluster<2u||(uint32_t)cluster>cluster_count+1u)return FAT_FILE_CORRUPT;
-        for(s=0;s<cluster_physical_sectors&&remaining;++s){uint16_t amount;uint32_t lba=data_start+(uint32_t)(cluster-2u)*cluster_physical_sectors+s;
+        for(s=0;s<cluster_physical_sectors&&remaining;){uint16_t amount;uint32_t lba=data_start+(uint32_t)(cluster-2u)*cluster_physical_sectors+s;
+            /* whole sectors: up to 8 in one transfer, straight to the caller */
+            uint16_t run=(uint16_t)(cluster_physical_sectors-s);
+            if(run>8u)run=8u;
+            if((uint32_t)run*512u>remaining)run=(uint16_t)(remaining/512u);
+            if(run){
+                if(!kblock_read(lba,run,out))return FAT_FILE_IO_FAILED;
+                out+=(uint32_t)run*512u;remaining-=(uint32_t)run*512u;s=(uint16_t)(s+run);continue;
+            }
             if(!kblock_read(lba,1u,sector_buffer))return FAT_FILE_IO_FAILED;
             amount=remaining<512u?(uint16_t)remaining:512u;
-            copy_bytes(out,sector_buffer,amount);out+=amount;remaining-=amount;}
+            copy_bytes(out,sector_buffer,amount);out+=amount;remaining-=amount;++s;}
         if(!read_fat_entry(cluster,&next))return FAT_FILE_IO_FAILED;
         if(index+1u<needed){if(next<2u||fat_is_eoc(next)||fat_is_bad(next))return FAT_FILE_CORRUPT;cluster=next;}else if(!fat_is_eoc(next))return FAT_FILE_CORRUPT;
     }

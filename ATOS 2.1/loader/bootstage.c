@@ -13,6 +13,7 @@
 
 typedef struct {uint8_t id,spc,scale,fat12;uint16_t cluster;uint32_t size,fat_start,data_start;} boot_file_t;
 static uint16_t io_words[256],fat_words[256];static boot_handoff_t handoff;
+static uint32_t fat_cached_lba=0xffffffffUL;static uint8_t fat_cached_id=0xffu;
 static uint8_t active_id,active_part;
 static uint16_t le16(const uint8_t *p){return (uint16_t)p[0]|((uint16_t)p[1]<<8);}
 static uint32_t le32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
@@ -28,14 +29,20 @@ static uint16_t fat_next(uint8_t id,uint32_t fat_start,uint16_t cluster,uint8_t 
     if(fat12){
         /* FAT12 packs 1.5 bytes per entry; an entry may straddle a sector. */
         uint32_t offset=(uint32_t)cluster+(cluster>>1);uint16_t off=(uint16_t)(offset&511u),v;uint8_t hi;
+        fat_cached_lba=0xffffffffUL;
         if(!acsi_read_sector(id,fat_start+(offset>>9),fat_words))return 0xffffu;
         if(off==511u){if(!acsi_read_sector(id,fat_start+(offset>>9)+1u,fat_straddle))return 0xffffu;hi=((uint8_t *)fat_straddle)[0];}
         else hi=p[off+1u];
         v=(uint16_t)((uint16_t)p[off]|((uint16_t)hi<<8));
         return (cluster&1u)?(uint16_t)(v>>4):(uint16_t)(v&0x0fffu);
     }
-    {uint32_t offset=(uint32_t)cluster*2u;
-     if(!acsi_read_sector(id,fat_start+offset/512u,fat_words))return 0xffffu;
+    {uint32_t offset=(uint32_t)cluster*2u,lba=fat_start+offset/512u;
+     /* the chain check walks three pointers over the same FAT sector: read
+        each sector once (fat_words holds nothing else) */
+     if(id!=fat_cached_id||lba!=fat_cached_lba){
+         if(!acsi_read_sector(id,lba,fat_words)){fat_cached_lba=0xffffffffUL;return 0xffffu;}
+         fat_cached_id=id;fat_cached_lba=lba;
+     }
      return le16(p+(uint16_t)(offset&511u));}
 }
 
@@ -73,8 +80,9 @@ static int load_image(const boot_file_t *f,const char magic[8],uint16_t header_v
 {
     uint32_t rounded=(f->size+511u)&~511UL,remaining=f->size,sector=0,sum=0,i,memory_size;uint16_t cluster=f->cluster,shown=0xffffu;uint8_t *dst=(uint8_t *)(uintptr_t)load,*src=(uint8_t *)io_words;uint32_t cluster_sectors=(uint32_t)f->spc*f->scale;
     if(f->size<BOOT_IMAGE_HEADER_SIZE||f->size>512UL*1024UL||rounded<f->size||load+rounded>g_system.ram_bytes-8192u)return 0;
+    fat_cached_lba=0xffffffffUL;
     if(!validate_chain(f))return 0;
-    while(remaining){uint32_t lba=f->data_start+(uint32_t)(cluster-2u)*cluster_sectors+sector;uint16_t amount=remaining<512u?(uint16_t)remaining:512u,copy;if(!acsi_read_sector(f->id,lba,io_words))return 0;for(copy=0;copy<amount;++copy)*dst++=src[copy];remaining-=amount;
+    while(remaining){uint32_t lba=f->data_start+(uint32_t)(cluster-2u)*cluster_sectors+sector;uint16_t amount=remaining<512u?(uint16_t)remaining:512u,copy;if(!acsi_read_sector(f->id,lba,io_words))return 0;if(amount==512u&&!((uintptr_t)dst&1u)){uint16_t *dw=(uint16_t *)(void *)dst;for(copy=0;copy<256u;++copy)dw[copy]=io_words[copy];dst+=512;}else for(copy=0;copy<amount;++copy)*dst++=src[copy];remaining-=amount;
         {uint16_t percent=(uint16_t)(((f->size-remaining)*100u)/f->size);
          if(magic[4]!='M'&&(shown==0xffffu||percent==100u||percent>=shown+5u)){post_draw_progress((uint16_t)(magic[4]=='K'?5u+percent*40u/100u:percent*5u/100u),magic[4]=='K'?"LOADING KERNEL.SYS":"LOADING BOOT.SYS");shown=percent;}}
         if(++sector>=cluster_sectors){sector=0;if(remaining){cluster=fat_next(f->id,f->fat_start,cluster,f->fat12);if(cluster<2u||cluster>=fat_eoc(f->fat12))return 0;}}}

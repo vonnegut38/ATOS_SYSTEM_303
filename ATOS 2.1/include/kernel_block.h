@@ -25,6 +25,7 @@ void kblock_cache_clear(void);
 typedef struct {uint32_t hits,misses,reads,writes,searches;} kblock_stats_t;
 void kblock_cache_stats(kblock_stats_t *out);
 int kblock_write(uint32_t sector,uint16_t count,const void *source);
+uint32_t kblock_generation(void);
 
 /* Diagnostics are read-only and use the existing ST-RAM DMA staging buffer. */
 int kblock_read_uncached(uint32_t sector,uint16_t count,void *destination);
