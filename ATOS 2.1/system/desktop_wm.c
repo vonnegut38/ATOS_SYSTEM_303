@@ -954,7 +954,7 @@ static void fb_paint(void)
     if(side){
         fb_side_painted=fb_side_sel;fb_side_h=doc_h;
         unsigned idx=0;int16_t sy=SIDE_TOP;
-        add(GUI_FILL,0,0,SIDE_W,doc_h,1,0);
+        /* (the full-width FILL above already painted the column white) */
         add(GUI_FILL,(int16_t)(SIDE_W-2),0,2,doc_h,0,0);      /* separator */
         int rh=side_row_h();
         /* dyski: ikona napedu + litera */
@@ -1005,7 +1005,9 @@ static void fb_paint(void)
      y=(int16_t)(y+FB_ROW_H);}
     for(i=0;i<fb_count;++i){fb_add_row(i,y,ox,0);y=(int16_t)(y+FB_ROW_H);}
     if(fb_more)add(GUI_TEXT,(int16_t)(8+ox),y,0,0,0,"MORE >");
-    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,FBW);
+    /* Wysokosc tresci PRZED rysowaniem: przy pierwszym otwarciu jadro tworzy
+       okno od razu z wlasciwa wysokoscia, a podana po partii zmieniala ja juz
+       pokazanemu oknu - kompozytor kopiowal i wysylal cale okno drugi raz. */
     if(fb_scrollmode){
         /* Cala lista w powierzchni: wysokosc tresci = realna wysokosc listy,
            wiec WM pokazuje pasek, gdy okno jest nizsze niz lista. */
@@ -1014,6 +1016,7 @@ static void fb_paint(void)
         /* Za duzo wierszy na powierzchnie: stronnicowanie "MORE >". */
         (void)gfx(29,(uint32_t)(uint16_t)(fb_wh-16),0,FBW);
     }
+    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,FBW);
     kdbg_mya_items=n;kdbg_mya_files=fb_count;
 }
 /* ---- SETUP window: resolution selector -------------------------------- */
@@ -3095,13 +3098,19 @@ int app_main(void)
                        icon, a second click on the same icon launches it. */
                     uint32_t now=ev_tick?ev_tick:(uint32_t)hires();
                     int dbl=(dbl_icon==drag_icon)&&((uint32_t)(now-dbl_tick)<DBL_TICKS);
+                    int o=sel_icon;
                     if(dbl){icon_activate(drag_icon);dbl_icon=-1;}
                     else{dbl_icon=drag_icon;dbl_tick=now;}
                     /* Only the old and new selection cells: a full paint()
                        cleared and redrew every icon (and the bars) on each
-                       click - the pointer stalled ~0.1 s on the first click. */
-                    {int o=sel_icon;sel_icon=drag_icon;
-                     if(dbl)paint();else paint_hover(o,drag_icon);}
+                       click - the pointer stalled ~0.1 s on the first click.
+                       The double click used paint() too: after opening My
+                       Atari that redrew all desktop icons and the wallpaper
+                       under them (22 colour icons + 18 pattern fills, ~0.4 s
+                       measured 06.11) while the pointer stood still.  Now it
+                       only drops the selection of the icon it opened. */
+                    if(dbl){sel_icon=-1;paint_hover(o,drag_icon);}
+                    else{sel_icon=drag_icon;paint_hover(o,drag_icon);}
                 }
                 drag_icon=-1;
             }

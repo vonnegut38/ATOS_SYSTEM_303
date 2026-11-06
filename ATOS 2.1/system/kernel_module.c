@@ -111,6 +111,27 @@ static int32_t ikbd_raw_pop(void)
 }
 
 static uint32_t ikbd_raw_dropped(void){return ikbd_irq_dropped;}
+/* Pointer preview: the summed motion of the relative mouse packets still
+   waiting in the raw IKBD ring.  Nothing is consumed - the session pump takes
+   the packets later as usual.  Lets the kernel move the pointer while a long
+   draw or flush keeps the main loop (and the pump) away. */
+void kernel_ikbd_mouse_preview(int32_t *dx,int32_t *dy)
+{
+    uint8_t i=ikbd_raw_tail,h=ikbd_raw_head;int32_t sx=0,sy=0;
+    while(i!=h){
+        uint8_t b=ikbd_raw_data[i],len=1u,k;
+        if(b>=0xf8u&&b<=0xfbu)len=3u;          /* relative mouse */
+        else if(b==0xf6u)len=8u;               /* status report */
+        else if(b==0xf7u)len=6u;               /* absolute mouse */
+        else if(b==0xfcu)len=7u;               /* time of day */
+        else if(b==0xfeu||b==0xffu)len=2u;     /* joystick */
+        for(k=1u;k<len;++k)if((uint8_t)(i+k)==h)goto done;   /* incomplete */
+        if(len==3u){sx+=(int8_t)ikbd_raw_data[(uint8_t)(i+1u)];sy+=(int8_t)ikbd_raw_data[(uint8_t)(i+2u)];}
+        i=(uint8_t)(i+len);
+    }
+done:
+    *dx=sx;*dy=sy;
+}
 void kernel_user_terminal_reset_modifiers(void){user_shift_state=0;}
 int32_t kernel_spawn_user_async(const char *path,const char *arguments,
                                 const char *working_directory,uint32_t *child_pid);
@@ -211,7 +232,17 @@ int kernel_raw_mouse_event(uint32_t *buttons,int32_t *delta_x,int32_t *delta_y)
     uint32_t type,value;
     if(!buttons||!delta_x||!delta_y||!input||!event||!input->poll||
        !event->pending||!event->receive)return 0;
-    input->poll(0u);
+    /* input->poll() takes ONE byte from the raw IKBD ring.  One poll per call
+       meant a mouse packet (3 bytes) needed several pump rounds, so with a
+       fast host mouse (grabbed Hatari on the i9) the ring filled up, bytes
+       were dropped, and the input module quarantined the mouse until two
+       quiet ticks - the pointer stopped about once a second while moving.
+       Poll until an event is ready or the ring is empty. */
+    {unsigned guard;
+     for(guard=0;guard<48u;++guard){
+         input->poll(0u);
+         if(event->pending(1u)||ikbd_raw_tail==ikbd_raw_head)break;
+     }}
     /* Keep packet order: an edge belongs to its position, never to the end
        of a later motion burst. Repeated held-button packets are not presses. */
     while(event->pending(1u)&&event->receive(1u,&type,&value)){

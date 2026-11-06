@@ -1201,6 +1201,44 @@ void kgfx_cursor_show(int32_t x,int32_t y)
     cursor_is_visible=1;mark_dirty(x,y,cursor_width,cursor_height);
 }
 
+/* Move the pointer from inside long kernel work (a draw batch into a window
+   surface, a big flush): the main loop - which normally moves it - does not
+   run until that work ends, and the pointer stood still for up to ~1 s after
+   a double click (06.11).  At most once per Timer-C tick; the position is the
+   session's plus the packets still queued in the IKBD ring. */
+uint32_t kdbg_ptr_polls,kdbg_ptr_moves;
+void kgfx_pointer_poll(void)
+{
+    extern volatile uint32_t kernel_timer_ticks;
+    extern int ksessions_mouse_x(void);
+    extern int ksessions_mouse_y(void);
+    extern void kernel_ikbd_mouse_preview(int32_t *,int32_t *);
+    extern void kvideo_flush_rows(unsigned,unsigned);
+    static uint32_t last;static uint8_t busy;
+    int32_t x,y,dx,dy;int16_t ox,oy;uint8_t ow,oh,off;
+    uint32_t t=kernel_timer_ticks;
+    if(t==last||busy)return;
+    last=t;
+    if(!cursor_is_visible||!desktop_is_active||!kernel_wm_enabled()||kgame_owns_screen())return;
+    if(!graphics.width||!graphics.height)return;
+    ++kdbg_ptr_polls;
+    kernel_ikbd_mouse_preview(&dx,&dy);
+    x=ksessions_mouse_x()+dx;y=ksessions_mouse_y()+dy;
+    if(x<0)x=0;else if(x>=graphics.width)x=(int32_t)graphics.width-1;
+    if(y<0)y=0;else if(y>=graphics.height)y=(int32_t)graphics.height-1;
+    if(x==cursor_x&&y==cursor_y)return;
+    busy=1;++kdbg_ptr_moves;
+    ox=cursor_x;oy=cursor_y;ow=cursor_width;oh=cursor_height;
+    off=kgfx_offscreen;kgfx_offscreen=1u;      /* keep the batch's dirty list clean */
+    kgfx_cursor_show(x,y);
+    kgfx_offscreen=off;
+    kvideo_damage(ox,oy,ow,oh);
+    kvideo_damage(cursor_x,cursor_y,cursor_width,cursor_height);
+    {int32_t a=oy<cursor_y?oy:cursor_y;
+     int32_t b=(oy+oh>cursor_y+cursor_height)?oy+oh:cursor_y+cursor_height;
+     kvideo_flush_rows((unsigned)a,(unsigned)b);}
+    busy=0;
+}
 void kgfx_cursor_move(int32_t x,int32_t y)
 {if(cursor_is_visible&&cursor_x==x&&cursor_y==y)return;kgfx_cursor_show(x,y);}
 
@@ -1237,6 +1275,7 @@ int kgfx_enter_desktop(void)
     /* Opt-in compositor: from here on a GUI client's draw batches compose as
        windows instead of painting the legacy full-screen desktop. */
     (void)kernel_wm_enable();
+    {extern void kvideo_set_pointer_hook(void (*)(void));kvideo_set_pointer_hook(kgfx_pointer_poll);}
 #endif
     return 1;
 }
@@ -1463,11 +1502,33 @@ static void icon_blit(const surface_t *s,int32_t x,int32_t y,const icon_color_t 
     mrow=ic->mask+(((uint32_t)py0*size)>>3);
     prow=ic->pixels+(uint32_t)py0*size;
     row=(volatile uint8_t *)s->words+(uint32_t)(y+py0)*pitch+(uint32_t)x;
+    /* One mask byte = 8 pixels: transparent bytes are skipped and opaque ones
+       copied without a per-pixel bit test; only the edge bytes of the clip and
+       the icon outline go bit by bit.  The per-pixel loop cost ~25 ms per 48 px
+       icon (measured 06.11: 22 icons = 0.54 s of a My Atari double click). */
+    {int32_t b0=px0>>3,b1=(px1+7)>>3;
+     uint8_t lm=(uint8_t)(0xffu>>(px0&7)),rm=(uint8_t)(0xffu<<((8-(px1&7))&7));
     for(k=py0;k<py1;++k,mrow+=size>>3,prow+=size,row+=pitch){
-        int32_t q;
-        for(q=px0;q<px1;++q)
-            if(mrow[q>>3]&(uint8_t)(0x80u>>(q&7)))row[q]=(uint8_t)(ICON_PAL_BASE+prow[q]);
-    }
+        int32_t b;
+        for(b=b0;b<b1;++b){
+            uint8_t m=mrow[b];
+            const uint8_t *sp;volatile uint8_t *dp;
+            if(b==b0)m&=lm;
+            if(b==b1-1)m&=rm;
+            if(!m)continue;
+            sp=prow+(b<<3);dp=row+(b<<3);
+            if(m==0xffu){
+                dp[0]=(uint8_t)(ICON_PAL_BASE+sp[0]);dp[1]=(uint8_t)(ICON_PAL_BASE+sp[1]);
+                dp[2]=(uint8_t)(ICON_PAL_BASE+sp[2]);dp[3]=(uint8_t)(ICON_PAL_BASE+sp[3]);
+                dp[4]=(uint8_t)(ICON_PAL_BASE+sp[4]);dp[5]=(uint8_t)(ICON_PAL_BASE+sp[5]);
+                dp[6]=(uint8_t)(ICON_PAL_BASE+sp[6]);dp[7]=(uint8_t)(ICON_PAL_BASE+sp[7]);
+            }else{
+                unsigned q;
+                for(q=0;q<8u;++q,m=(uint8_t)(m<<1))
+                    if(m&0x80u)dp[q]=(uint8_t)(ICON_PAL_BASE+sp[q]);
+            }
+        }
+    }}
 }
 void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
 {
@@ -1871,6 +1932,10 @@ static void kgfx_draw_batch_inner(const gui_draw_t *list,uint32_t count)
         if(desktop_backbuffer)kmem_pin((void *)desktop_backbuffer,KMEM_OWNER_KERNEL);
     }
     kgfx_overlay_hide();
+    /* A batch into a window surface (kgfx_offscreen) does not touch the
+       screen, so the pointer stays up - and can be moved by
+       kgfx_pointer_poll() between the items. */
+    if(kgfx_offscreen)visible=0;
     if(visible)kgfx_cursor_hide();
     if(use_backbuffer&&desktop_backbuffer){
         volatile uint16_t *dst=(volatile uint16_t *)desktop_backbuffer;
@@ -1882,6 +1947,7 @@ static void kgfx_draw_batch_inner(const gui_draw_t *list,uint32_t count)
         gui_draw_t c;uint32_t j;
         extern uint32_t kernel_user_hires_clock(void);
         uint32_t kt0=kernel_user_hires_clock();
+        if(kgfx_offscreen)kgfx_pointer_poll();
         for(j=0;j<sizeof(c);j++)((volatile uint8_t *)&c)[j]=((const uint8_t *)&list[i])[j];
         c.text[31]=0;
         switch(c.kind){

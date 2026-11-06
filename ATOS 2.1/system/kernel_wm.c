@@ -3460,8 +3460,25 @@ uint8_t *kernel_wm_app_surface(uint32_t pid,uint16_t handle)
         if(!app_surface[slot]){app_surface_used[slot]=0u;return 0;}
         app_surface_bytes[slot]=wm_surface_bytes();
     }
-    /* Compute the size once, not once per byte (480001 calls at 800x600). */
-    chunky_span(app_surface[slot],wm_surface_bytes(),0u);
+    /* Compute the size once, not once per byte (480001 calls at 800x600).
+       A window with a declared rectangle only ever shows its top-left
+       w x max(h, document height) corner of the screen-sized buffer, so only
+       that part is cleared: the whole 800x600 buffer cost ~0.2 s of every
+       window open (measured 06.11, My Atari 556x380). */
+    {int16_t qx,qy;uint16_t qw,qh;
+     if(wm_bpp==8u&&wm_surface_pitch&&wm_window_rect(pid,handle,&qx,&qy,&qw,&qh)){
+         uint32_t rows=qh,cols=qw;unsigned qs=wm_window_slot(pid,handle);
+         if(qs<WM_APP_WINDOWS&&wm_window_req[qs].content_set&&wm_window_req[qs].content_h>rows)
+             rows=wm_window_req[qs].content_h;
+         if(rows>wm_surface_h)rows=wm_surface_h;
+         if(cols>wm_surface_pitch)cols=wm_surface_pitch;
+         {extern void kgfx_pointer_poll(void);uint32_t r0;
+          for(r0=0;r0<rows;r0+=32u){
+              uint32_t nr=rows-r0<32u?rows-r0:32u;
+              chunky_fill(app_surface[slot]+r0*wm_surface_pitch,wm_surface_pitch,cols,nr,0u);
+              kgfx_pointer_poll();
+          }}
+     }else chunky_span(app_surface[slot],wm_surface_bytes(),0u);}
     /* Register the application's window next to the console window.  The TOS
        persona opens a window even without the desktop canvas, so a declared
        rect (kernel_wm_set_window) must register too. */
@@ -3594,8 +3611,15 @@ void kernel_wm_set_content(uint32_t pid,uint16_t handle,uint16_t content_h)
            (a aplikacje wolaja je po kazdym paint) uszkadzalo CALA ramke okna:
            pomiar SYSINFO 600x470 - +282 000 px na jedno odswiezenie, mimo ze
            wysokosc zawartosci sie nie zmienila. */
+        int sb_before=sb_visible(i),moved=0;
         if(wm.win[i].content_h!=content_h){wm.win[i].content_h=content_h;changed=1;}
-        if(wm.win[i].src_y>(int16_t)sb_range(i)){wm.win[i].src_y=(int16_t)sb_range(i);changed=1;}
+        if(wm.win[i].src_y>(int16_t)sb_range(i)){wm.win[i].src_y=(int16_t)sb_range(i);changed=1;moved=1;}
+        /* A new height that leaves the scroll bar hidden before AND after
+           changes no pixel: the content did not move.  My Atari declares its
+           list height right after its first paint, and the full-frame damage
+           made the compositor copy and flush the whole new window a second
+           time (~0.2-0.45 s per open, measured 06.11). */
+        if(changed&&!moved&&!sb_before&&!sb_visible(i))changed=0;
         if(changed)wm_damage_add(&wm,wm.win[i].frame);
         return;}
 }

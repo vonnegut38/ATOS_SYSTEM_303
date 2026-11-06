@@ -335,6 +335,22 @@ kernel_timer_c:
     beq.s 6f
     jmp world_timer_c             /* absolute: world_jump.S is far away */
 6:
+    /* Diagnostics: PC sampler (kdbg_pcprof_on != 0).  8 bytes per sample:
+       interrupted PC, SR, low word of kernel_timer_ticks. */
+    tst.b kdbg_pcprof_on
+    beq.s 61f
+    movem.l %d0/%a0,-(%sp)
+    move.l kdbg_pcprof_n,%d0
+    cmp.l #2048,%d0
+    bcc.s 62f
+    lea kdbg_pcprof,%a0
+    lsl.l #3,%d0
+    move.l 8+2(%sp),0(%a0,%d0.l)
+    move.w 8(%sp),4(%a0,%d0.l)
+    move.w kernel_timer_ticks+2,6(%a0,%d0.l)
+    addq.l #1,kdbg_pcprof_n
+62: movem.l (%sp)+,%d0/%a0
+61:
 #if CONFIG_TOS
     /* The compatibility guest currently shares USP/SSP. Do not put the ISR
        register save and C call frames under its SP: packers keep a small
@@ -835,6 +851,13 @@ kernel_dispatch_active_user:
     .globl kernel_timer_ticks
 kernel_timer_ticks:
     .space 4
+    .globl kdbg_pcprof_on,kdbg_pcprof_n,kdbg_pcprof
+kdbg_pcprof_n:
+    .space 4
+kdbg_pcprof_on:
+    .space 2
+kdbg_pcprof:
+    .space 2048*8
 kernel_user_saved_sp:
     .space 16
 kernel_user_saved_depth:

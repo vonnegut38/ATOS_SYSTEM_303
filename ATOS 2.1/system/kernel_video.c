@@ -278,60 +278,12 @@ static void vbench(void)
     t=kernel_user_hires_clock();for(i=0;i<8192u;++i)c[i]=sh[i];kdbg_vbench[2]=kernel_user_hires_clock()-t;
     kdbg_vbench[3]=acc;
 }
-static void kvideo_flush_inner(void)
+/* One damaged scanline of the 8 bpp / mono word path: compare the front
+   buffer with the shadow and write the changed words to the card. */
+static void flush_row(unsigned y)
 {
- unsigned y,x;const volatile uint16_t *src=(const volatile uint16_t *)front;
+ unsigned x;const volatile uint16_t *src=(const volatile uint16_t *)front;
  uint16_t maxw=row_words();
- ++kvideo_dbg_calls;++kdbg_flush_calls;
- if(flush_gate&&flush_gate()){flush_gated=1u;return;}
- if(flush_gated){flush_gated=0;full=1;}
- if(!card||!front||!shadow||!row_span_lo||(!full&&!pending))return;
- /* The boot console draws straight into VRAM. Reading the aperture back
-    into itself costs a full bus scan without presenting anything new.
-    A later front-buffer switch sets full=1 and rebuilds the shadow. */
- if(front==card){full=0;pending=0;damage_clear_rows();return;}
- /* Tryb 4 bpp PLANARNY (VOFA_MODE_640_4): front jest obrazem 8 bpp chunky,
-    a karta oczekuje czterech planow - 4 bajty na grupe 8 pikseli, bit 7-(x&7),
-    piksel = b0 | b1<<1 | b2<<2 | b3<<3.  Uklad jest WSPOLNY z modelem karty
-    w Hatari (src/vofa.c) i tabelami sterownika (seq4/gdc4/attr4).
-    Konwertujemy wylacznie uszkodzone wiersze.  Shadow jest w jednostkach
-    slow, wiec w tym trybie go nie porownujemy - i tak zapisujemy caly wiersz. */
- /* Tryb 16 bpp HICOLOR: front jest 8 bpp chunky, a karta oczekuje 5:6:5
-    pakowanego po 2 bajty.  Kolor bierze sie z TABELI palety systemowej, bo
-    w tym trybie DAC karty nie jest uzywany.  Uklad wspolny z modelem w Hatari
-    (src/vofa.c) i tabelami sterownika (gdc16[6] = 0x08). */
- if(mode_packed16){
-  const uint8_t *src8=(const uint8_t *)front;
-  uint16_t row_bytes=(uint16_t)((uint32_t)mode_w*2u);
-  unsigned ry;
-  for(ry=0;ry<mode_h;++ry){
-   if(!full&&row_span_n[ry]==0u)continue;
-   if(kgfx_present_packed16((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)row_bytes,
-                            row_bytes,src8+(uint32_t)ry*(uint32_t)mode_w,mode_w,
-                            pal565,mode_w,1u)!=0)break;
-  }
-  full=0;pending=0;damage_clear_rows();
-  return;
- }
- if(mode_planar4){
-  const uint8_t *src8=(const uint8_t *)front;
-  uint16_t row_bytes=(uint16_t)(((mode_w+7u)/8u)*4u);
-  unsigned ry;
-  for(ry=0;ry<mode_h;++ry){
-   if(!full&&row_span_n[ry]==0u)continue;
-   if(map16_dirty)rebuild_map16();
-   if(kgfx_present_planar4((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)row_bytes,
-                           row_bytes,src8+(uint32_t)ry*(uint32_t)mode_w,mode_w,
-                           map16,mode_w,1u)!=0)break;
-  }
-  full=0;pending=0;damage_clear_rows();
-  return;
- }
- ++kvideo_dbg_copies;
- {static uint8_t benched;if(!benched&&!full&&mode_w>=800u){benched=1u;vbench();}}
- {unsigned y0=full?0u:row_min,y1=full?mode_h:row_max;
-  if(y0>=y1){full=0;pending=0;return;}
-  for(y=y0;y<y1;y++){
    /* Step over every DISJOINT damaged range of this row.  A full repaint is
       just one range covering the whole scanline. */
    uint8_t k,n=full?1u:row_span_n[y];
@@ -403,6 +355,77 @@ static void kvideo_flush_inner(void)
    }
    }
    row_span_n[y]=0;
+}
+/* Flush rows [y0,y1) now (only the damaged ones).  Used by the pointer hook,
+   from inside a long flush or a draw batch. */
+void kvideo_flush_rows(unsigned y0,unsigned y1)
+{
+ unsigned y;
+ if(!card||!front||!shadow||!row_span_lo||front==card||mode_packed16||mode_planar4)return;
+ if(flush_gate&&flush_gate())return;
+ if(y1>mode_h)y1=mode_h;
+ for(y=y0;y<y1;++y)if(full||row_span_n[y])flush_row(y);
+}
+static void (*pointer_hook)(void);
+void kvideo_set_pointer_hook(void (*hook)(void)){pointer_hook=hook;}
+static void kvideo_flush_inner(void)
+{
+ unsigned y;
+ ++kvideo_dbg_calls;++kdbg_flush_calls;
+ if(flush_gate&&flush_gate()){flush_gated=1u;return;}
+ if(flush_gated){flush_gated=0;full=1;}
+ if(!card||!front||!shadow||!row_span_lo||(!full&&!pending))return;
+ /* The boot console draws straight into VRAM. Reading the aperture back
+    into itself costs a full bus scan without presenting anything new.
+    A later front-buffer switch sets full=1 and rebuilds the shadow. */
+ if(front==card){full=0;pending=0;damage_clear_rows();return;}
+ /* Tryb 4 bpp PLANARNY (VOFA_MODE_640_4): front jest obrazem 8 bpp chunky,
+    a karta oczekuje czterech planow - 4 bajty na grupe 8 pikseli, bit 7-(x&7),
+    piksel = b0 | b1<<1 | b2<<2 | b3<<3.  Uklad jest WSPOLNY z modelem karty
+    w Hatari (src/vofa.c) i tabelami sterownika (seq4/gdc4/attr4).
+    Konwertujemy wylacznie uszkodzone wiersze.  Shadow jest w jednostkach
+    slow, wiec w tym trybie go nie porownujemy - i tak zapisujemy caly wiersz. */
+ /* Tryb 16 bpp HICOLOR: front jest 8 bpp chunky, a karta oczekuje 5:6:5
+    pakowanego po 2 bajty.  Kolor bierze sie z TABELI palety systemowej, bo
+    w tym trybie DAC karty nie jest uzywany.  Uklad wspolny z modelem w Hatari
+    (src/vofa.c) i tabelami sterownika (gdc16[6] = 0x08). */
+ if(mode_packed16){
+  const uint8_t *src8=(const uint8_t *)front;
+  uint16_t row_bytes=(uint16_t)((uint32_t)mode_w*2u);
+  unsigned ry;
+  for(ry=0;ry<mode_h;++ry){
+   if(!full&&row_span_n[ry]==0u)continue;
+   if(kgfx_present_packed16((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)row_bytes,
+                            row_bytes,src8+(uint32_t)ry*(uint32_t)mode_w,mode_w,
+                            pal565,mode_w,1u)!=0)break;
+  }
+  full=0;pending=0;damage_clear_rows();
+  return;
+ }
+ if(mode_planar4){
+  const uint8_t *src8=(const uint8_t *)front;
+  uint16_t row_bytes=(uint16_t)(((mode_w+7u)/8u)*4u);
+  unsigned ry;
+  for(ry=0;ry<mode_h;++ry){
+   if(!full&&row_span_n[ry]==0u)continue;
+   if(map16_dirty)rebuild_map16();
+   if(kgfx_present_planar4((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)row_bytes,
+                           row_bytes,src8+(uint32_t)ry*(uint32_t)mode_w,mode_w,
+                           map16,mode_w,1u)!=0)break;
+  }
+  full=0;pending=0;damage_clear_rows();
+  return;
+ }
+ ++kvideo_dbg_copies;
+ {static uint8_t benched;if(!benched&&!full&&mode_w>=800u){benched=1u;vbench();}}
+ {unsigned y0=full?0u:row_min,y1=full?mode_h:row_max;
+  if(y0>=y1){full=0;pending=0;return;}
+  for(y=y0;y<y1;y++){
+   flush_row(y);
+   /* Keep the pointer alive through a long flush (a new window is ~130K
+      words, 0.2-0.5 s): every 32 rows the hook may move it and flush its
+      rows at once. */
+   if((y&31u)==31u&&pointer_hook)pointer_hook();
   }}
  row_min=mode_h;row_max=0;
  full=0;pending=0;
