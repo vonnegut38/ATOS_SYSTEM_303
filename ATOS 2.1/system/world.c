@@ -1345,6 +1345,12 @@ int32_t world_request_run(const char *atos_path)
     world_mailbox_t *mb = WORLD_MAILBOX_T;
     uint32_t i, cut = 0, n;
 
+    /* "C:\..." is the boot volume (same as "\..."); any other drive letter
+       (Z: = host folder) is kept and the TOS world reads it through the
+       kfat_* routing.  Exclusive full-screen mode boots a RAM-TOS that only
+       sees the real disk, so a program elsewhere runs in the window. */
+    if (atos_path && (atos_path[0] == 'C' || atos_path[0] == 'c') && atos_path[1] == ':' && atos_path[2] == '\\')
+        atos_path += 2;
     if (atos_path && atos_path[0] == '\\' && world_wants_fullscreen(atos_path)) {
         extern int32_t st_excl_start(uint32_t, const char *);
         char prg[120];
@@ -1364,7 +1370,8 @@ int32_t world_request_run(const char *atos_path)
     }
     for (i = 0; atos_path[i]; ++i)
         if (atos_path[i] == '\\') cut = i;
-    if (atos_path[0] != '\\' || cut >= sizeof world_fs_root || i - cut > 13u)
+    if (!(atos_path[0] == '\\' || (atos_path[1] == ':' && atos_path[2] == '\\')) ||
+        cut >= sizeof world_fs_root || i - cut > 13u)
         return -0x2b0;
     /* sandbox: the program's folder becomes drive H: */
     for (i = 0; i < cut; ++i) world_fs_root[i] = atos_path[i];
