@@ -1,0 +1,31 @@
+--- atari-030-port/hatari-src/src/sdl/gui_event.c.przed-mysz-20261106	2026-11-06 10:17:58.152240630 +0000
++++ atari-030-port/hatari-src/src/sdl/gui_event.c	2026-11-06 10:18:08.031219977 +0000
+@@ -184,7 +184,28 @@
+ 			break;
+ 
+ 		 case SDL_MOUSEMOTION:               /* Read/Update internal mouse position */
++#if ENABLE_SDL3
++		 {
++			/* SDL3 reports motion in (fractional) points.  Passing the
++			 * float straight to the int parameter truncated every event:
++			 * slow movements were lost and fast ones lost their fraction,
++			 * so the Atari pointer stalled and then jumped (seen with a
++			 * high-rate mouse on the Intel MacBook Pro).  Keep the
++			 * remainder for the next event. */
++			static float frac_x, frac_y;
++			int idx, idy;
++			frac_x += event.motion.xrel;
++			frac_y += event.motion.yrel;
++			idx = (int)frac_x;
++			idy = (int)frac_y;
++			frac_x -= idx;
++			frac_y -= idy;
++			if (idx || idy)
++				GuiEvent_HandleMouseMotion(idx, idy);
++		 }
++#else
+ 			GuiEvent_HandleMouseMotion(event.motion.xrel, event.motion.yrel);
++#endif
+ 			bContinueProcessing = true;
+ 			break;
+ 
