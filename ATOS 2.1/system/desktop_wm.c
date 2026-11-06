@@ -162,7 +162,12 @@ static int32_t gfx_pid,gui_pid;
 static gui_draw_t *list;
 static unsigned n;
 
-static uint8_t menu_open,menu_which,menu_sel,run_mode,quit,prev_left,prev_right;
+/* NEAR: zero-initialised variables placed in front of .app_policy with the
+   fb_* group (linker/app-sys.ld), because code early in the 32 KB image could
+   no longer reach the .bss tail PC-relatively. */
+#define NEAR(n) __attribute__((section(".bss.fb_near_" #n)))
+static uint8_t menu_which NEAR(menu_which);
+static uint8_t menu_open,menu_sel,run_mode,quit,prev_left,prev_right;
 static char run_buf[40];
 static unsigned run_len;
 static char status[40];
@@ -249,10 +254,10 @@ static int side_row_h(void)
     int h=(int)icon_px+4;
     return h<SIDE_ROW_MIN?SIDE_ROW_MIN:h;
 }  /* bok rysowanej ikony (z jadra) */
-static uint8_t grid_mode=0u;                 /* 0 COMPACT (domyslnie), 1 NORMAL, 2 WIDE */
+static uint8_t grid_mode NEAR(grid_mode);                 /* 0 COMPACT (domyslnie), 1 NORMAL, 2 WIDE */
 static const uint8_t grid_gap_px[3]={0u,8u,24u};
 static int16_t cell_w=(GUI_ICON_COLOR_SIZE+52),cell_h=(GUI_ICON_COLOR_SIZE+20);
-static int16_t cell_left_px;                 /* ikona wysrodkowana w komorce */
+static int16_t cell_left_px NEAR(cell_left_px);                 /* ikona wysrodkowana w komorce */
 #define CELL_W cell_w
 #define CELL_H cell_h
 #define CELL_LEFT cell_left_px
@@ -284,7 +289,7 @@ static uint32_t dbl_tick;
 static int hover_icon=-1;      /* icon under the mouse (colour hover state) */
 
 /* ---- right-click context menu -------------------------------------------- */
-#define CTX_MAX 6u
+#define CTX_MAX 8u
 #define CTX_W 168
 #define CTX_ROW 18
 static uint8_t ctx_open;
@@ -293,6 +298,8 @@ static int ctx_sel,ctx_items,ctx_icon;   /* ctx_icon = -1 desktop, >=0 icon */
 static uint8_t ctx_what;                 /* 0 desktop, 1 icon, 2 file row */
 static int ctx_file_row;                 /* file window row (ctx_what==2) */
 static const char *ctx_label[CTX_MAX];
+static uint8_t ctx_arch;                 /* file row is an archive: 2 UNPACK items */
+static char ctx_unp[24];                 /* "UNPACK TO NAME\\" */
 
 /* ---- clipboard (COPY / PASTE) -------------------------------------------- */
 static char clip_src[64];                /* full source path */
@@ -1608,7 +1615,7 @@ static void fileops(const char *cmd,const char *path)
 {
     gui_spawn_t sp;unsigned k=0;
     zero(&sp,sizeof(sp));
-    copytext(sp.path,"\\SYSTEM\\APP\\FILEOPS.APP",sizeof(sp.path));
+    copytext(sp.path,cmd[0]=='/'?"\\SYSTEM\\APP\\UNPACK.APP":"\\SYSTEM\\APP\\FILEOPS.APP",sizeof(sp.path));
     copytext(sp.args,cmd,sizeof(sp.args));
     if(path&&path[0]){while(sp.args[k])++k;sp.args[k++]=' ';copytext(sp.args+k,path,sizeof(sp.args)-k);}
     if(gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0)<0)show_notice("RUN FAILED");
@@ -1637,7 +1644,10 @@ static void ctx_activate(void)
         else if(ctx_sel==2)ctx_delete();                     /* delete */
         else if(ctx_sel==3)icp_open_it(ctx_icon,-1);            /* icon change */
     }else if(ctx_what==2u){
-        if(ctx_sel==0&&ctx_file_row>0)fb_activate(ctx_file_row);      /* open */
+        int unp=0;
+        if(ctx_arch){if(ctx_sel==1||ctx_sel==2)unp=ctx_sel;else if(ctx_sel>2)ctx_sel-=2;}
+        if(unp){char p[64];fb_full_path(p,ctx_file_row);fileops(unp==1?"/T":"/H",p);}
+        else if(ctx_sel==0&&ctx_file_row>0)fb_activate(ctx_file_row);      /* open */
         else if(ctx_sel==1)ctx_info();                       /* info */
         else if(ctx_sel==2)ctx_copy();                       /* copy */
         else if(ctx_sel==3)ctx_delete();                     /* delete */
@@ -1646,10 +1656,24 @@ static void ctx_activate(void)
     ctx_open=0;
     paint();
 }
+/* Archive extensions (the kernel's "open with" list): the file context
+   menu offers UNPACK TO NAME\ and UNPACK HERE for them. */
+static int fb_is_archive(const char *n)
+{
+    static const char ext[]="ZIPLZHLHAARCZOOMSATARTGZGZ ST RAR";
+    const char *d=0;unsigned i,k;
+    for(;*n;++n)if(*n=='.')d=n+1;
+    if(!d)return 0;
+    for(i=0;i<33u;i+=3u){
+        for(k=0;k<3u&&ext[i+k]!=' '&&(char)(d[k]&~0x20)==ext[i+k];++k){}
+        if((k==3u||ext[i+k]==' ')&&!d[k])return 1;
+    }
+    return 0;
+}
 static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
 {
     unsigned k=0;
-    ctx_what=what;ctx_icon=icon;ctx_file_row=file_row;
+    ctx_what=what;ctx_icon=icon;ctx_file_row=file_row;ctx_arch=0;
     if(what==0u){
         ctx_label[k++]="REFRESH";
         ctx_label[k++]="ARRANGE ICONS";
@@ -1661,7 +1685,17 @@ static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
         ctx_label[k++]="DELETE";
         ctx_label[k++]="ICON CHANGE";
     }else{
+        const dir_ent_t *e=file_row>0&&file_row<=(int)fb_count?&fb_all[fb_page*FB_ROWS+(unsigned)(file_row-1)]:0;
         ctx_label[k++]="OPEN";
+        ctx_arch=(uint8_t)(e&&!(e->attributes&FB_ATTR_DIR)&&fb_is_archive(e->name));
+        if(ctx_arch){
+            unsigned j=0,q=0;const char *t="UNPACK TO ";
+            while(t[q])ctx_unp[j++]=t[q++];
+            for(q=0;e->name[q]&&e->name[q]!='.'&&q<8u;++q)ctx_unp[j++]=e->name[q];
+            ctx_unp[j++]='\\';ctx_unp[j]=0;
+            ctx_label[k++]=ctx_unp;
+            ctx_label[k++]="UNPACK HERE";
+        }
         ctx_label[k++]="INFO";
         ctx_label[k++]="COPY";
         ctx_label[k++]="DELETE";

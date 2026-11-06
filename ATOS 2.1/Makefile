@@ -1643,7 +1643,7 @@ UNPACK_OBJS = build/system/unpack/unpack.o build/system/unpack/up_util.o build/s
 	build/system/unpack/up_zip.o build/system/unpack/up_lzh.o build/system/unpack/up_arc.o build/system/unpack/up_msa.o
 build/system/unpack/%.o: system/unpack/%.c system/unpack/up.h include/gui_app.h include/app_abi.h
 	@mkdir -p build/system/unpack
-	$(CC) $(GUI_APP_CFLAGS) -Isystem/unpack $(if $(filter unpack.c,$(notdir $<)),,-O2) -c $< -o $@
+	$(CC) $(GUI_APP_CFLAGS) -Isystem/unpack $(if $(filter up_inflate.c up_lzh.c up_util.c,$(notdir $<)),-O2,) -c $< -o $@
 build/system/unpack/runtime.o: system/gui_app_runtime.S
 	@mkdir -p build/system/unpack
 	$(CC) $(ASFLAGS) -DAPP_STACK=16384 -c $< -o $@

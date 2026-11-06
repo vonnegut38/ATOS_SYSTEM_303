@@ -46,6 +46,7 @@ static unsigned field_len, field_on;
 static const char *btn[3];                 /* left to right, 0 = none */
 static void (*btn_fn[3])(void);
 static int type;
+static char quick;                        /* 'T', 'H' or 0 = ask */
 static uint8_t *arc; static uint32_t arc_size;
 
 /* ---- arena allocator: ONE kernel block (a process may hold only eight) ------- */
@@ -541,6 +542,12 @@ int app_main(void)
     zero(args, sizeof args);
     (void)gui_call(ATOS_CALL_ARGS, sizeof(args) - 1, 0, args, 0);
     for (i = 0; args[i] == ' '; ++i) {}
+    /* "/T path": straight into a new folder named after the archive,
+       "/H path": straight next to it (desktop context menu) */
+    if (args[i] == '/' && (args[i + 1] == 'T' || args[i + 1] == 'H')) {
+        quick = args[i + 1];
+        for (i += 2; args[i] == ' '; ++i) {}
+    }
     copytext(arcpath, args + i, sizeof arcpath);
     for (i = slen(arcpath); i && arcpath[i - 1u] == ' '; --i) arcpath[i - 1u] = 0;
     for (i = 0; arcpath[i]; ++i) if (arcpath[i] == '\\' || arcpath[i] == ':') cut = i;
@@ -569,7 +576,13 @@ int app_main(void)
 #ifdef UP_RAR_ONLY
             if (type != UP_RAR) type = UP_UNKNOWN;
 #else
-            if (type == UP_RAR) { say(1, "RAR ARCHIVE: OPEN IT WITH UNRAR.APP.", 0); buttons(0, 0, 0, 0, "CLOSE", cancel); type = -1; }
+            if (type == UP_RAR) {           /* hand over to UNRAR.APP, same arguments */
+                gui_spawn_t sp; zero(&sp, sizeof sp);
+                copytext(sp.path, "\\SYSTEM\\APP\\UNRAR.APP", sizeof sp.path);
+                copytext(sp.args, args, sizeof sp.args);
+                (void)gui_call(ATOS_CALL_SPAWN_ASYNC, 0, 0, &sp, 0);
+                quit = 1; type = -1;
+            }
 #endif
             if (type == UP_UNKNOWN) { say(1, "NOT AN ARCHIVE THIS PROGRAM KNOWS.", 0); buttons(0, 0, 0, 0, "CLOSE", cancel); }
             else if (type > 0) {
@@ -579,7 +592,19 @@ int app_main(void)
                 say(2, "", 0);
                 c_total = c_files;
                 if (r < 0 && !c_files) { say(1, "THE ARCHIVE IS DAMAGED.", 0); buttons(0, 0, 0, 0, "CLOSE", cancel); }
-                else ask();
+                else {
+                    ask();
+                    if (quick == 'H') here();
+                    else if (quick == 'T') {        /* the field without the one-folder shortcut */
+                        char t[13]; unsigned k, l = slen(arcbase);
+                        for (k = 0; k < l && arcbase[k] != '.'; ++k) {}
+                        make83(t, arcbase, k);
+                        copytext(field, arcdir, sizeof field);
+                        if (slen(field) && field[slen(field) - 1u] != '\\') scat(field, "\\", sizeof field);
+                        scat(field, t, sizeof field); field_len = slen(field);
+                        start_check();
+                    }
+                }
             }
         }
     }

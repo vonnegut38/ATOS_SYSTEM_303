@@ -8,7 +8,7 @@ shutil.copy(A + "/ATOS.img", IMG)
 print(subprocess.run(["python3", P + "/tools/install_boot_sys.py", IMG, P + "/build/system/KERNEL.SYS"], capture_output=True, text=True).stdout[-300:])
 print(subprocess.run(["python3", P + "/tools/img_put.py", IMG, "\\SYSTEM\\APP\\DESKTOP.APP", P + "/build/system/DESKTOP.APP"], capture_output=True, text=True).stdout[-120:])
 os.makedirs(W + "/upapps", exist_ok=True)
-for app in ("UNPACK", "UNRAR"): shutil.copy(P + "/build/system/%s.APP" % app, W + "/upapps/%s.APP" % app)
+for app in ("UNPACK", "UNRAR", "DESKTOP"): shutil.copy(P + "/build/system/%s.APP" % app, W + "/upapps/%s.APP" % app)
 r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\SYSTEM\\APP", W + "/upapps"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\USERS\\ARCH", W + "/uparch"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 sym = {}
@@ -64,6 +64,7 @@ steps = json.load(open(W + "/upsteps.json")) if os.path.exists(W + "/upsteps.jso
 for st in steps:
     if st[0] == "dbl": dbl(st[1], st[2])
     elif st[0] == "clk": ev(st[1], st[2], 0); time.sleep(0.3); ev(st[1], st[2], 1); ev(st[1], st[2], 0)
+    elif st[0] == "rclk": ev(st[1], st[2], 0); time.sleep(0.3); ev(st[1], st[2], 2); ev(st[1], st[2], 0)
     elif st[0] == "sleep": time.sleep(st[1])
     elif st[0] == "shot": shot(st[1], 1)
     elif st[0] == "key": c("hatari-event keypress %s" % st[1], 0.3)
