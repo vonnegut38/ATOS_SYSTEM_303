@@ -65,6 +65,33 @@ void kernel_fault_report(void (*puts)(const char *),void (*put_u32)(uint32_t))
 }
 #define USER_FILE_HANDLES 4u
 #define USER_MEMORY_BLOCKS 8u
+/* "Open with": an archive or floppy image started like a program opens the
+   unpacker with its path as the argument (the desktop starts every file it
+   is asked to open; its 32 KB image has no room for an extension table). */
+static int open_with(char *path,char *arguments)
+{
+    static const char ext[]="ZIPLZHLHAARCZOOMSATARTGZGZ ST RAR";
+    const char *dot=0;unsigned i,k;
+    for(i=0;path[i]&&i<64u;++i){if(path[i]=='.')dot=&path[i+1];else if(path[i]=='\\')dot=0;}
+    if(!dot)return 0;
+    for(i=0;i+3u<=sizeof ext-1u;i+=3u){
+        for(k=0;k<3u;++k){
+            char c=dot[k],w=ext[i+k];
+            if(c>='a'&&c<='z')c=(char)(c-32);
+            if(w==' '){if(c)k=9u;break;}
+            if(c!=w){k=9u;break;}
+        }
+        if(k<9u&&(k<3u||!dot[3])){
+            const char *h=(i==30u)?"\\SYSTEM\\APP\\UNRAR.APP":"\\SYSTEM\\APP\\UNPACK.APP";
+            for(k=0;k<63u&&path[k];++k)arguments[k]=path[k];
+            arguments[k]=0;
+            for(k=0;h[k];++k)path[k]=h[k];
+            path[k]=0;
+            return 1;
+        }
+    }
+    return 0;
+}
 #define USER_MEMORY_QUOTA (1024u*1024u)
 /* Fast (TT/ALT) RAM is a separate budget: a request that PREFERS it may grow to
    USER_MEMORY_QUOTA_TT per process, but only when the block really lands in
@@ -2463,6 +2490,7 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         if(!user_range(request,sizeof(*request))||!user_write_aligned(request,sizeof(*request),2u)||!user_path(request->path,path)||!user_string(request->arguments,64u)){user_syscall_result=-0x390;return 0;}
         for(j=0;j<63u&&request->arguments[j];++j)arguments[j]=request->arguments[j];
         arguments[j]='\0';
+        (void)open_with(path,arguments);
         spawn=kernel_spawn_user_async(path,arguments,user_working_directory,&pid);
         if(spawn<0){user_syscall_result=spawn;return 0;}
         request->pid=pid;request->status=0;user_syscall_result=0;return 0;}

@@ -99,7 +99,7 @@ all: build/bios_mste.bin build/bios_mste_hi.bin build/bios_mste_lo.bin build/ato
 all: build/system/IPCTEST.APP
 all: build/system/SVCTEST.APP
 all: build/system/INIT.APP
-all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/GFX.APP build/system/GFXTEST.APP build/system/SURFTEST.APP build/system/GUI.APP build/system/GUITEST.APP build/system/GUIKEY.APP build/system/GUISTRM.APP build/system/GUIMOD.APP build/system/GUIMOUSE.APP build/system/DESKTOP.APP
+all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/UNPACK.APP build/system/UNRAR.APP build/system/GFX.APP build/system/GFXTEST.APP build/system/SURFTEST.APP build/system/GUI.APP build/system/GUITEST.APP build/system/GUIKEY.APP build/system/GUISTRM.APP build/system/GUIMOD.APP build/system/GUIMOUSE.APP build/system/DESKTOP.APP
 all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
 all: build/system/VOFA.SYS
@@ -1633,6 +1633,49 @@ build/system/fileops.o: system/fileops.c include/gui_app.h include/app_abi.h
 build/system/FILEOPS.APP: build/system/gui_app_runtime.o build/system/fileops.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
 	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/fileops.elf $(filter %.o,$^) -lgcc
 	$(OBJCOPY) -O binary build/system/fileops.elf $@
+	python3 tools/patch_boot_checksum.py $@
+# ---- UNPACK.APP / UNRAR.APP: archives (system/unpack) ----------------------
+# UNPACK.APP is an ordinary -mpcrel application.  UNRAR.APP (dmc_unrar, GPL v2+)
+# is far bigger than the 32 KB a -mpcrel 68000 program can address, so it is
+# linked at 0 without -mpcrel and relocates itself (unrar_runtime.S): two link
+# passes, tools/mk_reloc.py lists the 32-bit absolute words between them.
+UNPACK_OBJS = build/system/unpack/unpack.o build/system/unpack/up_util.o build/system/unpack/up_inflate.o \
+	build/system/unpack/up_zip.o build/system/unpack/up_lzh.o build/system/unpack/up_arc.o build/system/unpack/up_msa.o
+build/system/unpack/%.o: system/unpack/%.c system/unpack/up.h include/gui_app.h include/app_abi.h
+	@mkdir -p build/system/unpack
+	$(CC) $(GUI_APP_CFLAGS) -Isystem/unpack $(if $(filter unpack.c,$(notdir $<)),,-O2) -c $< -o $@
+build/system/unpack/runtime.o: system/gui_app_runtime.S
+	@mkdir -p build/system/unpack
+	$(CC) $(ASFLAGS) -DAPP_STACK=16384 -c $< -o $@
+build/system/UNPACK.APP: build/system/unpack/runtime.o $(UNPACK_OBJS) build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/unpack.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/unpack.elf $@
+	python3 tools/patch_boot_checksum.py $@
+UNRAR_CFLAGS = $(CFLAGS) -ffunction-sections -fdata-sections -fno-jump-tables -Isystem/unpack -Isystem/unpack/fakelibc -DUP_RAR_ONLY
+UNRAR_OBJS = build/system/unrar/runtime.o build/system/unrar/unpack.o build/system/unrar/up_util.o build/system/unrar/up_msa.o \
+	build/system/unrar/up_rar.o build/system/unrar/dmc_unrar.o build/system/unrar/mini_libc.o build/system/unrar/app_math.o
+build/system/unrar/dmc_unrar.o: system/unpack/dmc_unrar.c system/unpack/dmc_cfg.h
+	@mkdir -p build/system/unrar
+	$(CC) $(UNRAR_CFLAGS) -O2 -w -include system/unpack/dmc_cfg.h -c $< -o $@
+build/system/unrar/app_math.o: system/app_math.c
+	@mkdir -p build/system/unrar
+	$(CC) $(UNRAR_CFLAGS) -c $< -o $@
+build/system/unrar/%.o: system/unpack/%.c system/unpack/up.h system/unpack/dmc_cfg.h include/gui_app.h include/app_abi.h
+	@mkdir -p build/system/unrar
+	$(CC) $(UNRAR_CFLAGS) $(if $(filter unpack.c,$(notdir $<)),,-O2) -c $< -o $@
+build/system/unrar/runtime.o: system/unpack/unrar_runtime.S
+	@mkdir -p build/system/unrar
+	$(CC) $(ASFLAGS) -DAPP_STACK=32768 -c $< -o $@
+build/system/UNRAR.APP: $(UNRAR_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py
+	printf '    .section .reloc_table,"a"\n    .long 0\n' > build/system/unrar/reloc0.S
+	$(CC) $(ASFLAGS) -c build/system/unrar/reloc0.S -o build/system/unrar/reloc0.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/unrar1.elf $(UNRAR_OBJS) build/system/unrar/reloc0.o -lgcc
+	python3 tools/mk_reloc.py build/system/unrar1.elf build/system/unrar/reloc.S
+	$(CC) $(ASFLAGS) -c build/system/unrar/reloc.S -o build/system/unrar/reloc.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/unrar.elf $(UNRAR_OBJS) build/system/unrar/reloc.o -lgcc
+	python3 tools/mk_reloc.py build/system/unrar.elf build/system/unrar/reloc2.S
+	cmp build/system/unrar/reloc.S build/system/unrar/reloc2.S
+	$(OBJCOPY) -O binary build/system/unrar.elf $@
 	python3 tools/patch_boot_checksum.py $@
 build/system/settings_app.o: system/settings_app.c include/gui_app.h include/settings_config.h include/atos_display.h
 	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@

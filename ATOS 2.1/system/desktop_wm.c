@@ -1277,26 +1277,6 @@ static int fb_double(int row,uint32_t ev)
     return dbl;
 }
 /* Case-insensitive 3-letter extension test. */
-static int fb_ext_is(const char *e,const char *want)
-{
-    unsigned i;
-    for(i=0;i<3u;++i){
-        char c=e[i];
-        if(!c)return 0;
-        if(c>='a'&&c<='z')c=(char)(c-32);
-        if(c!=want[i])return 0;
-    }
-    return e[3]==0;
-}
-/* Programs the explorer may launch. */
-static int fb_runnable(const char *name)
-{
-    const char *dot=0;unsigned i;
-    for(i=0;name[i]&&i<13u;++i)if(name[i]=='.')dot=&name[i+1];
-    if(!dot)return 0;
-    return fb_ext_is(dot,"PRG")||fb_ext_is(dot,"APP")||fb_ext_is(dot,"TOS")||
-           fb_ext_is(dot,"TTP")||fb_ext_is(dot,"GTP");
-}
 /* Full path of a file-window row (row 1..fb_count). */
 static void fb_full_path(char *out,int row)
 {
@@ -1343,7 +1323,11 @@ static void fb_activate(int row)
         const dir_ent_t *e=&fb_all[fb_page*FB_ROWS+row-1];
         if(!(e->attributes&FB_ATTR_DIR)){
             if(row!=fb_sel){int o=fb_sel;fb_sel=row;fb_paint_sel(o,row);}
-            if(fb_runnable(e->name))fb_run(e->name);
+            /* Every file goes to the kernel: programs start, archives open
+               UNPACK.APP / UNRAR.APP (kernel "open with"), anything else
+               only reports that it cannot be run.  The 32 KB desktop has
+               no room for its own extension table. */
+            fb_run(e->name);
             return;
         }
         for(i=0;fb_path[i]&&i<60u;++i)next[i]=fb_path[i];

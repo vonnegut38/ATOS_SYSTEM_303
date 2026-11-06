@@ -785,11 +785,24 @@ int kfat_save_path(const char *path,const void *source,uint32_t size)
     while(remaining){
         r=alloc_cluster(&c,&cursor);if(r)goto fail;
         if(previous){r=set_fat(previous,c);if(r)goto fail;}else first=c;
-        for(s=0;s<cluster_physical_sectors;s++){
-            uint32_t amount=remaining<512u?remaining:512u;unsigned i;
-            for(i=0;i<512u;i++)io_data[i]=(uint8_t)(i<amount?in[i]:0);
-            if(!kblock_write(data_start+(uint32_t)(c-2u)*cluster_physical_sectors+s,1,io_data)){r=-FAT_WRITE_IO;goto fail;}
-            in+=amount;remaining-=amount;
+        /* Whole sectors straight from the caller's buffer, up to 8 per
+           transfer; only the last partial sector goes through io_data.  The
+           byte loop with a compare per byte made writing a 1.5 MB file
+           (UNPACK.APP) take tens of seconds. */
+        for(s=0;s<cluster_physical_sectors;){
+            uint32_t lba_s=data_start+(uint32_t)(c-2u)*cluster_physical_sectors+s;
+            unsigned k=(unsigned)(cluster_physical_sectors-s);
+            if(k>8u)k=8u;
+            if(remaining>=(uint32_t)k*512u){
+                if(!kblock_write(lba_s,(uint16_t)k,in)){r=-FAT_WRITE_IO;goto fail;}
+                in+=(uint32_t)k*512u;remaining-=(uint32_t)k*512u;s=(uint16_t)(s+k);
+            }else{
+                uint32_t amount=remaining<512u?remaining:512u;unsigned i;
+                copy_bytes(io_data,in,(uint16_t)amount);
+                for(i=amount;i<512u;i++)io_data[i]=0;
+                if(!kblock_write(lba_s,1,io_data)){r=-FAT_WRITE_IO;goto fail;}
+                in+=amount;remaining-=amount;++s;
+            }
         }
         previous=c;
     }
