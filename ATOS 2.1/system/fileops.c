@@ -277,6 +277,7 @@ static void op_clip(int cut)
     dialog(cut?"CUT":"COPY",0,"CLOSE",0);
 }
 static char clip[66];
+static int paste_go;    /* PASTEGO: close by itself after a successful paste */
 static void do_paste(void)
 {
     char dst[64];int32_t r;
@@ -284,9 +285,12 @@ static void do_paste(void)
     say(3,clip[0]=='M'?"MOVING...":"COPYING...",0);paint();
     if(clip[0]=='M')r=gui_call(ATOS_CALL_MOVE,0,0,clip+1,dst);
     else r=copy_tree(clip+1,dst,0);
+    if(r==-3){say(3,"ALREADY EXISTS THERE: ",base_of(clip+1));dialog(title,0,"CLOSE",0);return;}
     if(r<0){say_rc(3,"FAILED rc=",r);dialog(title,0,"CLOSE",0);return;}
     if(clip[0]=='M')(void)gui_call(ATOS_CALL_SAVE,0,0,(void *)"\\SYSTEM\\CLIP.TXT",(void *)"");
-    desktop_refresh();done(clip[0]=='M'?"MOVED":"COPIED");
+    desktop_refresh();
+    if(paste_go){quit=1;return;}
+    done(clip[0]=='M'?"MOVED":"COPIED");
 }
 static void op_paste(void)
 {
@@ -300,6 +304,7 @@ static void op_paste(void)
     if(!clip[0]||(clip[0]!='C'&&clip[0]!='M')){say(0,"NOTHING TO PASTE - USE FILE > COPY",0);dialog("PASTE",0,"CLOSE",0);return;}
     say(0,clip[0]=='M'?"MOVE:":"COPY:",0);say(1,clip+1,0);
     say(2,"INTO: ",arg);
+    if(cmd[5]=='G'){paste_go=1;dialog("PASTE",0,0,0);do_paste();return;}   /* PASTEGO: context menu, no question */
     dialog("PASTE",clip[0]=='M'?"MOVE":"COPY","CANCEL",do_paste);
 }
 /* floppy format */

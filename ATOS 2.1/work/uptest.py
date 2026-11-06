@@ -8,7 +8,7 @@ shutil.copy(A + "/ATOS.img", IMG)
 print(subprocess.run(["python3", P + "/tools/install_boot_sys.py", IMG, P + "/build/system/KERNEL.SYS"], capture_output=True, text=True).stdout[-300:])
 print(subprocess.run(["python3", P + "/tools/img_put.py", IMG, "\\SYSTEM\\APP\\DESKTOP.APP", P + "/build/system/DESKTOP.APP"], capture_output=True, text=True).stdout[-120:])
 os.makedirs(W + "/upapps", exist_ok=True)
-for app in ("UNPACK", "UNRAR", "DESKTOP"): shutil.copy(P + "/build/system/%s.APP" % app, W + "/upapps/%s.APP" % app)
+for app in ("UNPACK", "UNRAR", "DESKTOP", "FILEOPS"): shutil.copy(P + "/build/system/%s.APP" % app, W + "/upapps/%s.APP" % app)
 r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\SYSTEM\\APP", W + "/upapps"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\USERS\\ARCH", W + "/uparch"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 sym = {}

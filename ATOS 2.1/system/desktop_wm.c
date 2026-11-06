@@ -290,6 +290,7 @@ static int hover_icon=-1;      /* icon under the mouse (colour hover state) */
 
 /* ---- right-click context menu -------------------------------------------- */
 #define CTX_MAX 8u
+enum{CA_REFRESH,CA_ARRANGE,CA_SAVE,CA_PASTE,CA_OPEN,CA_INFO,CA_DELETE,CA_ICON,CA_COPY,CA_UNPT,CA_UNPH,CA_NEWDIR};
 #define CTX_W 168
 #define CTX_ROW 18
 static uint8_t ctx_open;
@@ -298,12 +299,10 @@ static int ctx_sel,ctx_items,ctx_icon;   /* ctx_icon = -1 desktop, >=0 icon */
 static uint8_t ctx_what;                 /* 0 desktop, 1 icon, 2 file row */
 static int ctx_file_row;                 /* file window row (ctx_what==2) */
 static const char *ctx_label[CTX_MAX];
-static uint8_t ctx_arch;                 /* file row is an archive: 2 UNPACK items */
+static uint8_t ctx_act[CTX_MAX];         /* action of each item (CA_*) */
 static char ctx_unp[24];                 /* "UNPACK TO NAME\\" */
 
 /* ---- clipboard (COPY / PASTE) -------------------------------------------- */
-static char clip_src[64];                /* full source path */
-static char clip_name[13];               /* basename, for the paste target */
 static uint8_t clip_set;
    /* hires() at the last icon click */
 static uint8_t bg_dirty=1;     /* full background must be repainted */
@@ -1569,29 +1568,24 @@ static const dir_ent_t *ctx_entry(void)
     return &fb_all[fb_page*FB_ROWS+(unsigned)(ctx_file_row-1)];
 }
 
+/* COPY puts "C<path>" into \SYSTEM\CLIP.TXT - the same clipboard as
+   FILE > COPY - and PASTE lets FILEOPS.APP copy it (folders recursively)
+   into the folder that was right-clicked, or the window's own folder. */
 static void ctx_copy(void)
 {
     if(ctx_what==2u){
-        char p[64];const dir_ent_t *e=ctx_entry();
-        fb_full_path(p,ctx_file_row);
-        copytext(clip_src,p,64);
-        if(e){unsigned j;for(j=0;j<12u;++j)clip_name[j]=e->name[j];clip_name[j]=0;}
-        clip_set=1;
-        copytext(status,"COPIED",sizeof(status));
+        char b[66];unsigned l=1;fb_full_path(b+1,ctx_file_row);b[0]='C';
+        while(b[l])++l;
+        if(gui_call(60,l,0,(void *)"\\SYSTEM\\CLIP.TXT",b)>=0)clip_set=1;
     }
 }
+static void fileops(const char *cmd,const char *path);
 static void ctx_paste(void)
 {
-    if(!clip_set)return;
-    {char tgt[64];unsigned i,j;
-     for(i=0;fb_path[i]&&i<60u;++i)tgt[i]=fb_path[i];
-     if(i&&tgt[i-1]!='\\')tgt[i++]='\\';
-     for(j=0;j<12u&&clip_name[j]&&i<62u;++j)tgt[i++]=clip_name[j];
-     tgt[i]=0;
-     {int32_t r=gui_call(SYS_COPY,0,0,(void *)clip_src,(void *)tgt);
-      copytext(status,r<0?"PASTE FAILED":"PASTED",sizeof(status));
-      if(r>=0&&fb_open){(void)fb_load(fb_path);fb_paint();}}}
-    paint();
+    char p[64];const dir_ent_t *e=ctx_entry();
+    if(e&&(e->attributes&FB_ATTR_DIR))fb_full_path(p,ctx_file_row);
+    else copytext(p,fb_open?fb_path:"\\USERS\\DESKTOP",sizeof p);
+    fileops("PASTEGO",p);
 }
 static void ctx_delete(void)
 {
@@ -1630,28 +1624,23 @@ static void ctx_info(void)
 static void icp_open_it(int icon,int file_row);
 static void ctx_activate(void)
 {
+    uint8_t act;
     ctx_open=0;bg_dirty=1;
     (void)gfx(GFX_OVERLAY,0,0,0);
     if(ctx_sel<0||ctx_sel>=ctx_items){paint();return;}
-    if(ctx_what==0u){
-        if(ctx_sel==0){bg_dirty=1;}                          /* refresh */
-        else if(ctx_sel==1)ctx_arrange();                    /* arrange */
-        else if(ctx_sel==2)desktop_save();                   /* save */
-        else if(ctx_sel==3)ctx_paste();                      /* paste */
-    }else if(ctx_what==1u){
-        if(ctx_sel==0&&ctx_icon>=0)icon_activate(ctx_icon);  /* open */
-        else if(ctx_sel==1)ctx_info();                       /* info */
-        else if(ctx_sel==2)ctx_delete();                     /* delete */
-        else if(ctx_sel==3)icp_open_it(ctx_icon,-1);            /* icon change */
-    }else if(ctx_what==2u){
-        int unp=0;
-        if(ctx_arch){if(ctx_sel==1||ctx_sel==2)unp=ctx_sel;else if(ctx_sel>2)ctx_sel-=2;}
-        if(unp){char p[64];fb_full_path(p,ctx_file_row);fileops(unp==1?"/T":"/H",p);}
-        else if(ctx_sel==0&&ctx_file_row>0)fb_activate(ctx_file_row);      /* open */
-        else if(ctx_sel==1)ctx_info();                       /* info */
-        else if(ctx_sel==2)ctx_copy();                       /* copy */
-        else if(ctx_sel==3)ctx_delete();                     /* delete */
-        else if(ctx_sel==4)icp_open_it(-1,ctx_file_row);        /* icon change */
+    act=ctx_act[ctx_sel];
+    switch(act){
+    case CA_REFRESH:if(ctx_what==3u&&fb_open){(void)fb_load(fb_path);fb_paint();}break;
+    case CA_ARRANGE:ctx_arrange();break;
+    case CA_SAVE:desktop_save();break;
+    case CA_PASTE:ctx_paste();break;
+    case CA_OPEN:if(ctx_what==1u){if(ctx_icon>=0)icon_activate(ctx_icon);}else if(ctx_file_row>0)fb_activate(ctx_file_row);break;
+    case CA_INFO:ctx_info();break;
+    case CA_DELETE:ctx_delete();break;
+    case CA_ICON:if(ctx_what==1u)icp_open_it(ctx_icon,-1);else icp_open_it(-1,ctx_file_row);break;
+    case CA_COPY:ctx_copy();break;
+    case CA_UNPT:case CA_UNPH:{char p[64];fb_full_path(p,ctx_file_row);fileops(act==CA_UNPT?"/T":"/H",p);}break;
+    case CA_NEWDIR:fileops("NEWDIR",fb_path);break;
     }
     ctx_open=0;
     paint();
@@ -1670,37 +1659,46 @@ static int fb_is_archive(const char *n)
     }
     return 0;
 }
+static unsigned ctx_k;
+static void ctx_item(const char *label,uint8_t act)
+{if(ctx_k<CTX_MAX){ctx_label[ctx_k]=label;ctx_act[ctx_k++]=act;}}
+/* what: 0 desktop, 1 desktop icon, 2 file-window row, 3 file-window background */
 static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
 {
-    unsigned k=0;
-    ctx_what=what;ctx_icon=icon;ctx_file_row=file_row;ctx_arch=0;
+    unsigned k;
+    ctx_what=what;ctx_icon=icon;ctx_file_row=file_row;ctx_k=0;
     if(what==0u){
-        ctx_label[k++]="REFRESH";
-        ctx_label[k++]="ARRANGE ICONS";
-        ctx_label[k++]="SAVE DESKTOP";
-        if(clip_set)ctx_label[k++]="PASTE";
+        ctx_item("REFRESH",CA_REFRESH);
+        ctx_item("ARRANGE ICONS",CA_ARRANGE);
+        ctx_item("SAVE DESKTOP",CA_SAVE);
+        if(clip_set)ctx_item("PASTE",CA_PASTE);
     }else if(what==1u){
-        ctx_label[k++]="OPEN";
-        ctx_label[k++]="INFO";
-        ctx_label[k++]="DELETE";
-        ctx_label[k++]="ICON CHANGE";
+        ctx_item("OPEN",CA_OPEN);
+        ctx_item("INFO",CA_INFO);
+        ctx_item("DELETE",CA_DELETE);
+        ctx_item("ICON CHANGE",CA_ICON);
+    }else if(what==3u){
+        ctx_item("PASTE",CA_PASTE);
+        ctx_item("NEW FOLDER",CA_NEWDIR);
+        ctx_item("REFRESH",CA_REFRESH);
     }else{
-        const dir_ent_t *e=file_row>0&&file_row<=(int)fb_count?&fb_all[fb_page*FB_ROWS+(unsigned)(file_row-1)]:0;
-        ctx_label[k++]="OPEN";
-        ctx_arch=(uint8_t)(e&&!(e->attributes&FB_ATTR_DIR)&&fb_is_archive(e->name));
-        if(ctx_arch){
+        const dir_ent_t *e=ctx_entry();
+        ctx_item("OPEN",CA_OPEN);
+        if(e&&!(e->attributes&FB_ATTR_DIR)&&fb_is_archive(e->name)){
             unsigned j=0,q=0;const char *t="UNPACK TO ";
             while(t[q])ctx_unp[j++]=t[q++];
             for(q=0;e->name[q]&&e->name[q]!='.'&&q<8u;++q)ctx_unp[j++]=e->name[q];
             ctx_unp[j++]='\\';ctx_unp[j]=0;
-            ctx_label[k++]=ctx_unp;
-            ctx_label[k++]="UNPACK HERE";
+            ctx_item(ctx_unp,CA_UNPT);
+            ctx_item("UNPACK HERE",CA_UNPH);
         }
-        ctx_label[k++]="INFO";
-        ctx_label[k++]="COPY";
-        ctx_label[k++]="DELETE";
-        ctx_label[k++]="ICON CHANGE";
+        ctx_item("INFO",CA_INFO);
+        ctx_item("COPY",CA_COPY);
+        if(e&&(e->attributes&FB_ATTR_DIR))ctx_item("PASTE",CA_PASTE);
+        ctx_item("DELETE",CA_DELETE);
+        ctx_item("ICON CHANGE",CA_ICON);
     }
+    k=ctx_k;
     ctx_items=(int)k;
     ctx_x=(int16_t)mx;ctx_y=(int16_t)my;
     if(ctx_x+CTX_W>(int)SCRW)ctx_x=(int16_t)((int)SCRW-CTX_W);
@@ -3015,7 +3013,7 @@ int app_main(void)
                my>=fb_wy+16&&my<fb_wy+(int)fb_wh){
                 int row=fb_row_at(my);
                 if(row>=1&&row<=(int)fb_count)ctx_open_at(mx,my,2u,-1,row);
-                else if(row==0)ctx_open_at(mx,my,0u,-1,-1);   /* ".." row: desktop ops */
+                else ctx_open_at(mx,my,3u,-1,-1);   /* empty space, "..": paste here */
             }else{
                 int ic=icon_index_at(mx,my);
                 ctx_open_at(mx,my,ic>=0?1u:0u,ic,-1);
