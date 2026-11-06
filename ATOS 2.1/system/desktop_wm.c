@@ -897,6 +897,7 @@ static void fb_row(char *row,const dir_ent_t *e)
     else fb_num(row+20,e->size,10u);
 }
 static void fb_side_sync(void);
+static char ma_letter(unsigned i);
 static int fb_side_painted=-2;static uint16_t fb_side_h;   /* side column cache */
 /* One file row (i = 0-based entry on the page) at surface y.  clear=1 paints
    the row background first: used by the selection-only repaint, which must
@@ -960,7 +961,7 @@ static void fb_paint(void)
         /* dyski: ikona napedu + litera */
         for(i=0;i<ma_count&&i<6u;++i,++idx,sy=(int16_t)(sy+rh)){
             uint8_t icon=(i==0u)?(uint8_t)ICON_DYSK_C:(uint8_t)ICON_DYSKIETKA;
-            char lbl[8];lbl[0]=(char)('C'+(int)i);lbl[1]=':';lbl[2]=0;
+            char lbl[8];lbl[0]=ma_letter(i);lbl[1]=':';lbl[2]=0;
             if((int)idx==fb_side_sel)add(GUI_FILL,2,sy,(uint16_t)(SIDE_W-8),(uint16_t)(rh-2),0,0);
             add(GUI_ICON_RGB,6,sy,(uint16_t)icon_px,(uint16_t)icon_px,icon,"");
             add(GUI_TEXT,8+icon_px,(int16_t)(sy+(icon_px>20?(icon_px-16)/2:2)),0,0,0,lbl);
@@ -1182,6 +1183,13 @@ static int fb_load(const char *path)
 static void fb_open_at(const char *path,const char *title);
 static int ma_refresh(void);
 static void ma_path(char *out,unsigned i);
+/* Drive letter of a My Atari volume: partitions are C:, D:, ... and the
+   host folder (kernel id "HST", emulator only) is Z:. */
+static char ma_letter(unsigned i)
+{
+    const char *id=ma_info.volume[i].id;
+    return (id[0]=='H'&&id[1]=='S'&&id[2]=='T')?'Z':(char)('C'+(int)i);
+}
 /* "My Atari": otwiera okno plikow w trybie z kolumna boczna.
    Katalogi profilu powstaja TU (przy pierwszym otwarciu), a nie przy starcie
    systemu: dzieki temu sciezka bootu jest nietknieta (zloty zrzut), a mkdir
@@ -1509,7 +1517,7 @@ static int ma_refresh(void)
 }
 static void ma_path(char *out,unsigned i)
 {
-    char letter=(char)('C'+(int)i);
+    char letter=ma_letter(i);
     if(letter=='C'){out[0]='\\';out[1]=0;}
     else{out[0]=letter;out[1]=':';out[2]='\\';out[3]=0;}
 }

@@ -1936,7 +1936,8 @@ static int user_string(const char *text,uint32_t limit)
 
 static int user_path(const char *source,char destination[64])
 {uint8_t i=0,j=0;if(!user_range(source,1u))return 0;
- if(source[0]!='\\'&&source[0]!='/'){
+ /* "X:\..." names a drive (Z: = host folder): no working-directory prefix */
+ if(source[0]!='\\'&&source[0]!='/'&&!(source[0]&&user_range(source+1,1u)&&source[1]==':')){
      while(user_working_directory[i]&&i<63u){destination[i]=user_working_directory[i];++i;}
      if(i&&destination[i-1u]!='\\'){if(i>=63u)return 0;destination[i++]='\\';}
  }

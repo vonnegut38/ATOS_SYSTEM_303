@@ -1,4 +1,5 @@
 #include "kernel_fat.h"
+#include "kernel_hostfs.h"   /* drive Z: (host folder) */
 #include "kernel_block.h"
 #include "kernel_memory.h"
 #include "kernel_sessions.h"   /* SESSION_COUNT for the per-console mounts */
@@ -377,7 +378,9 @@ static enum fat_file_state resolve_path(const char *path,uint16_t *cluster,
 }
 
 enum fat_file_state kfat_stat_path(const char *path,uint32_t *size,uint8_t *attributes)
-{uint16_t cluster;if(!size||!attributes)return FAT_FILE_CORRUPT;return resolve_path(path,&cluster,size,attributes);}
+{
+    if(khost_is(path))return khost_stat(path,size,attributes);
+    uint16_t cluster;if(!size||!attributes)return FAT_FILE_CORRUPT;return resolve_path(path,&cluster,size,attributes);}
 
 static enum fat_file_state load_cluster_file(uint16_t cluster,uint32_t file_size,
                                               void *destination,uint32_t capacity,uint32_t *size)
@@ -410,7 +413,9 @@ static enum fat_file_state load_cluster_file(uint16_t cluster,uint32_t file_size
 }
 
 enum fat_file_state kfat_load_path(const char *path,void *destination,uint32_t capacity,uint32_t *size)
-{uint16_t cluster;uint32_t file_size;uint8_t attr;enum fat_file_state state=resolve_path(path,&cluster,&file_size,&attr);if(state!=FAT_FILE_FOUND)return state;if(attr&0x10u)return FAT_FILE_CORRUPT;return load_cluster_file(cluster,file_size,destination,capacity,size);}
+{
+    if(khost_is(path))return khost_load(path,destination,capacity,size);
+    uint16_t cluster;uint32_t file_size;uint8_t attr;enum fat_file_state state=resolve_path(path,&cluster,&file_size,&attr);if(state!=FAT_FILE_FOUND)return state;if(attr&0x10u)return FAT_FILE_CORRUPT;return load_cluster_file(cluster,file_size,destination,capacity,size);}
 
 /* Diagnostics: [0]=FAT entries read, [1]=reads served from the cursor,
    [2]=chain steps walked, [3]=peak entries in one call. */
@@ -511,11 +516,14 @@ static enum fat_file_state read_at_cursor(const char *path,uint32_t offset,
 enum fat_file_state kfat_read_cursor(const char *path,uint32_t offset,
                                      void *destination,uint32_t capacity,
                                      uint32_t *size,fat_cursor_t *cursor)
-{return read_at_cursor(path,offset,destination,capacity,size,cursor);}
+{
+    if(khost_is(path))return khost_read(path,offset,destination,capacity,size);
+    return read_at_cursor(path,offset,destination,capacity,size,cursor);}
 
 enum fat_file_state kfat_read_path_at(const char *path,uint32_t offset,
                                       void *destination,uint32_t capacity,uint32_t *size)
 {
+    if(khost_is(path))return khost_read(path,offset,destination,capacity,size);
     /* No cursor: behaves exactly as before, and shares the implementation with
        the cursor path so the two cannot drift apart. */
     return read_at_cursor(path,offset,destination,capacity,size,0);
@@ -529,6 +537,7 @@ static int list_sector(uint32_t lba,kfat_list_callback_t callback,void *context)
 
 enum fat_file_state kfat_list_path(const char *path,kfat_list_callback_t callback,void *context)
 {
+    if(khost_is(path))return khost_list(path,callback,context);
     uint16_t directory,next,s;uint32_t size,i;uint8_t attr;int result;enum fat_file_state state;
     if(!callback)return FAT_FILE_CORRUPT;
     state=resolve_path(path,&directory,&size,&attr);
@@ -739,6 +748,7 @@ static int publish_entry(uint32_t lba,uint16_t off,const char name[11],uint16_t 
 }
 int kfat_copy_path(const char *source,const char *target)
 {
+    if(khost_is(source)||khost_is(target))return khost_copy(source,target);
     uint16_t src,parent,off,c=0,first=0,previous=0,cursor=2,s,next;
     uint32_t size,lba,remaining,bytes;uint8_t attr;char name[11];int r;
     if(resolve_path(source,&src,&size,&attr)!=FAT_FILE_FOUND||(attr&16))return -FAT_WRITE_INVALID;
@@ -766,6 +776,7 @@ fail:return rollback(r);
 }
 int kfat_save_path(const char *path,const void *source,uint32_t size)
 {
+    if(khost_is(path))return khost_save(path,source,size);
     char name[11];uint32_t lba;uint16_t parent,off,c=0,first=0,previous=0,cursor=2,s,old=0,next;uint32_t remaining;const uint8_t *in=(const uint8_t *)source;uint8_t attr;int r;
     if(!source&&size)return -FAT_WRITE_INVALID;
     r=mutation_parent(path,&parent,name);if(r)return r;
@@ -812,6 +823,7 @@ fail:return rollback(r);
 enum fat_file_state kfat_write_path_at(const char *path,uint32_t offset,
                                        const void *source,uint32_t count,uint32_t *size)
 {
+    if(khost_is(path))return khost_write_at(path,offset,source,count,size);
     uint16_t cluster,next,sector;
     uint32_t file_size,cluster_bytes,skip,within,remaining,walked=0;
     uint8_t attr;const uint8_t *in=(const uint8_t *)source;
@@ -867,6 +879,7 @@ enum fat_file_state kfat_extents_path(const char *path,uint32_t (*ext)[2],uint32
                                       uint32_t *count,uint32_t *size)
 {
     uint16_t cluster,next;uint32_t file_size,n=0,walked=0,need,have=0;uint8_t attr;
+    if(khost_is(path))return FAT_FILE_NOT_FOUND;   /* Z: has no sectors */
     enum fat_file_state state=resolve_path(path,&cluster,&file_size,&attr);
     if(state!=FAT_FILE_FOUND)return state;
     if(!ext||!count||!max||(attr&0x10u)||!cluster_physical_sectors)return FAT_FILE_CORRUPT;
@@ -889,6 +902,7 @@ enum fat_file_state kfat_extents_path(const char *path,uint32_t (*ext)[2],uint32
 }
 int kfat_create_path(const char *path)
 {
+    if(khost_is(path))return khost_create(path);
     char name[11];uint16_t parent,off;uint32_t lba;int r;
     r=mutation_parent(path,&parent,name);
     if(r)return r;
@@ -903,6 +917,7 @@ fail:return rollback(r);
 }
 int kfat_mkdir_path(const char *path)
 {
+    if(khost_is(path))return khost_mkdir(path);
     char name[11];uint16_t parent,off,c,cursor=2,s;uint32_t lba;unsigned i;int r;
     r=mutation_parent(path,&parent,name);if(r)return r;
     r=entry_slot(parent,name,0,&lba,&off);if(r)return r;
@@ -918,6 +933,7 @@ fail:return rollback(r);
 }
 int kfat_delete_path(const char *path)
 {
+    if(khost_is(path))return khost_delete(path);
     char name[11];uint16_t parent,off,c,next,s,current;uint32_t lba;uint8_t attr;unsigned j;int r;
     r=mutation_parent(path,&parent,name);if(r)return r;
     r=entry_slot(parent,name,1,&lba,&off);if(r)return r;
@@ -949,6 +965,7 @@ static int trash_scope(const char *path)
  return same_name((const uint8_t *)name,"TRASH      ")?(*path?2:1):0;}
 int kfat_move_path(const char *source,const char *target)
 {
+    if(khost_is(source)||khost_is(target))return khost_move(source,target);
     char sn[11],tn[11];uint16_t sp,tp,so,to,c,up;uint32_t sl,tl,dl;uint8_t saved[32],attr;unsigned i,depth;int r;
     if(trash_scope(source)==1||trash_scope(target)==1)return -FAT_WRITE_READ_ONLY;
     r=mutation_parent(source,&sp,sn);if(r)return r;
@@ -988,6 +1005,7 @@ failed:return rollback(r);
 }
 int kfat_trash_path(const char *source)
 {
+    if(khost_is(source))return khost_trash(source);
     char name[11],display[13],bucket[17],target[32];
     uint16_t parent,c;uint32_t size,id;uint8_t attr;unsigned i,j;int r;enum fat_file_state state;
     for(i=0;i<16;i++)bucket[i]="\\TRASH\\T0000000"[i];
@@ -1053,5 +1071,7 @@ static int purge_walk(const char *source,int erase)
     }
 }
 int kfat_purge_path(const char *source)
-{int r;if(trash_scope(source)!=2)return -FAT_WRITE_READ_ONLY;
+{
+    if(khost_is(source))return khost_delete(source);
+    int r;if(trash_scope(source)!=2)return -FAT_WRITE_READ_ONLY;
  r=purge_walk(source,0);return r?r:purge_walk(source,1);}

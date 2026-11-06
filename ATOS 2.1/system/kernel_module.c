@@ -425,6 +425,11 @@ int kernel_system_report(system_report_t *out)
   for(j=0;j<3;j++)out->volume[i].id[j]=id[j];
   if(out->volume[i].boot){out->boot_start=out->volume[i].start;out->boot_sectors=out->volume[i].sectors;}
  }
+ /* Drive Z: (host folder, emulator only) is listed last with the id "HST". */
+ {extern int khost_present(void);
+  if(khost_present()&&out->volumes<SYSREPORT_VOLUMES){
+   sys_volume_t *v=&out->volume[out->volumes++];
+   v->start=0;v->sectors=0;v->boot=0;v->id[0]='H';v->id[1]='S';v->id[2]='T';v->id[3]=0;}}
  kernel_wm_stats(&out->wm_frames,&out->wm_damage_pixels,&out->wm_console_cells);
  kernel_wm_request_stats(&out->wm_requests_total,&out->wm_requests_last,&out->wm_requests_max);
  {extern uint32_t kmem_list_walks;extern uint32_t kblock_search_count(void);

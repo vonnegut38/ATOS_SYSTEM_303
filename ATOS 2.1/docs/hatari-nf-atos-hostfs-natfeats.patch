@@ -1,0 +1,22 @@
+--- natfeats.c.przed-hostfs-20261106	2026-11-06 19:33:40.143197423 +0000
++++ natfeats.c	2026-11-06 19:33:40.174551662 +0000
+@@ -479,6 +479,8 @@
+ 	}
+ }
+ 
++#include "nf_atos_hostfs.inc.c"
++
+ static const struct {
+ 	const char *name;	/* feature name */
+ 	bool super;		/* should be called only in supervisor mode */
+@@ -505,7 +507,9 @@
+ 	/* ATOS exclusive ST mode: the Shifter -> card mirror done by the host */
+ 	{ "NF_ATOS_STMIR", true, nf_atos_stmir },
+ 	/* ATOS exclusive ST mode: STE DMA sound streamed to the emulated accelerator */
+-	{ "NF_ATOS_DMASND", true, nf_atos_dmasnd }
++	{ "NF_ATOS_DMASND", true, nf_atos_dmasnd },
++	/* ATOS drive Z: = a host folder (DYSK_Z) */
++	{ "NF_ATOS_HOSTFS", true, nf_atos_hostfs }
+ #if defined(__linux__)        
+         ,{ "NF_SCSIDRV",  true, nf_scsidrv }
+ #endif
