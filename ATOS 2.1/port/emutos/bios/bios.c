@@ -953,6 +953,17 @@ void biosmain(void)
            ATOS's "Starting ..." screen instead of EmuTOS's boot screen */
         *(volatile UBYTE *)0x03F08005UL = 1;
         Pexec(PE_LOADGO, prg, "", NULL);
+        /* back to ATOS without a reboot when ATOS left a snapshot: the
+           mirror blob (address at params+0x10) restores the kernel */
+        {
+            ULONG blob = *(volatile ULONG *)0x03F08010UL;
+            if (blob >= 0x01000000UL) {
+                ULONG rb = *(volatile ULONG *)(blob + 36UL);
+                if (rb >= 0x01000000UL && *(volatile ULONG *)rb == 0x5253554dUL &&
+                    *(volatile ULONG *)(rb + 128UL) == 1UL)
+                    ((void (*)(void))(blob + 32UL))();
+            }
+        }
         __asm__ volatile(
             "move.w  #0x2700,%%sr\n\t"
             "lea     zero_tc(%%pc),%%a0\n\t"

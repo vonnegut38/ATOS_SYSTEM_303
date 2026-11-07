@@ -27,6 +27,8 @@
  *   +20 'MIRR'
  *   +24 bra timerb_entry  (STE: split screens, MFP vector 0x120)
  *   +28 top of the mirror's stack in TT-RAM (filled by ATOS)
+ *   +32 bra resume_entry  (back to ATOS without a reboot)
+ *   +36 st_resume_t *     (filled by ATOS)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -44,6 +46,28 @@
 #define ST_MIRROR_OFF_TIMERB 24u          /* MFP Timer B (vector 0x120): STE split screens */
 #define ST_MIRROR_OFF_STACK  28u          /* top of the mirror's own stack (TT-RAM), filled by ATOS */
 #define ST_MIRROR_STACK      0x2000u
+#define ST_MIRROR_OFF_RESUME 32u          /* bra resume_entry: back to ATOS without a reboot */
+#define ST_MIRROR_OFF_RBLK   36u          /* st_resume_t *, filled by ATOS (0 = no resume) */
+#define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
+
+/* Exit without a reboot: launch saves the kernel's CPU context and copies
+   the memory the game and the RAM-TOS may overwrite (ST-RAM, the RAM-TOS
+   window in TT-RAM) to TT-RAM buffers; resume copies it back, restores the
+   context and returns from launch (d0 = 1).  Fixed layout: asm uses it. */
+typedef struct st_resume {
+    uint32_t magic;                        /* +0  'RSUM' = snapshot wanted */
+    uint32_t regs[11];                     /* +4  d2-d7 a2-a6 */
+    uint32_t sp;                           /* +48 at launch's return address */
+    uint32_t sr;                           /* +52 */
+    uint32_t vbr, cacr, tc;                /* +56 +60 +64 */
+    uint32_t crp[2];                       /* +68 */
+    uint32_t tt0, tt1;                     /* +76 +80 */
+    uint32_t resumed;                      /* +84 set by resume */
+    uint32_t nreg;                         /* +88 regions (max 3) */
+    uint32_t reg[3][3];                    /* +92 save buffer, source, bytes (multiple of 16) */
+    uint32_t taken;                        /* +128 snapshot done */
+    uint32_t usp;                          /* +132 user stack (the caller's process) */
+} st_resume_t;
 
 /* Direct path to the I/O registers for the blob: block 0x80 of the PMMU
    tree is an untranslated mirror of the 24-bit space, so these addresses
@@ -154,6 +178,8 @@ typedef struct st_mirror_state {
     uint8_t  lband[200];                   /* ST line -> band */
     uint8_t  bmap[ST_MB_MAX * 16u];        /* band, ST colour -> card index */
     uint32_t nfq[12];                      /* NatFeat block for the 8 bpp calls */
+    uint32_t esc_frame;                    /* ESC ESC: frame of the first ESC */
+    uint8_t  esc_seen, esc_pad[3];
 } st_mirror_state_t;
 
 #endif

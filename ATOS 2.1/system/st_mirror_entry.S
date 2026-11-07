@@ -18,6 +18,10 @@ mstate_ptr:
     .globl  mstack_ptr
 mstack_ptr:
     .long   0                       /* +28 top of the mirror's TT-RAM stack (ATOS) */
+    bra.w   resume_entry            /* +32 back to ATOS without a reboot */
+    .globl  mresume_ptr
+mresume_ptr:
+    .long   0                       /* +36 st_resume_t * (ATOS), 0 = reboot only */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -26,6 +30,53 @@ mstack_ptr:
  * jump to the image's reset entry.  Never returns.
  */
 launch_entry:
+    /* exit without a reboot: the kernel's context and a copy of the memory
+       the RAM-TOS and the game may overwrite (st_resume_t, filled by ATOS) */
+    move.l  mresume_ptr(%pc),%a1
+    tst.l   %a1
+    beq.w   9f
+    cmp.l   #0x5253554d,(%a1)
+    bne.w   9f
+    move.w  %sr,%d0
+    move.w  #0x2700,%sr
+    ext.l   %d0
+    move.l  %d0,52(%a1)
+    movem.l %d2-%d7/%a2-%a6,4(%a1)
+    move.l  %sp,48(%a1)
+    move.l  %usp,%a0
+    move.l  %a0,132(%a1)
+    .long   0x4e7a0801              /* movec vbr,d0 */
+    move.l  %d0,56(%a1)
+    .long   0x4e7a0002              /* movec cacr,d0 */
+    move.l  %d0,60(%a1)
+    lea     64(%a1),%a0
+    .long   0xf0104200              /* pmove tc,(a0) */
+    lea     68(%a1),%a0
+    .long   0xf0104e00              /* pmove crp,(a0) */
+    lea     76(%a1),%a0
+    .long   0xf0100a00              /* pmove tt0,(a0) */
+    lea     80(%a1),%a0
+    .long   0xf0100e00              /* pmove tt1,(a0) */
+    clr.l   84(%a1)
+    move.l  88(%a1),%d1             /* regions: buffer <- source */
+    lea     92(%a1),%a2
+7:  subq.l  #1,%d1
+    bmi.s   8f
+    move.l  (%a2)+,%a3              /* buffer */
+    move.l  (%a2)+,%a4              /* source */
+    move.l  (%a2)+,%d2              /* bytes / 16 */
+    lsr.l   #4,%d2
+    beq.s   7b
+6:  move.l  (%a4)+,(%a3)+
+    move.l  (%a4)+,(%a3)+
+    move.l  (%a4)+,(%a3)+
+    move.l  (%a4)+,(%a3)+
+    subq.l  #1,%d2
+    bne.s   6b
+    bra.s   7b
+8:  move.l  #1,128(%a1)             /* snapshot taken */
+    movem.l 4(%a1),%d2-%d7/%a2-%a6  /* the caller's registers again */
+9:
     move.w  #0x2700,%sr
     move.l  20(%sp),%d0
     .long   0x4e7b0801              /* movec d0,vbr */
@@ -163,6 +214,81 @@ timerb_post:
     bsr.l   mirror_tb_post
     movem.l (%sp)+,%d0-%d1/%a0-%a1
     rte
+
+/* Back to ATOS without a reboot (ESC ESC / Alt+F4 -> Y, or the program
+   ended): copy the snapshot back over ST-RAM and the RAM-TOS window, restore
+   the kernel's MMU, caches, VBR and registers and return from launch with
+   d0 = 1.  The MFP sources are switched off here; the kernel sets up the
+   chips again (st_excl.c).  Runs on the mirror's own TT-RAM stack. */
+    .globl  mirror_resume
+mirror_resume:
+resume_entry:
+    move.w  #0x2700,%sr
+    move.l  mresume_ptr(%pc),%a1
+    tst.l   %a1
+    beq     mirror_reboot
+    cmp.l   #1,128(%a1)
+    bne     mirror_reboot
+    move.l  mstack_ptr(%pc),%d0
+    beq.s   1f
+    move.l  %d0,%sp
+1:  lea     zero_tc(%pc),%a0        /* MMU off while copying (identity) */
+    .long   0xf0104000              /* pmove (a0),tc */
+    .long   0xf0100800              /* pmove (a0),tt0 */
+    .long   0xf0002400              /* pflusha */
+    clr.b   0xfffffa07.w            /* MFP: no interrupt sources */
+    clr.b   0xfffffa09.w
+    clr.b   0xfffffa19.w            /* timers A, B stopped */
+    clr.b   0xfffffa1b.w
+    clr.b   0xfffffa0b.w            /* nothing pending / in service */
+    clr.b   0xfffffa0d.w
+    clr.b   0xfffffa0f.w
+    clr.b   0xfffffa11.w
+    move.b  #8,0xffff8800.w         /* YM: volumes 0 */
+    clr.b   0xffff8802.w
+    move.b  #9,0xffff8800.w
+    clr.b   0xffff8802.w
+    move.b  #10,0xffff8800.w
+    clr.b   0xffff8802.w
+    move.l  88(%a1),%d1             /* regions: source <- buffer */
+    lea     92(%a1),%a2
+7:  subq.l  #1,%d1
+    bmi.s   8f
+    move.l  (%a2)+,%a3              /* buffer */
+    move.l  (%a2)+,%a4              /* source */
+    move.l  (%a2)+,%d2
+    lsr.l   #4,%d2
+    beq.s   7b
+6:  move.l  (%a3)+,(%a4)+
+    move.l  (%a3)+,(%a4)+
+    move.l  (%a3)+,(%a4)+
+    move.l  (%a3)+,(%a4)+
+    subq.l  #1,%d2
+    bne.s   6b
+    bra.s   7b
+8:  lea     76(%a1),%a0
+    .long   0xf0100800              /* pmove (a0),tt0 */
+    lea     80(%a1),%a0
+    .long   0xf0100c00              /* pmove (a0),tt1 */
+    tst.l   64(%a1)                 /* the kernel's TC: enabled? */
+    bpl.s   2f
+    lea     68(%a1),%a0
+    .long   0xf0104c00              /* pmove (a0),crp */
+    lea     64(%a1),%a0
+    .long   0xf0104000              /* pmove (a0),tc */
+2:  .long   0xf0002400              /* pflusha */
+    move.l  60(%a1),%d0
+    or.l    #0x0808,%d0             /* clear both caches */
+    .long   0x4e7b0002              /* movec d0,cacr */
+    move.l  56(%a1),%d0
+    .long   0x4e7b0801              /* movec d0,vbr */
+    move.l  #1,84(%a1)
+    move.l  132(%a1),%a0
+    move.l  %a0,%usp
+    movem.l 4(%a1),%d2-%d7/%a2-%a6
+    move.l  48(%a1),%sp
+    moveq   #1,%d0
+    rts
 
 /* Back to ATOS: a cold boot of the ROM (the ATOS BIOS), as the RAM-TOS does
    when its program ends (port/emutos bios.c): MMU off, VBR 0, reset vector. */

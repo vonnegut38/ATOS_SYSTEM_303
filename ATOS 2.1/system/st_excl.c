@@ -4,9 +4,13 @@
  * show the Shifter screen on the ET4000 through the mirror blob
  * (include/st_mirror.h, system/st_mirror*.{S,c}).
  *
- * This is a one-way trip, like booting a different OS: the RAM-TOS is copied
- * over the ATOS kernel.  Back to ATOS = reset.  It is meant for games and
- * demos that program the ST chips themselves and can never run in a window.
+ * Back to ATOS: ESC ESC (or Alt+F4) -> "EXIT TO ATOS? Y/N", or the program
+ * ends.  With enough TT-RAM the trip is not one-way: launch saves the
+ * kernel's context and copies ST-RAM and the RAM-TOS window to TT-RAM, the
+ * blob's resume entry copies them back and returns from launch, and
+ * st_excl_resume() sets the chips up again (no reboot).  Without the copy
+ * it is a reset, as before.  Meant for games and demos that program the ST
+ * chips themselves and can never run in a window.
  */
 #include <stdint.h>
 #include "st_mirror.h"
@@ -22,13 +26,29 @@ uint32_t kernel_st_ram_bytes;
 volatile uint32_t kdbg_excl_stage, kdbg_excl_err;
 volatile uint32_t kdbg_excl_blob, kdbg_excl_state, kdbg_excl_vbr;
 
+/* everything allocated for one trip, freed when ATOS comes back */
+static void *excl_allocs[24];
+static unsigned excl_n;
+static void *track(void *p)
+{
+    if (p && excl_n < sizeof excl_allocs / sizeof excl_allocs[0])
+        excl_allocs[excl_n++] = p;
+    return p;
+}
+static void excl_free_all(void)
+{
+    while (excl_n)
+        (void)kmem_free(excl_allocs[--excl_n], KMEM_OWNER_KERNEL);
+}
+
 static void *tt_alloc(uint32_t bytes)
 {
-    uint8_t *p = (uint8_t *)kmem_alloc(bytes, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+    uint8_t *p = (uint8_t *)track(kmem_alloc(bytes, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
     /* Everything here must survive the RAM-TOS and the program it runs, which
        only know ST-RAM: refuse an ST-RAM fallback. */
     if (p && (uint32_t)(uintptr_t)p < 0x01000000u) {
         kmem_free(p, KMEM_OWNER_KERNEL);
+        --excl_n;
         return 0;
     }
     if (p) {
@@ -43,7 +63,117 @@ static int32_t fail(uint32_t stage, int32_t err)
 {
     kdbg_excl_stage = stage;
     kdbg_excl_err = (uint32_t)err;
+    excl_free_all();
     return err;
+}
+
+/* what the chips looked like before the trip (kernel BSS: in the snapshot) */
+static struct {
+    uint16_t w, h; uint8_t bpp, have_dac;
+    uint8_t shifter[0x62];                     /* 0xFF8200.. */
+    uint8_t mfp[0x30];                         /* 0xFFFA00.. (odd bytes) */
+    uint8_t *dac;                              /* 768 bytes, TT-RAM */
+} excl_saved;
+
+extern void kernel_wm_damage_all(void);
+extern void kernel_wm_desktop_repaint(void);
+extern void kblock_cache_clear(void);
+extern int kernel_preemption_enable(void);
+extern uint8_t kvideo_mode_bpp(void);
+extern uint16_t kvideo_mode_width(void);
+extern uint16_t kvideo_mode_height(void);
+
+static void excl_save_chips(void)
+{
+    volatile uint8_t *io = (volatile uint8_t *)(uintptr_t)VOFA_IO;
+    unsigned i;
+    excl_saved.w = kvideo_mode_width(); excl_saved.h = kvideo_mode_height();
+    excl_saved.bpp = kvideo_mode_bpp();
+    /* only registers a Mega ST has (0xFF8261 and friends bus-error) */
+    excl_saved.shifter[0x01] = *(volatile uint8_t *)0xFFFF8201u;
+    excl_saved.shifter[0x03] = *(volatile uint8_t *)0xFFFF8203u;
+    excl_saved.shifter[0x0a] = *(volatile uint8_t *)0xFFFF820Au;
+    excl_saved.shifter[0x60] = *(volatile uint8_t *)0xFFFF8260u;
+    for (i = 0x40u; i < 0x60u; ++i)
+        excl_saved.shifter[i] = *(volatile uint8_t *)(uintptr_t)(0xFFFF8200u + i);
+    for (i = 1; i < sizeof excl_saved.mfp; i += 2u)
+        excl_saved.mfp[i] = *(volatile uint8_t *)(uintptr_t)(0xFFFFFA00u + i);
+    excl_saved.have_dac = 0;
+    if (excl_saved.dac) {
+        io[0x3c7] = 0;
+        for (i = 0; i < 768u; ++i)
+            excl_saved.dac[i] = io[0x3c9];
+        /* a RAMDAC that cannot be read back gives one value everywhere */
+        for (i = 1; i < 768u; ++i)
+            if (excl_saved.dac[i] != excl_saved.dac[0]) { excl_saved.have_dac = 1; break; }
+    }
+}
+
+static void ikbd_send(uint8_t b)
+{
+    uint32_t n = 200000u;
+    while (!(*(volatile uint8_t *)0xFFFFFC00u & 2u) && --n) ;
+    *(volatile uint8_t *)0xFFFFFC02u = b;
+}
+
+/* Back from the trip: memory and CPU are as at launch; the chips are not. */
+static int32_t st_excl_resume(void)
+{
+    volatile uint8_t *mfp = (volatile uint8_t *)0xFFFFFA00u;
+    volatile uint8_t *io = (volatile uint8_t *)(uintptr_t)VOFA_IO;
+    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
+    unsigned i;
+    uint16_t sr;
+    __asm__ __volatile__("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+    p[0] = p[1] = p[2] = p[3] = 0;              /* no 'EXCL' for the next boot */
+    /* Shifter: screen base, sync, resolution, palette */
+    *(volatile uint8_t *)0xFFFF8201u = excl_saved.shifter[0x01];
+    *(volatile uint8_t *)0xFFFF8203u = excl_saved.shifter[0x03];
+    *(volatile uint8_t *)0xFFFF820Au = excl_saved.shifter[0x0a];
+    *(volatile uint8_t *)0xFFFF8260u = excl_saved.shifter[0x60];
+    for (i = 0x40u; i < 0x60u; ++i)
+        *(volatile uint8_t *)(uintptr_t)(0xFFFF8200u + i) = excl_saved.shifter[i];
+    /* YM: silent, all channels off */
+    *(volatile uint8_t *)0xFFFF8800u = 7u; *(volatile uint8_t *)0xFFFF8802u = 0xffu;
+    for (i = 8u; i < 11u; ++i) {
+        *(volatile uint8_t *)0xFFFF8800u = (uint8_t)i; *(volatile uint8_t *)0xFFFF8802u = 0;
+    }
+    /* MFP: as before the trip; timer data registers read back counts, so
+       Timer C (200 Hz) and D get their standard reloads */
+    mfp[0x19] = mfp[0x1b] = mfp[0x1d] = 0;
+    mfp[0x03] = excl_saved.mfp[0x03]; mfp[0x05] = excl_saved.mfp[0x05];
+    mfp[0x17] = excl_saved.mfp[0x17];
+    mfp[0x1f] = excl_saved.mfp[0x1f]; mfp[0x21] = excl_saved.mfp[0x21];
+    mfp[0x23] = 192u; mfp[0x25] = excl_saved.mfp[0x25] ? excl_saved.mfp[0x25] : 2u;
+    mfp[0x19] = excl_saved.mfp[0x19]; mfp[0x1b] = excl_saved.mfp[0x1b];
+    mfp[0x1d] = excl_saved.mfp[0x1d];
+    mfp[0x0b] = mfp[0x0d] = mfp[0x0f] = mfp[0x11] = 0;
+    /* keyboard: ACIA and IKBD reset (relative mouse, joystick events) */
+    *(volatile uint8_t *)0xFFFFFC00u = 3u;
+    *(volatile uint8_t *)0xFFFFFC00u = 0x96u;
+    ikbd_send(0x80u); ikbd_send(0x01u);
+    (void)kernel_preemption_enable();           /* Timer C + ACIA vectors, ring */
+    mfp[0x07] = excl_saved.mfp[0x07]; mfp[0x09] = excl_saved.mfp[0x09];
+    mfp[0x13] = excl_saved.mfp[0x13]; mfp[0x15] = excl_saved.mfp[0x15];
+    /* the card: the desktop's mode and RAMDAC */
+    (void)kvideo_program_mode_format(excl_saved.w, excl_saved.h, excl_saved.bpp);
+    if (excl_saved.have_dac) {
+        io[0x3c8] = 0;
+        for (i = 0; i < 768u; ++i)
+            io[0x3c9] = excl_saved.dac[i];
+    } else {
+        extern void kgfx_palette_defaults(void);
+        kgfx_palette_defaults();
+    }
+    /* the game may have written to the disk behind the kernel's cache */
+    kblock_cache_clear();
+    excl_free_all();
+    excl_saved.dac = 0;
+    kdbg_excl_stage = 20u;
+    __asm__ __volatile__("move.w %0,%%sr" :: "d"(sr) : "memory");
+    kernel_wm_damage_all();
+    kernel_wm_desktop_repaint();
+    return 0;
 }
 
 /* bootdrive: 0 = A:, 2 = C: ...; prg: optional program for the RAM-TOS to
@@ -57,7 +187,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     st_mirror_state_t *m;
     uint32_t *vbr;
     uint8_t *tramp;
-    typedef void (*launch_t)(const void *, void *, uint32_t, uint32_t, uint32_t);
+    typedef int (*launch_t)(const void *, void *, uint32_t, uint32_t, uint32_t);
 
     int ste = (bootdrive & 0x200u) != 0;      /* TOS.CFG MACHINE=STE */
 
@@ -181,9 +311,9 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     {
         uint32_t *la = (uint32_t *)tt_alloc(256u * 4u + 16u);
         uint32_t *lb = (uint32_t *)tt_alloc(512u * 4u + 16u);
-        uint32_t *lc = (uint32_t *)kmem_alloc(128u * 4u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        uint32_t *lc = (uint32_t *)track(kmem_alloc(128u * 4u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         /* STE: RAM pages standing in for 0xFF8200, 0xFF8900, 0xFF9200 */
-        uint8_t *shp = (uint8_t *)kmem_alloc(0x300u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        uint8_t *shp = (uint8_t *)track(kmem_alloc(0x300u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         if (ste && shp) {
             volatile uint8_t *hw = (volatile uint8_t *)0xFFFF8200u;
             for (i = 0; i < 0x300u; ++i)
@@ -198,7 +328,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             m->hw_sync = shp[0x0a]; m->hw_res = shp[0x60]; m->hw_hi = shp[0x01]; m->hw_mid = shp[0x03];
         } else if (ste)
             ste = 0, m->ste = 0;
-        uint8_t *zp = (uint8_t *)kmem_alloc(0x8000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        uint8_t *zp = (uint8_t *)track(kmem_alloc(0x8000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)ST_EXCL_PARAMS;
         extern volatile uint32_t g_world_tt_bytes;
         uint32_t tt_blocks = g_world_tt_bytes >> 24;
@@ -256,6 +386,28 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         }
     }
 
+    /* exit without a reboot: snapshot of ST-RAM and the RAM-TOS window */
+    {
+        st_resume_t *rb = (st_resume_t *)tt_alloc(sizeof(st_resume_t));
+        uint32_t st_top = kernel_st_ram_bytes ? kernel_st_ram_bytes : 0x400000u;
+        uint32_t st_len = (st_top - 8u) & ~15u, tt_len = (size + 0x100000u + 15u) & ~15u;
+        uint8_t *b1 = rb ? (uint8_t *)track(kmem_alloc(st_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1)) : 0;
+        uint8_t *b2 = b1 ? (uint8_t *)track(kmem_alloc(tt_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1)) : 0;
+        excl_saved.dac = (uint8_t *)track(kmem_alloc(768u, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
+        if (rb && b1 && b2 && (uint32_t)(uintptr_t)b1 >= 0x01000000u && (uint32_t)(uintptr_t)b2 >= 0x01000000u &&
+            !((uint32_t)(uintptr_t)b2 < beg + tt_len && (uint32_t)(uintptr_t)b2 + tt_len > beg) &&
+            !((uint32_t)(uintptr_t)b1 < beg + tt_len && (uint32_t)(uintptr_t)b1 + st_len > beg)) {
+            rb->nreg = 2u;
+            rb->reg[0][0] = (uint32_t)(uintptr_t)b1; rb->reg[0][1] = 8u;  rb->reg[0][2] = st_len;
+            rb->reg[1][0] = (uint32_t)(uintptr_t)b2; rb->reg[1][1] = beg; rb->reg[1][2] = tt_len;
+            rb->magic = ST_RESUME_MAGIC;
+            *(st_resume_t **)(void *)(blob + ST_MIRROR_OFF_RBLK) = rb;
+        }
+        if ((uint32_t)(uintptr_t)excl_saved.dac < 0x01000000u)
+            excl_saved.dac = 0;
+        excl_save_chips();
+    }
+
     /* the card: 640x480, 16 colours planar (256 colours chunky in mode8); black */
     {
         int r = kvideo_program_mode_format(640u, 480u, m->mode8 ? 8u : 4u);
@@ -283,7 +435,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     }
 
     kdbg_excl_stage = 8u;
-    ((launch_t)(void *)(blob + ST_MIRROR_OFF_LAUNCH))(img, (void *)(uintptr_t)beg, size, entry,
-                                                     (uint32_t)(uintptr_t)vbr);
+    if (((launch_t)(void *)(blob + ST_MIRROR_OFF_LAUNCH))(img, (void *)(uintptr_t)beg, size, entry,
+                                                         (uint32_t)(uintptr_t)vbr) == 1)
+        return st_excl_resume();                /* the program ended or ESC ESC -> Y */
     return fail(9u, -1);                        /* not reached */
 }

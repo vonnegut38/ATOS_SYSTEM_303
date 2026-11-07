@@ -1036,8 +1036,24 @@ void mirror_acia(uint32_t status_before)
         return;
     b = ACIA_DATA;                      /* the byte the handler just took */
     ++m->kb_bytes;
+    /* diagnostics for a debugger: count and last bytes at params+0x70 */
+    {
+        volatile uint8_t *d = (volatile uint8_t *)(uintptr_t)(ST_EXCL_PARAMS + 0x70u);
+        *(volatile uint32_t *)(void *)d = m->kb_bytes;
+        d[4 + (m->kb_bytes & 7u)] = b;
+    }
     if (m->kb_skip) { --m->kb_skip; return; }
     if (b >= 0xf6u) { m->kb_skip = (uint8_t)ikbd_follow(b); return; }
+    if (b == 0x01u) {                           /* ESC: twice within 0.7 s */
+        if (m->esc_seen && m->frames - m->esc_frame <= 35u) {
+            m->quit_req = 1u;
+            m->esc_seen = 0u;
+        } else {
+            m->esc_seen = 1u;
+            m->esc_frame = m->frames;
+        }
+    } else if (b < 0x80u && b != 0x38u)
+        m->esc_seen = 0u;                       /* another key between them */
     if (b == 0x38u) m->kb_alt = 1u;             /* Alt down */
     else if (b == 0xb8u) m->kb_alt = 0u;        /* Alt up */
     else if (b == 0x3eu && m->kb_alt) m->quit_req = 1u;   /* F4 with Alt */
@@ -1076,6 +1092,7 @@ static void dialog_text(st_mirror_state_t *m, unsigned y, const char *t)
 }
 
 extern void mirror_reboot(void) __attribute__((noreturn));
+extern void mirror_resume(void) __attribute__((noreturn));
 
 static void mirror_dialog(st_mirror_state_t *m)
 {
@@ -1093,9 +1110,8 @@ static void mirror_dialog(st_mirror_state_t *m)
     card_clear(m);
     dac_set(m, 0u, 0u, 0u, 0u);
     dac_set(m, 1u, 7u, 7u, 7u);
-    dialog_text(m, 200u, "End the game and");
-    dialog_text(m, 224u, "return to ATOS?");
-    dialog_text(m, 264u, "Y = yes    N = no");
+    dialog_text(m, 212u, "EXIT TO ATOS?");
+    dialog_text(m, 252u, "Y / N");
 
     while (!done) {
         if (!(ACIA_CTRL & 1u))
@@ -1104,7 +1120,7 @@ static void mirror_dialog(st_mirror_state_t *m)
         if (skip) { --skip; continue; }
         if (b >= 0xf6u) { skip = (uint8_t)ikbd_follow(b); continue; }
         if (b == 0x15u || b == 0x2cu)           /* Y (or Z on a QWERTZ map) */
-            mirror_reboot();
+            mirror_resume();                    /* reboots if there is no snapshot */
         if (b == 0x31u || b == 0x01u)           /* N or Esc */
             done = 1;
     }

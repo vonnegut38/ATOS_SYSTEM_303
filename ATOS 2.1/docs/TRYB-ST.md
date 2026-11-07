@@ -203,3 +203,22 @@ rozdzielczość - pod-wywołanie 2.  Na prawdziwym sprzęcie (bez NatFeat)
 zostaje 16 kolorów i pętle 68k.  Hatari: docs/hatari-natfeats-atos.c.txt
 (kopia src/debug/natfeats.c).  FASTER: niebo z gradientem, czerwony
 samochód, zielone drzewa - wcześniej cały ekran w kolorach dolnego paska.
+
+## ESC ESC i wyjście bez restartu (2026-11-07)
+
+Dwa naciśnięcia ESC w ciągu ~0,7 s (albo Alt+F4) pokazują "EXIT TO ATOS?
+Y / N".  N lub Esc - gra rusza dalej; Y - powrót na pulpit ATOS bez
+restartu.  Także koniec programu (Pexec wraca w RAM-TOS, port/emutos
+bios.c) wraca tą drogą.
+
+Jak: st_excl.c przed startem przydziela w TT-RAM st_resume_t i bufory na
+ST-RAM (8..phystop) i okno RAM-TOS (beg..beg+rozmiar+1 MB), zapisuje
+rejestry Shiftera, MFP, RAMDAC i tryb karty.  launch (st_mirror_entry.S)
+zapisuje kontekst jądra (d2-d7/a2-a6, SP, USP, SR, VBR, CACR, TC, CRP, TT0,
+TT1) i kopiuje pamięć.  resume_entry (blob +32): MMU off, MFP wyciszony,
+pamięć z powrotem, MMU/VBR/CACR/rejestry jądra, rts z launch z d0 = 1.
+st_excl_resume(): Shifter, YM, MFP (Timer C = 192), reset ACIA i IKBD,
+kernel_preemption_enable, tryb karty i RAMDAC, kblock_cache_clear (gra
+mogła pisać na dysk), zwolnienie pamięci, odmalowanie pulpitu.  Bez
+pamięci na kopię - jak dawniej restart.  Ograniczenie: gra przerwana w
+trakcie operacji dyskowej może zostawić kontroler w złym stanie.
