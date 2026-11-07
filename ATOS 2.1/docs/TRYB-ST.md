@@ -178,3 +178,14 @@ THIS MACHINE REPORTS NONE - CANNOT START.
 
 (przyczyna: pierwsza instrukcja `kernel_main` pisała licznik diagnostyczny pod
 `0x03F00404`, czyli w TT-RAM - usunięte).
+
+## FASTER (2026-11-07) i wykrywanie monitora
+
+FASTER (Jonathan Thomas, 2024, freeware, STE) w \GAMES\FASTER (LEMANS.PRG,
+TOS.CFG: FULLSCREEN=1, MACHINE=STE) wpadał w pętlę restartów RAM-TOS.
+Przyczyna: EmuTOS w VBL sprawdza zmianę monitora (screen.c) i na STE odwraca
+bit GPIP7, gdy DMA dźwięku gra (na STE ten bit jest XOR-owany z "sound
+active").  U nas rejestry DMA to cień w RAM na Mega ST, MFP podaje zwykły
+bit monitora - po starcie dźwięku EmuTOS widział "mono", wołał swv_vec i
+restartował się.  Poprawka: w buildzie ATOS_EXCL bez odwracania.  Gra działa
+(tryb demo, jazda, HUD); kolory mapowane na 16 kolorów karty.

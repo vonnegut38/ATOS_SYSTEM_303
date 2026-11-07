@@ -1288,8 +1288,17 @@ void detect_monitor_change(void)
         }
 
         set_sr(sr);
+#ifndef ATOS_EXCL
         if (dmaplay & 1)
             monoflag = -monoflag;
+#else
+        /* ATOS exclusive ST mode: the STE sound registers are a RAM shadow on
+           a Mega ST, whose MFP GPIP7 is the plain monochrome-detect line (no
+           XOR with 'DMA sound active').  Inverting it here made every game
+           that starts DMA sound look like a monitor change -> swv_vec ->
+           reboot loop (FASTER). */
+        (void)dmaplay;
+#endif
     }
 
     if (HAS_TT_SHIFTER)

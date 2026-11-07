@@ -11,6 +11,12 @@ os.makedirs(W + "/upapps", exist_ok=True)
 for app in ("UNPACK", "UNRAR", "DESKTOP", "FILEOPS"): shutil.copy(P + "/build/system/%s.APP" % app, W + "/upapps/%s.APP" % app)
 r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\SYSTEM\\APP", W + "/upapps"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\USERS\\ARCH", W + "/uparch"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
+if os.path.isdir(W + "/upsys"):
+    r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\SYSTEM", W + "/upsys"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
+if os.path.isdir(W + "/uproot"):
+    r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\", W + "/uproot"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
+if os.path.isdir(W + "/upgame"):
+    r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\GAMES", W + "/upgame"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 sym = {}
 for l in subprocess.run("/usr/local/bin/m68k-elf-nm '%s/build/system/kernel.elf'" % P, shell=True, capture_output=True, text=True).stdout.splitlines():
     p = l.split()
@@ -67,6 +73,7 @@ for st in steps:
     elif st[0] == "rclk": ev(st[1], st[2], 0); time.sleep(0.3); ev(st[1], st[2], 2); ev(st[1], st[2], 0)
     elif st[0] == "sleep": time.sleep(st[1])
     elif st[0] == "shot": shot(st[1], 1)
+    elif st[0] == "cmd": c(st[1], 0.5)
     elif st[0] == "key": c("hatari-event keypress %s" % st[1], 0.3)
     elif st[0] == "pcon": c("hatari-debug w $%x $00 $00 $00 $00" % sym["kdbg_pcprof_n"], 0.1); c("hatari-debug w $%x $01" % sym["kdbg_pcprof_on"], 0.1); c("hatari-debug echo T0", 0.05); m("kernel_timer_ticks")
     elif st[0] == "pcoff": c("hatari-debug w $%x $00" % sym["kdbg_pcprof_on"], 0.1); m("kdbg_pcprof_n"); c("hatari-debug savebin /tmp/pcprof.bin $%x %d" % (sym["kdbg_pcprof"], 2048*8), 1)
