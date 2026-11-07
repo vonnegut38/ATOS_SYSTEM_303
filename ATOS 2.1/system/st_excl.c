@@ -114,6 +114,9 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         if (ksnd_nf_probe("NF_ATOS_STMIR", &id) == 1 && id) {
             m->nf_mir = id;
             m->every = 1u;
+            /* STE games change colours per raster band: with the host
+               drawing, the card runs 640x480 in 256 colours */
+            m->mode8 = (uint8_t)(ste ? 1u : 0u);
         }
         id = 0;
         if (ksnd_nf_probe("NF_ATOS_DMASND", &id) == 1 && id)
@@ -253,12 +256,13 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         }
     }
 
-    /* the card: 640x480, 16 colours, planar; black */
+    /* the card: 640x480, 16 colours planar (256 colours chunky in mode8); black */
     {
-        int r = kvideo_program_mode_format(640u, 480u, 4u);
+        int r = kvideo_program_mode_format(640u, 480u, m->mode8 ? 8u : 4u);
         if (r < 0)
             return fail(7u, r);
-        vofa_et4000_vram_fill((uintptr_t)VOFA_MEM, ST_MIRROR_PITCH * ST_MIRROR_H, 0u);
+        vofa_et4000_vram_fill((uintptr_t)VOFA_MEM,
+                              (m->mode8 ? ST_MIRROR_PITCH8 : ST_MIRROR_PITCH) * ST_MIRROR_H, 0u);
     }
 
     /* Mono monitor (MFP GPIP7 low): put the Shifter in high resolution, as

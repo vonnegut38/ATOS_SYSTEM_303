@@ -189,3 +189,17 @@ active").  U nas rejestry DMA to cień w RAM na Mega ST, MFP podaje zwykły
 bit monitora - po starcie dźwięku EmuTOS widział "mono", wołał swv_vec i
 restartował się.  Poprawka: w buildzie ATOS_EXCL bez odwracania.  Gra działa
 (tryb demo, jazda, HUD); kolory mapowane na 16 kolorów karty.
+
+## 256 kolorów i paleta per linia (2026-11-07)
+
+W Hatari (NatFeat NF_ATOS_STMIR) tryb STE ustawia kartę na 640x480x8
+(chunky) zamiast 16 kolorów.  Hooki Timer B (mirror_tb_pre/post) notują
+każdą zmianę palety przez handler programu jako pasek od linii z licznika
+obrazu (do 48 pasków na klatkę).  Każdy kolor STE (4096) dostaje własny
+indeks karty (pamięć podręczna c_idx, DAC pisany tylko dla nowych kolorów;
+po zapełnieniu 255 indeksów - od nowa w następnej klatce).  Host rysuje
+linie z mapą koloru danego paska (pod-wywołanie 1), średnią i wysoką
+rozdzielczość - pod-wywołanie 2.  Na prawdziwym sprzęcie (bez NatFeat)
+zostaje 16 kolorów i pętle 68k.  Hatari: docs/hatari-natfeats-atos.c.txt
+(kopia src/debug/natfeats.c).  FASTER: niebo z gradientem, czerwony
+samochód, zielone drzewa - wcześniej cały ekran w kolorach dolnego paska.

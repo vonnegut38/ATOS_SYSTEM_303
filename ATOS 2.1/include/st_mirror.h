@@ -64,6 +64,10 @@
 #define ST_MIRROR_H         480u
 #define ST_MIRROR_PITCH     320u           /* 4 bytes per 8 pixels */
 #define ST_MIRROR_TOP       40u            /* 400 visible lines, centred */
+/* 256-colour card mode (Hatari, STE mode): 640x480x8 chunky, and the
+   palette is noted per raster band (Timer B handlers that change colours) */
+#define ST_MIRROR_PITCH8    640u
+#define ST_MB_MAX           48u            /* palette bands per frame */
 
 /* STE split screen: a Timer B handler that writes the video counter
    ($FF8205-09) mid-frame starts a second picture (a status panel) below
@@ -137,6 +141,19 @@ typedef struct st_mirror_state {
     st_split_t sp;                         /* split of the frame being displayed */
     st_split_t act;                        /* split of the last full frame (mirrored) */
     uint8_t  shadow[32000];                /* ST screen as shown on the card */
+    /* 256-colour mode (mode8): card 640x480x8; every STE colour gets its own
+       card index (c_idx, kept across frames), every raster band its map */
+    uint8_t  mode8, c_flush, b_n, ab_n;
+    uint32_t c_used;                       /* card indices in use (0 = black) */
+    uint32_t ab_age, b_over;
+    uint16_t b_line[ST_MB_MAX];            /* bands of the frame being displayed */
+    uint16_t b_pal[ST_MB_MAX][16];
+    uint16_t ab_line[ST_MB_MAX];           /* bands of the last full frame */
+    uint16_t ab_pal[ST_MB_MAX][16];
+    uint16_t c_idx[4096];                  /* STE colour -> card index, 0 = none */
+    uint8_t  lband[200];                   /* ST line -> band */
+    uint8_t  bmap[ST_MB_MAX * 16u];        /* band, ST colour -> card index */
+    uint32_t nfq[12];                      /* NatFeat block for the 8 bpp calls */
 } st_mirror_state_t;
 
 #endif

@@ -1,0 +1,676 @@
+/*
+ * Hatari - natfeats.c
+ * 
+ * Copyright (C) 2012-2016, 2019-2022, 2025 by Eero Tamminen
+ *
+ * This file is distributed under the GNU General Public License, version 2
+ * or at your option any later version. Read the file gpl.txt for details.
+ *
+ * natfeats.c - Hatari Native features identification and call forwarding,
+ * modeled after similar code in Aranym.  See tests/natfeats/ for more info.
+ */
+const char Natfeats_fileid[] = "Hatari natfeats.c";
+
+#include <stdio.h>
+#include "main.h"
+#include "version.h"
+#include "configuration.h"
+#include "stMemory.h"
+#include "m68000.h"
+#include "reset.h"
+#include "natfeats.h"
+#include "debugui.h"
+#include "statusbar.h"
+#include "nf_scsidrv.h"
+#include "nf_atos_sound.h"
+#include "log.h"
+#include "vofa.h"
+#include "sound.h"
+#include <math.h>
+
+/* maximum input string length */
+#define NF_MAX_STRING 4096
+
+/* whether to allow XBIOS(255) style
+ * Hatari command line parsing with "command" NF
+ */
+#define NF_COMMAND 0
+
+/* TODO:
+ * - supervisor vs. user stack handling?
+ * - clipboard and hostfs native features?
+ */
+
+
+/* ----------------------------------
+ * Native Features shared with Aranym
+ */
+
+/**
+ * Check whether given string address is valid
+ * and whether strings is of "reasonable" length.
+ *
+ * Returns string length or negative value for error.
+ */
+static int mem_string_ok(uint32_t addr)
+{
+	const char *buf;
+	int i;
+
+	if (!STMemory_CheckAreaType(addr, 1, ABFLAG_RAM | ABFLAG_ROM)) {
+		/* invalid starting address -> error */
+		M68000_BusError(addr, BUS_ERROR_READ, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, 0);
+		return -1;
+	}
+	buf = (const char *)STMemory_STAddrToPointer(addr);
+	if (STMemory_CheckAreaType(addr, NF_MAX_STRING, ABFLAG_RAM | ABFLAG_ROM)) {
+		/* valid area -> return length */
+		for (i = 0; i < NF_MAX_STRING; i++) {
+			if (!buf[i]) {
+				return i;
+			}
+		}
+		/* unterminated NF string -> error */
+		M68000_BusError(addr, BUS_ERROR_READ, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, 0);
+		return -1;
+	}
+	for (i = 0; i < NF_MAX_STRING; i++) {
+		if (!STMemory_CheckAreaType(addr + i, 1, ABFLAG_RAM | ABFLAG_ROM)) {
+			/* ends in invalid area -> error */
+			M68000_BusError(addr, BUS_ERROR_READ, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, 0);
+			return -1;
+		}
+		if (!buf[i]) {
+			return i;
+		}
+	}
+	assert(false); /* should never be reached */
+	return -1;
+}
+
+/**
+ * NF_NAME - emulator name
+ * Stack arguments are:
+ * - pointer to buffer for emulator name, and
+ * - uint32_t for its size
+ * subid == 1 -> emulator name includes also version information.
+ * Returns length of the name
+ */
+static bool nf_name(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	uint32_t ptr, len;
+	const char *str;
+	char *buf;
+
+	ptr = STMemory_ReadLong(stack);
+	len = STMemory_ReadLong(stack + SIZE_LONG);
+	LOG_TRACE(TRACE_NATFEATS, "NF_NAME[%d](0x%x, %d)\n", subid, ptr, len);
+
+	if ( !STMemory_CheckAreaType ( ptr, len, ABFLAG_RAM | ABFLAG_ROM ) ) {
+		M68000_BusError(ptr, BUS_ERROR_WRITE, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, 0);
+		return false;
+	}
+	if (subid == 1) {
+		str = PROG_NAME;
+	} else {
+		str = "Hatari";
+	}
+	buf = (char *)STMemory_STAddrToPointer ( ptr );
+	*retval = snprintf(buf, len, "%s", str);
+	return true;
+}
+
+/**
+ * NF_VERSION - NativeFeatures version
+ * returns version number
+ */
+static bool nf_version(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	LOG_TRACE(TRACE_NATFEATS, "NF_VERSION() -> 0x00010000\n");
+	*retval = 0x00010000;
+	return true;
+}
+
+/**
+ * NF_CYCLES - Hatari cycles counter
+ * returns lower 32-bits (unsigned)
+ */
+static bool nf_cycles(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	const uint32_t value = CyclesGlobalClockCounter & 0xffffffff;
+	LOG_TRACE(TRACE_NATFEATS, "NF_CYCLES() -> 0x%x\n", value);
+	*retval = value;
+	return true;
+}
+
+/**
+ * NF_STDERR - print string to stderr
+ * Stack arguments are:
+ * - pointer to buffer containing the string
+ * Returns printed string length
+ */
+static bool nf_stderr(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	const char *str;
+	uint32_t ptr;
+
+	ptr = STMemory_ReadLong(stack);
+	LOG_TRACE(TRACE_NATFEATS, "NF_STDERR(0x%x)\n", ptr);
+
+	*retval = 0;
+	if (subid) {
+		/* unrecognized subid, nothing printed */
+		return true;
+	}
+	if (mem_string_ok(ptr) < 0) {
+		return false;
+	}
+	str = (const char *)STMemory_STAddrToPointer (ptr);
+	*retval = fprintf(stderr, "%s", str);
+	fflush(stderr);
+	return true;
+}
+
+/**
+ * NF_SHUTDOWN - reset or exit emulator
+ *
+ * Needs to be called from supervisor mode
+ */
+static bool nf_shutdown(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	const char *msg;
+
+	LOG_TRACE(TRACE_NATFEATS, "NF_SHUTDOWN[%d]()\n", subid);
+	switch (subid) {
+	case 1:	/* warm reset */
+		msg = "warm reset";
+		Reset_Warm();
+		/* Some infos can change after 'reset' */
+		Statusbar_UpdateInfo();
+		break;
+	case 2:	/* cold reset (clear all) */
+		msg = "cold reset";
+		Reset_Cold();
+		/* Some infos can change after 'reset' */
+		Statusbar_UpdateInfo();
+		break;
+	case 0: /* shutdown */
+	case 3: /* poweroff */
+		msg = "poweroff";
+		ConfigureParams.Log.bConfirmQuit = false;
+		Main_RequestQuit(0);
+		break;
+	default:
+		/* unrecognized subid -> no-op */
+		return true;
+	}
+	fprintf(stderr, "NatFeats: %s\n", msg);
+	return true;
+}
+
+/* ----------------------------------
+ * Native Features specific to Hatari
+ */
+
+/**
+ * NF_EXIT - exit emulator with given exit code
+ * Stack arguments are:
+ * - emulator's int32_t exit value
+ */
+static bool nf_exit(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	int32_t exitval;
+
+	ConfigureParams.Log.bConfirmQuit = false;
+	exitval = STMemory_ReadLong(stack);
+	LOG_TRACE(TRACE_NATFEATS, "NF_EXIT(%d)\n", exitval);
+	Main_RequestQuit(exitval);
+	fprintf(stderr, "NatFeats: exit(%d)\n", exitval);
+	return true;
+}
+
+/**
+ * NF_DEBUGGER - invoke debugger
+ */
+static bool nf_debugger(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	LOG_TRACE(TRACE_NATFEATS, "NF_DEBUGGER()\n");
+	DebugUI(REASON_PROGRAM);
+	return true;
+}
+
+/**
+ * NF_FASTFORWARD - set fast forward state
+ * Stack arguments are:
+ * - state 0: off, >=1: on
+ * Returns previous fast-forward value
+ */
+static bool nf_fastforward(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	uint32_t val;
+
+	*retval = ConfigureParams.System.bFastForward;
+	if (subid) {
+		/* unrecognized sub id -> no-op */
+		val = *retval;
+	} else {
+		val = STMemory_ReadLong(stack);
+	}
+	LOG_TRACE(TRACE_NATFEATS, "NF_FASTFORWARD(%d -> %d)\n", *retval, val);
+	ConfigureParams.System.bFastForward = ( val ? true : false );
+	return true;
+}
+
+#if NF_COMMAND
+/**
+ * NF_COMMAND - execute Hatari (cli / debugger) command
+ * Stack arguments are:
+ * - pointer to command string
+ */
+static bool nf_command(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	const char *buffer;
+	uint32_t ptr;
+
+	if (subid) {
+		/* unrecognized sub id -> no-op */
+		return true;
+	}
+	ptr = STMemory_ReadLong(stack);
+	if (mem_string_ok(ptr) < 0) {
+		LOG_TRACE(TRACE_NATFEATS, "NF_COMMAND(0x%x) => BUS ERROR (invalid address)\n", ptr);
+		return false;
+	}
+	buffer = (const char *)STMemory_STAddrToPointer(ptr);
+	LOG_TRACE(TRACE_NATFEATS, "NF_COMMAND(0x%x \"%s\")\n", ptr, buffer);
+	Control_ProcessBuffer(buffer);
+	return true;
+}
+#endif
+
+/* ---------------------------- */
+
+#define FEATNAME_MAX 16
+
+
+/* NF_ATOS_STMIR: the ATOS exclusive-ST-mode mirror (ATOS 2.1 system/st_mirror.c,
+ * mirror_low_ste) done by the host.  The emulated TF536 executes ~2 MIPS
+ * (every access is timed like the 8 MHz ST bus), so converting a 32000-byte
+ * low resolution screen in 68k code took most of each frame.  On real
+ * hardware there is no NatFeat and the blob keeps its own loop.
+ * Argument: guest address of a parameter block (big-endian longs):
+ *   +0 source (ST-RAM) +4 line stride +8 fine scroll (0..15) +12 first line
+ *   +16 lines +20 card address +24 card pitch +28 first card line
+ *   +32 16 bytes colour map (pixel value -> card colour)
+ * Result: 16-pixel groups written. */
+/* ATOS mirror, 256-colour card (sub-call 1: low resolution with per-line
+ * colour maps; sub-call 2: medium/high resolution, palette indices). */
+static bool nf_atos_stmir8(uint32_t pb, uint32_t subid, uint32_t *retval)
+{
+	uint32_t base, card, pitch, top, y, j, groups = 0;
+	uint8_t *vram = VOFA_GetVram();
+
+	if (!vram || !STMemory_CheckAreaType(pb, 48, ABFLAG_RAM))
+		return true;
+	base = STMemory_ReadLong(pb);
+	card = STMemory_ReadLong(pb + 20) & (VOFA_VRAM_SIZE - 1);
+	pitch = STMemory_ReadLong(pb + 24); top = STMemory_ReadLong(pb + 28);
+	if (pitch < 640 || pitch > 4096)
+		return true;
+	if (subid == 1) {
+		uint32_t stride = STMemory_ReadLong(pb + 4), hs = STMemory_ReadLong(pb + 8) & 15;
+		uint32_t y0 = STMemory_ReadLong(pb + 12), n = STMemory_ReadLong(pb + 16);
+		uint32_t lb = STMemory_ReadLong(pb + 32), bm = STMemory_ReadLong(pb + 36);
+		uint8_t lband[200], bmap[48 * 16];
+		if (y0 >= 200 || !STMemory_CheckAreaType(lb, 200, ABFLAG_RAM) ||
+		    !STMemory_CheckAreaType(bm, 48 * 16, ABFLAG_RAM))
+			return true;
+		for (y = 0; y < 200; y++)
+			lband[y] = STMemory_ReadByte(lb + y) % 48;
+		for (y = 0; y < 48 * 16; y++)
+			bmap[y] = STMemory_ReadByte(bm + y);
+		if (n > 200 - y0)
+			n = 200 - y0;
+		for (y = 0; y < n; y++) {
+			uint32_t line = base + y * stride;
+			uint32_t row = card + (top + 2 * (y0 + y)) * pitch;
+			const uint8_t *map = bmap + lband[y0 + y] * 16;
+			uint8_t *o0, *o1;
+			if (!STMemory_CheckAreaType(line, 168, ABFLAG_RAM) || row + 2 * pitch > VOFA_VRAM_SIZE)
+				break;
+			o0 = vram + row; o1 = o0 + pitch;
+			for (j = 0; j < 20; j++) {
+				uint32_t w[8], p[4], bit;
+				int k;
+				for (k = 0; k < (hs ? 8 : 4); k++)
+					w[k] = STMemory_ReadWord(line + j * 8 + 2 * k);
+				for (k = 0; k < 4; k++)
+					p[k] = hs ? (((w[k] << hs) | (w[k + 4] >> (16 - hs))) & 0xffff) : w[k];
+				for (bit = 0x8000; bit; bit >>= 1) {
+					uint8_t c = map[((p[0] & bit) ? 1 : 0) | ((p[1] & bit) ? 2 : 0) |
+					                ((p[2] & bit) ? 4 : 0) | ((p[3] & bit) ? 8 : 0)];
+					*o0++ = c; *o0++ = c; *o1++ = c; *o1++ = c;
+				}
+				groups++;
+			}
+		}
+	} else if (subid == 2) {
+		uint32_t res = STMemory_ReadLong(pb + 4);
+		if (!STMemory_CheckAreaType(base, 32000, ABFLAG_RAM))
+			return true;
+		if (res == 1) {             /* 640x200, 2 planes, lines doubled */
+			for (y = 0; y < 200; y++) {
+				uint32_t row = card + (top + 2 * y) * pitch;
+				uint8_t *o0, *o1;
+				if (row + 2 * pitch > VOFA_VRAM_SIZE)
+					break;
+				o0 = vram + row; o1 = o0 + pitch;
+				for (j = 0; j < 40; j++) {
+					uint32_t a = STMemory_ReadWord(base + y * 160 + j * 4);
+					uint32_t b = STMemory_ReadWord(base + y * 160 + j * 4 + 2), bit;
+					for (bit = 0x8000; bit; bit >>= 1) {
+						uint8_t c = (uint8_t)(((a & bit) ? 1 : 0) | ((b & bit) ? 2 : 0));
+						*o0++ = c; *o1++ = c;
+					}
+					groups++;
+				}
+			}
+		} else {                    /* 640x400 mono */
+			for (y = 0; y < 400; y++) {
+				uint32_t row = card + (top + y) * pitch;
+				uint8_t *o;
+				if (row + pitch > VOFA_VRAM_SIZE)
+					break;
+				o = vram + row;
+				for (j = 0; j < 40; j++) {
+					uint32_t a = STMemory_ReadWord(base + y * 80 + j * 2), bit;
+					for (bit = 0x8000; bit; bit >>= 1)
+						*o++ = (a & bit) ? 1 : 0;
+					groups++;
+				}
+			}
+		}
+	}
+	*retval = groups;
+	return true;
+}
+
+static bool nf_atos_stmir(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	static uint16_t dbl[256];
+	static bool dbl_ok;
+	uint32_t pb = STMemory_ReadLong(stack);
+	uint32_t base, stride, hs, y0, n, card, pitch, top, y, j, groups = 0;
+	uint8_t map[16], *vram;
+	int ident = 1, i;
+
+	*retval = 0;
+	if (subid == 1 || subid == 2)
+		return nf_atos_stmir8(pb, subid, retval);
+	if (!STMemory_CheckAreaType(pb, 48, ABFLAG_RAM))
+		return true;
+	if (!dbl_ok) {
+		for (i = 0; i < 256; i++) {
+			uint16_t d = 0;
+			int b;
+			for (b = 0; b < 8; b++)
+				if (i & (0x80 >> b))
+					d |= (uint16_t)(0xc000u >> (2 * b));
+			dbl[i] = d;
+		}
+		dbl_ok = true;
+	}
+	base = STMemory_ReadLong(pb);      stride = STMemory_ReadLong(pb + 4);
+	hs = STMemory_ReadLong(pb + 8) & 15; y0 = STMemory_ReadLong(pb + 12);
+	n = STMemory_ReadLong(pb + 16);    card = STMemory_ReadLong(pb + 20);
+	pitch = STMemory_ReadLong(pb + 24); top = STMemory_ReadLong(pb + 28);
+	for (i = 0; i < 16; i++) {
+		map[i] = STMemory_ReadByte(pb + 32 + i) & 15;
+		if (map[i] != i)
+			ident = 0;
+	}
+	vram = VOFA_GetVram();
+	if (!vram || y0 >= 200 || pitch > 4096)
+		return true;
+	if (n > 200 - y0)
+		n = 200 - y0;
+	for (y = 0; y < n; y++) {
+		uint32_t line = base + y * stride;
+		uint32_t row = (card & (VOFA_VRAM_SIZE - 1)) + (top + 2 * (y0 + y)) * pitch;
+		uint8_t *out;
+		if (!STMemory_CheckAreaType(line, 168, ABFLAG_RAM) || row + 2 * pitch > VOFA_VRAM_SIZE)
+			break;
+		out = vram + row;
+		for (j = 0; j < 20; j++, out += 16) {
+			uint32_t w[8], p[4], d[4];
+			int k, pl;
+			for (k = 0; k < (hs ? 8 : 4); k++)
+				w[k] = STMemory_ReadWord(line + j * 8 + 2 * k);
+			for (k = 0; k < 4; k++)
+				p[k] = hs ? (((w[k] << hs) | (w[k + 4] >> (16 - hs))) & 0xffff) : w[k];
+			if (!ident) {
+				uint32_t q[4] = { 0, 0, 0, 0 }, bit;
+				for (bit = 0x8000; bit; bit >>= 1) {
+					unsigned c = map[((p[0] & bit) ? 1 : 0) | ((p[1] & bit) ? 2 : 0) |
+					                 ((p[2] & bit) ? 4 : 0) | ((p[3] & bit) ? 8 : 0)];
+					for (pl = 0; pl < 4; pl++)
+						if (c & (1u << pl))
+							q[pl] |= bit;
+				}
+				for (pl = 0; pl < 4; pl++)
+					p[pl] = q[pl];
+			}
+			for (pl = 0; pl < 4; pl++)
+				d[pl] = ((uint32_t)dbl[p[pl] >> 8] << 16) | dbl[p[pl] & 0xff];
+			for (k = 0; k < 4; k++)
+				for (pl = 0; pl < 4; pl++)
+					out[k * 4 + pl] = out[pitch + k * 4 + pl] = (uint8_t)(d[pl] >> (24 - 8 * k));
+			groups++;
+		}
+	}
+	*retval = groups;
+	return true;
+}
+
+
+/* NF_ATOS_DMASND: STE DMA sound of the ATOS exclusive ST mode, played by the
+ * emulator as the ATOS Sound accelerator (ESP32) would.  A Mega ST has no DMA
+ * sound; the ATOS mirror blob emulates its registers and, once a VBL, hands
+ * over the bytes the DMA would have played in that frame.  They are resampled
+ * to the output rate and mixed into Hatari's audio in emulated time, so the
+ * stream cannot drift against the emulated machine.
+ * Argument: guest address of a parameter block (big-endian longs):
+ *   +0 source (ST-RAM) +4 bytes +8 rate (Hz) +12 flags (bit 0 stereo)
+ *   +16 LMC1992 master (0..40) +20 left (0..20) +24 right (0..20)
+ * Result: output frames queued. */
+#define DMASND_RING 65536u
+static int16_t dmasnd_ring[DMASND_RING][2];
+static uint32_t dmasnd_w, dmasnd_r;
+static double dmasnd_phase;
+static int16_t dmasnd_last[2];
+uint32_t nf_dmasnd_frames, nf_dmasnd_drops;
+void nf_dmasnd_mix_into(int16_t (*buffer)[2], unsigned pos, unsigned frames, unsigned mask);
+
+static double lmc_gain(uint32_t v, uint32_t max, double floor_db)
+{
+	if (v > max) v = max;
+	if (v == 0) return 0.0;
+	return pow(10.0, (floor_db + 2.0 * v) / 20.0);
+}
+
+static bool nf_atos_dmasnd(uint32_t stack, uint32_t subid, uint32_t *retval)
+{
+	uint32_t pb = STMemory_ReadLong(stack);
+	uint32_t src, bytes, rate, stereo, n, queued = 0;
+	double step, master, gl, gr;
+	(void)subid;
+	*retval = 0;
+	if (!STMemory_CheckAreaType(pb, 28, ABFLAG_RAM) || nAudioFrequency <= 0)
+		return true;
+	src = STMemory_ReadLong(pb);       bytes = STMemory_ReadLong(pb + 4);
+	rate = STMemory_ReadLong(pb + 8);  stereo = STMemory_ReadLong(pb + 12) & 1;
+	master = lmc_gain(STMemory_ReadLong(pb + 16), 40, -80.0);
+	gl = master * lmc_gain(STMemory_ReadLong(pb + 20), 20, -40.0);
+	gr = master * lmc_gain(STMemory_ReadLong(pb + 24), 20, -40.0);
+	if (!bytes || bytes > 0x10000 || rate < 1000 || rate > 60000 ||
+	    !STMemory_CheckAreaType(src, bytes, ABFLAG_RAM))
+		return true;
+	n = stereo ? bytes / 2 : bytes;            /* input frames */
+	step = (double)rate / (double)nAudioFrequency;
+	/* linear interpolation between input frames; the phase carries over */
+	while (dmasnd_phase < (double)n) {
+		uint32_t k = (uint32_t)dmasnd_phase;
+		double f = dmasnd_phase - k;
+		int16_t out[2];
+		int c;
+		for (c = 0; c < 2; c++) {
+			int a, b;
+			uint32_t o = stereo ? 2 * k + c : k;
+			uint32_t o2 = stereo ? 2 * (k + 1) + c : k + 1;
+			a = (int8_t)STMemory_ReadByte(src + o);
+			b = (k + 1 < n) ? (int8_t)STMemory_ReadByte(src + o2) : a;
+			{
+				double v = (a + (b - a) * f) * 192.0 * (c ? gr : gl);
+				out[c] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+			}
+		}
+		if (((dmasnd_w - dmasnd_r) & 0xffffffffu) >= DMASND_RING - 1) {
+			dmasnd_r++;                       /* full: drop the oldest */
+			nf_dmasnd_drops++;
+		}
+		dmasnd_ring[dmasnd_w % DMASND_RING][0] = out[0];
+		dmasnd_ring[dmasnd_w % DMASND_RING][1] = out[1];
+		dmasnd_w++;
+		queued++;
+		dmasnd_phase += step;
+	}
+	dmasnd_phase -= (double)n;
+	*retval = queued;
+	return true;
+}
+
+/* Called from Sound_GenerateSamples(): add the queued DMA frames (saturated).
+ * More than ~0.25 s waiting means the producer ran ahead: skip to keep the
+ * latency down.  An empty queue repeats nothing (silence). */
+void nf_dmasnd_mix_into(int16_t (*buffer)[2], unsigned pos, unsigned frames, unsigned mask)
+{
+	unsigned i;
+	uint32_t lim = (uint32_t)(nAudioFrequency > 0 ? nAudioFrequency / 4 : 11025);
+	if (dmasnd_w - dmasnd_r > lim + frames) {
+		nf_dmasnd_drops += dmasnd_w - dmasnd_r - lim;
+		dmasnd_r = dmasnd_w - lim;
+	}
+	for (i = 0; i < frames && dmasnd_r != dmasnd_w; i++, dmasnd_r++) {
+		int c;
+		for (c = 0; c < 2; c++) {
+			int v = buffer[(pos + i) & mask][c] + dmasnd_ring[dmasnd_r % DMASND_RING][c];
+			buffer[(pos + i) & mask][c] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
+		}
+		dmasnd_last[0] = dmasnd_ring[dmasnd_r % DMASND_RING][0];
+		dmasnd_last[1] = dmasnd_ring[dmasnd_r % DMASND_RING][1];
+		nf_dmasnd_frames++;
+	}
+}
+
+#include "nf_atos_hostfs.inc.c"
+
+static const struct {
+	const char *name;	/* feature name */
+	bool super;		/* should be called only in supervisor mode */
+	bool (*cb)(uint32_t stack, uint32_t subid, uint32_t *retval);
+} features[] = {
+#if NF_COMMAND
+	{ "NF_COMMAND",  false, nf_command },
+#endif
+	{ "NF_NAME",     false, nf_name },
+	{ "NF_VERSION",  false, nf_version },
+	{ "NF_CYCLES",   false, nf_cycles },
+	{ "NF_STDERR",   false, nf_stderr },
+	{ "NF_SHUTDOWN", true,  nf_shutdown },
+	{ "NF_EXIT",     false, nf_exit },
+	{ "NF_DEBUGGER", false, nf_debugger },
+	{ "NF_FASTFORWARD", false,  nf_fastforward },
+	/* ATOS Sound 1.0 coprocessor: transport only, engine lives in the emulator.
+	 * Appended at the end so existing feature IDs do not shift. */
+	/* super=true: transport jest dla jadra.  Aplikacje ida przez usluge ATOS
+	 * (ATOS_CALL_SOUND_XCHG), ktora sprawdza wlasciciela audio i waliduje
+	 * bufory; bezposrednie wywolanie z trybu uzytkownika jest odrzucane
+	 * wyjatkiem 8 - to zamierzone (audyt 2026-10-13, punkt B). */
+	{ "NF_ATOS_SOUND", true, nf_atos_sound },
+	/* ATOS exclusive ST mode: the Shifter -> card mirror done by the host */
+	{ "NF_ATOS_STMIR", true, nf_atos_stmir },
+	/* ATOS exclusive ST mode: STE DMA sound streamed to the emulated accelerator */
+	{ "NF_ATOS_DMASND", true, nf_atos_dmasnd },
+	/* ATOS drive Z: = a host folder (DYSK_Z) */
+	{ "NF_ATOS_HOSTFS", true, nf_atos_hostfs }
+#if defined(__linux__)        
+        ,{ "NF_SCSIDRV",  true, nf_scsidrv }
+#endif
+};
+
+/* macros from Aranym */
+#define ID_SHIFT        20
+#define IDX2MASTERID(idx)       (((idx)+1) << ID_SHIFT)
+#define MASTERID2IDX(id)        (((id) >> ID_SHIFT)-1)
+#define MASKOUTMASTERID(id)     ((id) & ((1L << ID_SHIFT)-1))
+
+
+/**
+ * Set retval to internal ID for requested Native Feature,
+ * or zero if feature is unknown/unsupported.
+ * 
+ * Return true if caller is to proceed normally,
+ * false if there was an exception.
+ */
+bool NatFeat_ID(uint32_t stack, uint32_t *retval)
+{
+	const char *name;
+	uint32_t ptr;
+	int i;
+
+	ptr = STMemory_ReadLong(stack);
+	if ( !STMemory_CheckAreaType ( ptr, FEATNAME_MAX, ABFLAG_RAM | ABFLAG_ROM ) ) {
+		M68000_BusError(ptr, BUS_ERROR_READ, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, 0);
+		LOG_TRACE(TRACE_NATFEATS, "NF ID(0x%x) => BUS ERROR (invalid address)\n", ptr);
+		return false;
+	}
+
+	name = (const char *)STMemory_STAddrToPointer ( ptr );
+	LOG_TRACE(TRACE_NATFEATS, "NF ID(0x%x \"%s\")\n", ptr, name);
+
+	for (i = 0; i < ARRAY_SIZE(features); i++) {
+		if (strcmp(features[i].name, name) == 0) {
+			*retval = IDX2MASTERID(i);
+			return true;
+		}
+	}
+	/* unknown feature */
+	*retval = 0;
+	return true;
+}
+
+/**
+ * Do given Native Feature, if it is supported
+ * and set 'retval' accordingly.
+ * 
+ * Return true if caller is to proceed normally,
+ * false if there was an exception.
+ */
+bool NatFeat_Call(uint32_t stack, bool super, uint32_t *retval)
+{
+	uint32_t subid = STMemory_ReadLong(stack);
+	unsigned int idx = MASTERID2IDX(subid);
+	subid = MASKOUTMASTERID(subid);
+
+	if (idx >= ARRAY_SIZE(features)) {
+		LOG_TRACE(TRACE_NATFEATS, "ERROR: invalid NF ID %d requested\n", idx);
+		return true; /* undefined */
+	}
+	if (features[idx].super && !super) {
+		LOG_TRACE(TRACE_NATFEATS, "ERROR: NF function %d called without supervisor mode\n", idx);
+		M68000_Exception(8, M68000_EXC_SRC_CPU);
+		return false;
+	}
+	stack += SIZE_LONG;
+	return features[idx].cb(stack, subid, retval);
+}

@@ -87,7 +87,7 @@ static void palette_sync(st_mirror_state_t *m, unsigned res, int force)
 static void card_clear(st_mirror_state_t *m)
 {
     volatile uint32_t *p = (volatile uint32_t *)(void *)m->card;
-    uint32_t n = (ST_MIRROR_PITCH * ST_MIRROR_H) / 4u;
+    uint32_t n = ((m->mode8 ? ST_MIRROR_PITCH8 : ST_MIRROR_PITCH) * ST_MIRROR_H) / 4u;
     while (n--)
         *p++ = 0;
 }
@@ -385,6 +385,88 @@ static uint32_t nf_mirror(st_mirror_state_t *m, unsigned y0, unsigned n, uint32_
     return d0;
 }
 
+/* 256-colour mode, NatFeat sub-call 1: low resolution lines y0.. with the
+   per-line colour maps (lband/bmap); sub-call 2: medium/high resolution
+   with palette indices 0..15 */
+static uint32_t nf_call8(st_mirror_state_t *m, uint32_t sub)
+{
+    register uint32_t d0 __asm__("d0");
+    /* NatFeats: the sub-call number sits in the low bits of the id */
+    __asm__ __volatile__("move.l %1,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tclr.l -(%%sp)\n\t"
+                         ".word 0x7301\n\tlea 12(%%sp),%%sp"
+                         : "=d"(d0)
+                         : "r"((uint32_t)(uintptr_t)m->nfq), "r"(m->nf_mir | sub)
+                         : "d1", "a0", "a1", "memory", "cc");
+    return d0;
+}
+
+static uint32_t nf_low8(st_mirror_state_t *m, unsigned y0, unsigned n, uint32_t base,
+                        uint32_t stride, unsigned hs)
+{
+    m->nfq[0] = base; m->nfq[1] = stride; m->nfq[2] = hs; m->nfq[3] = y0;
+    m->nfq[4] = n; m->nfq[5] = (uint32_t)(uintptr_t)m->card; m->nfq[6] = ST_MIRROR_PITCH8;
+    m->nfq[7] = ST_MIRROR_TOP;
+    m->nfq[8] = (uint32_t)(uintptr_t)m->lband; m->nfq[9] = (uint32_t)(uintptr_t)m->bmap;
+    return nf_call8(m, 1u);
+}
+
+static uint32_t nf_midhigh8(st_mirror_state_t *m, uint32_t base, unsigned res)
+{
+    m->nfq[0] = base; m->nfq[1] = res; m->nfq[5] = (uint32_t)(uintptr_t)m->card;
+    m->nfq[6] = ST_MIRROR_PITCH8; m->nfq[7] = ST_MIRROR_TOP;
+    return nf_call8(m, 2u);
+}
+
+/* colour cache: card index 0 stays black (cleared card, borders) */
+static void col_reset(st_mirror_state_t *m)
+{
+    uint32_t *p = (uint32_t *)(void *)m->c_idx;
+    unsigned i;
+    for (i = 0; i < sizeof m->c_idx / 4u; ++i)
+        p[i] = 0;
+    m->c_used = 1u;
+    m->c_flush = 0u;
+    dac_set(m, 0u, 0u, 0u, 0u);
+}
+
+static unsigned col_index(st_mirror_state_t *m, uint16_t c)
+{
+    unsigned v;
+    c &= 0x0fffu;
+    v = m->c_idx[c];
+    if (v)
+        return v;
+    if (m->c_used >= 256u) {            /* full: start again next frame */
+        m->c_flush = 1u;
+        return 0u;
+    }
+    v = m->c_used++;
+    m->c_idx[c] = (uint16_t)v;
+    dac_set_ste(m, v, c);
+    return v;
+}
+
+/* bands of the last full frame -> bmap/lband (one band = VBL palette) */
+static void bands_build(st_mirror_state_t *m, const uint16_t *vbl_pal)
+{
+    unsigned n = m->ab_n, b, c, y, nb = 0;
+    if (!n) {
+        for (c = 0; c < 16u; ++c)
+            m->bmap[c] = (uint8_t)col_index(m, vbl_pal[c]);
+        for (y = 0; y < 200u; ++y)
+            m->lband[y] = 0;
+        return;
+    }
+    for (b = 0; b < n; ++b)
+        for (c = 0; c < 16u; ++c)
+            m->bmap[b * 16u + c] = (uint8_t)col_index(m, m->ab_pal[b][c]);
+    for (y = 0; y < 200u; ++y) {
+        while (nb + 1u < n && m->ab_line[nb + 1u] <= y)
+            ++nb;
+        m->lband[y] = (uint8_t)nb;
+    }
+}
+
 static uint32_t mirror_low_ste(st_mirror_state_t *m, unsigned y0, unsigned n, uint32_t base,
                                uint32_t stride, unsigned hs, int full, const uint8_t *map)
 {
@@ -485,7 +567,7 @@ void mirror_tb_pre(void)
     volatile uint8_t *v;
     const volatile uint16_t *pal;
     unsigned i;
-    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste || m->tb_done)
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste || (m->tb_done && !m->mode8))
         return;
     v = m->vpage;
     ++m->tb_calls;
@@ -496,15 +578,85 @@ void mirror_tb_pre(void)
         m->tb_pal[i] = pal[i];
 }
 
+/* 256-colour mode: the ST line the beam is on (from the real counter) */
+static int tb_line(st_mirror_state_t *m, uint32_t *out)
+{
+    uint32_t base, d, line, stride = 160u, line0 = 0;
+    unsigned k, hs;
+    for (k = 0; k < 3u; ++k) {
+        if (k == 0u) {
+            if (!m->sp.valid)
+                continue;
+            base = m->sp.addr; line0 = m->sp.line;
+            stride = ste_stride(m->sp.lw, m->sp.hs, m->sp.hs4, &hs);
+        } else {
+            base = k == 1u ? (((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8)) : m->hw_base_prev;
+            line0 = 0; stride = 160u;
+        }
+        if (m->tb_cnt < base)
+            continue;
+        d = m->tb_cnt - base;
+        for (line = line0; d >= stride && line < 201u; d -= stride)
+            ++line;
+        if (line > 200u)
+            continue;
+        *out = line;
+        return 1;
+    }
+    return 0;
+}
+
+/* 256-colour mode: a Timer B handler that changed the palette starts a band */
+static void tb_band(st_mirror_state_t *m)
+{
+    const volatile uint16_t *pal = (const volatile uint16_t *)(const volatile void *)(m->vpage + 0x40u);
+    uint16_t *last;
+    uint32_t line;
+    unsigned i, same = 1;
+    if (!m->b_n) {
+        m->b_line[0] = 0;
+        for (i = 0; i < 16u; ++i)
+            m->b_pal[0][i] = (uint16_t)(m->tb_pal[i] & 0x0fffu);
+        m->b_n = 1u;
+    }
+    last = m->b_pal[m->b_n - 1u];
+    for (i = 0; i < 16u; ++i)
+        if ((uint16_t)(pal[i] & 0x0fffu) != last[i]) { same = 0; break; }
+    if (same || !tb_line(m, &line) || line >= 200u)
+        return;
+    if (line <= m->b_line[m->b_n - 1u]) {
+        if (m->b_n == 1u)
+            return;                         /* still above line 0: VBL palette */
+    } else if (m->b_n < ST_MB_MAX) {
+        m->b_line[m->b_n] = (uint16_t)line;
+        last = m->b_pal[m->b_n++];
+    } else {
+        ++m->b_over;
+        return;
+    }
+    for (i = 0; i < 16u; ++i)
+        last[i] = (uint16_t)(pal[i] & 0x0fffu);
+}
+
+static void tb_split(st_mirror_state_t *m);
+
 void mirror_tb_post(void)
 {
     st_mirror_state_t *m = mstate_ptr;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste)
+        return;
+    if (!m->tb_done)
+        tb_split(m);
+    if (m->mode8)
+        tb_band(m);
+}
+
+static void tb_split(st_mirror_state_t *m)
+{
     volatile uint8_t *v;
     const volatile uint16_t *pal;
     uint32_t base, d, line;
     unsigned i, k;
-    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste || m->tb_done)
-        return;
     v = m->vpage;
     if (v[0x05u] == m->tb_vc[0] && v[0x07u] == m->tb_vc[1] && v[0x09u] == m->tb_vc[2])
         return;                                 /* the counter was not written */
@@ -548,6 +700,18 @@ static void split_frame_end(st_mirror_state_t *m)
         m->act_age = 0u;
     } else if (m->act.valid && ++m->act_age > 8u)
         m->act.valid = 0u;      /* no split for 8 frames: one picture again */
+    if (m->b_n) {               /* 256-colour mode: the frame's raster bands */
+        unsigned b, c;
+        for (b = 0; b < m->b_n; ++b) {
+            m->ab_line[b] = m->b_line[b];
+            for (c = 0; c < 16u; ++c)
+                m->ab_pal[b][c] = m->b_pal[b][c];
+        }
+        m->ab_n = m->b_n;
+        m->ab_age = 0u;
+    } else if (m->ab_n && ++m->ab_age > 8u)
+        m->ab_n = 0u;
+    m->b_n = 0u;
     /* a frame without a split keeps the last one: programs at 25 fps (and
        the mirror itself) do not always see a split in every frame */
     m->sp.valid = 0u;
@@ -583,12 +747,48 @@ static void mirror_frame_ste(st_mirror_state_t *m)
     if (res != m->res) {
         card_clear(m);
         m->res = (uint8_t)res;
+        if (m->mode8)
+            col_reset(m);
     }
     m->base = base;
+    if (m->mode8 && res == 0u) {                /* 256 colours, per-line palette */
+        uint16_t vpal[16];
+        if (full || m->c_flush)
+            col_reset(m);
+        for (i = 0; i < 16u; ++i)
+            vpal[i] = (uint16_t)(((uint16_t)vp[0x40u + 2u * i] << 8 | vp[0x41u + 2u * i]) & 0x0fffu);
+        bands_build(m, (split < 200u && !m->ab_n) ? m->act.tpal : vpal);
+        if (split < 200u && !m->ab_n)           /* no bands: the split's palette below it */
+            for (i = 0; i < 16u; ++i) {
+                unsigned y;
+                m->bmap[16u + i] = (uint8_t)col_index(m, m->act.pal[i]);
+                for (y = split; y < 200u; ++y)
+                    m->lband[y] = 1u;
+            }
+        m->t_pal += tnow() - t0;
+        m->groups += nf_low8(m, 0u, lines, base, stride, hs);
+        if (split < 200u) {
+            uint32_t b2 = m->act.addr, st2 = ste_stride(m->act.lw, m->act.hs, m->act.hs4, &hs);
+            unsigned n2 = 200u - split;
+            if (b2 >= 0x800u && b2 + 168u <= top) {
+                while (n2 && b2 + (n2 - 1u) * st2 + 168u > top)
+                    --n2;
+                m->groups += nf_low8(m, split, n2, b2, st2, hs);
+            }
+        }
+        ++m->t_n;
+        m->valid = 1u;
+        return;
+    }
     if (res != 0u) {                            /* medium/high: as on the ST */
         for (i = 0; i < 32u; ++i)               /* the ST path reads the real palette */
             HW8(0xFF8240u + i) = vp[0x40u + i];
         palette_sync(m, res, full);
+        if (m->mode8) {
+            m->groups += nf_midhigh8(m, base, res);
+            m->valid = 1u;
+            return;
+        }
         if (res == 1u)
             m->groups += mirror_mid(m, (const uint32_t *)(uintptr_t)base, full);
         else
@@ -849,6 +1049,20 @@ static void dialog_text(st_mirror_state_t *m, unsigned y, const char *t)
     unsigned n = 0, i, r, gx;
     while (t[n]) ++n;
     gx = (80u - 2u * n) / 2u;           /* 8-pixel groups from the left */
+    if (m->mode8) {                     /* 640x480x8: one byte per pixel */
+        for (i = 0; i < n; ++i) {
+            const uint8_t *g = emutos_font8[(uint8_t)t[i]];
+            for (r = 0; r < 16u; ++r) {
+                volatile uint8_t *c = m->card + (y + r) * ST_MIRROR_PITCH8 + (gx + 2u * i) * 8u;
+                unsigned b, bits = g[r >> 1];
+                for (b = 0; b < 8u; ++b, c += 2) {
+                    uint8_t v = (bits & (0x80u >> b)) ? 1u : 0u;
+                    c[0] = v; c[1] = v;
+                }
+            }
+        }
+        return;
+    }
     for (i = 0; i < n; ++i) {
         const uint8_t *g = emutos_font8[(uint8_t)t[i]];
         for (r = 0; r < 16u; ++r) {
