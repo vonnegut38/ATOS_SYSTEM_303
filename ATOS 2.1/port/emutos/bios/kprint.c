@@ -159,7 +159,7 @@ static void kprintf_outc_coldfire_rs232(int c)
 #ifdef ATOS_KLOG
 /* Bring-up log of the windowed world: KDEBUG text goes to a ring in the
    world's reserved TT window, where the host debugger can dump it. */
-#define ATOS_KLOG_BASE 0x03F10000UL
+#define ATOS_KLOG_BASE ((ULONG)ATOS_TT_KLOG)
 #define ATOS_KLOG_SIZE 0x0000FFF0UL
 static void atos_klog_outc(int c)
 {

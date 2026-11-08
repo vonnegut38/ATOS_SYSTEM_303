@@ -378,9 +378,9 @@ int hostfs_rename(const char *p1, const char *p2, long *rc)
  * PC inside its TPA) we send it to the host's Pterm0 stub instead - exactly as
  * if it had called Pterm0 itself; sh_ldapp then cleans up after it.
  */
-#define ATOS_MAILBOX   ((volatile ULONG *)0x03F00600UL)  /* magic,seq,done,rc,agent,pad[3] */
+#define ATOS_MAILBOX   ((volatile ULONG *)(ATOS_TT_HOST + 0x600UL))  /* magic,seq,done,rc,agent,pad[3] */
 #define ATOS_RUN_MAGIC 0x52554E21UL
-#define ATOS_KILL_STUB 0x03F00780UL
+#define ATOS_KILL_STUB (ATOS_TT_HOST + 0x780UL)
 void atos_aes_kill_check(UWORD *frame);
 void atos_aes_kill_check(UWORD *frame)
 {

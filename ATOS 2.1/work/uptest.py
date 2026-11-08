@@ -1,6 +1,6 @@
 """Double-click latency on the desktop / My Atari: events through the kernel's
 test mailbox (kdbg_test_mouse), PC samples every 0.1 s and screenshots every 0.3 s."""
-import os, subprocess, time, re, shutil
+import os, subprocess, time, re, shutil, json
 A = "/Users/xxx/Documents/Deepseek_test/ATOS_AKTUALNY"; P = "/Users/xxx/Documents/Deepseek_test/ATOS 2.1"; W = P + "/work"
 IMG = W + "/prof.img"; FIFO = "/tmp/dbl.fifo"; OUT = W + "/dbl"; os.makedirs(OUT, exist_ok=True)
 subprocess.run("pkill -f 'cmd-fifo /tmp/dbl.fifo'", shell=True); time.sleep(1)
@@ -27,7 +27,17 @@ args = ["-c", A + "/hatari.cfg", "--machine", "megast", "--cpulevel", "3", "--cp
         "--mmu", "on", "--cpu-exact", "off", "--compatible", "off", "--fast-forward", "off", "--ide-master", IMG,
         "--tos", A + "/BIOS.bin", "--patch-tos", "false", "--statusbar", "false", "--borders", "false",
         "--sound", "off", "--natfeats", "on", "--confirm-quit", "false", "--cmd-fifo", FIFO, "--log-file", "/tmp/dbl.log"]
-for i in range(8): args += ["--acsi", "%d=none" % i]
+MCH = json.load(open(W + "/upmachine.json")) if os.path.exists(W + "/upmachine.json") else {}
+if MCH.get("ttram"): args[args.index("--ttram") + 1] = str(MCH["ttram"])
+if MCH.get("cpuclock"): args[args.index("--cpuclock") + 1] = str(MCH["cpuclock"])
+if MCH.get("notf"):
+    k = args.index("--tf536"); args[k + 1] = "off"; k = args.index("--ttram"); args[k + 1] = "0"
+if MCH.get("trace"): args += ["--trace", MCH["trace"]]
+if MCH.get("disk") == "acsi":
+    k = args.index("--ide-master"); args[k + 1] = "none"   # hatari.cfg has an IDE master too
+    args += ["--acsi", "0=" + IMG] + sum([["--acsi", "%d=none" % i] for i in range(1, 8)], [])
+else:
+    for i in range(8): args += ["--acsi", "%d=none" % i]
 env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
 lo = open("/tmp/dbl.out", "w")
 proc = subprocess.Popen([A + "/hatari"] + args, stdout=lo, stderr=subprocess.STDOUT, env=env)

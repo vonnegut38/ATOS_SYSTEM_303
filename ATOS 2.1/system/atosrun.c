@@ -24,7 +24,26 @@ typedef struct {
     char tail[128];                 /* command line, Pascal string */
 } mailbox_t;
 
-#define MAILBOX ((mailbox_t *)0x03F00600UL)
+/* Host table + 0x600: 0x03F00600 with 64 MB TT-RAM (TF536), 0x01BE0600 with
+   16 MB (PAK68/3 + FRAK) - ATOS include/tt_layout.h.  The world's alt-RAM top
+   ($5A4 ramtop, set from the host table) says which layout runs. */
+static uint32_t ramtop_value;
+static int32_t read_ramtop(void)
+{
+    uint32_t v;
+    __asm__ __volatile__("move.l 0x5a4.w,%0" : "=d"(v));
+    ramtop_value = v;
+    return 0;
+}
+static mailbox_t *find_mailbox(void)
+{
+    __asm__ __volatile__("move.l %0,-(%%sp)\n\tmove.w #38,-(%%sp)\n\ttrap #14\n\taddq.l #6,%%sp"
+                         :: "r"(read_ramtop) : "d0", "d1", "d2", "a0", "a1", "a2", "memory");
+    if (ramtop_value > 0x01000000UL && ramtop_value <= 0x02000000UL)
+        return (mailbox_t *)0x01BE0600UL;
+    return (mailbox_t *)0x03F00600UL;
+}
+#define MAILBOX (find_mailbox())
 
 static void vsync(void)
 {

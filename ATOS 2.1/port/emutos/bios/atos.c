@@ -218,7 +218,7 @@ void atos_machine_detect(void)
     *((volatile unsigned short *)0x18000u) = 0xC7DEu;
     *((volatile unsigned short *)0x1C000u) = 0xC8DEu;
     *((volatile unsigned short *)0x1F000u) = 0xC9DEu;
-    *((volatile unsigned long *)0x03F00400u) = 0xC0DEC0DEu;
+    *((volatile unsigned long *)(ATOS_TT_HOST + 0x400UL)) = 0xC0DEC0DEu;
     /* PMMU / address-space state as seen by the world's own code.  Stored in TT
        because writes to low ST-RAM from the world do not land (measured). */
     {

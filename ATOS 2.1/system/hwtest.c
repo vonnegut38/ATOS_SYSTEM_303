@@ -64,9 +64,24 @@ static int32_t gd(int16_t fn, uint32_t a, uint32_t b, uint32_t c, int sz)
 
 static uint8_t buf[40000], back[40000];
 
+/* host table + 0x700: 64 MB TT (TF536) or 16 MB (PAK68/3 + FRAK), told
+   apart by the world's alt-RAM top ($5A4) - ATOS include/tt_layout.h */
+static uint32_t ramtop_value;
+static int32_t read_ramtop(void)
+{
+    uint32_t v;
+    __asm__ __volatile__("move.l 0x5a4.w,%0" : "=d"(v));
+    ramtop_value = v;
+    return 0;
+}
+
 void _tos_main(void)
 {
-    volatile int32_t *r = (volatile int32_t *)0x03F00700UL;
+    volatile int32_t *r;
+    __asm__ __volatile__("move.l %0,-(%%sp)\n\tmove.w #38,-(%%sp)\n\ttrap #14\n\taddq.l #6,%%sp"
+                         :: "r"(read_ramtop) : "d0", "d1", "d2", "a0", "a1", "a2", "memory");
+    r = (volatile int32_t *)((ramtop_value > 0x01000000UL && ramtop_value <= 0x02000000UL)
+                             ? 0x01BE0700UL : 0x03F00700UL);
     int32_t h, i, bad = 0;
     for (i = 0; i < 24; ++i) r[i] = 0x7FFFFFFFL;
     r[0] = 0x48575430L;				/* 'HWT0' */

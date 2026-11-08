@@ -22,6 +22,9 @@ mstack_ptr:
     .globl  mresume_ptr
 mresume_ptr:
     .long   0                       /* +36 st_resume_t * (ATOS), 0 = reboot only */
+    .globl  mparams_ptr
+mparams_ptr:
+    .long   0                       /* +40 exclusive-mode parameters (TT layout, ATOS) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -85,12 +88,13 @@ launch_entry:
     move.l  12(%sp),%d1
     move.l  16(%sp),%a2
     /* what launch saw, for a debugger (TT, survives everything) */
-    move.l  %a0,0x03F08020
-    move.l  %a1,0x03F08024
-    move.l  %d1,0x03F08028
-    move.l  %a2,0x03F0802C
-    move.l  %d0,0x03F08030
-    move.l  %sp,0x03F08034
+    move.l  mparams_ptr(%pc),%a4    /* parameters (include/tt_layout.h) */
+    move.l  %a0,0x20(%a4)
+    move.l  %a1,0x24(%a4)
+    move.l  %d1,0x28(%a4)
+    move.l  %a2,0x2C(%a4)
+    move.l  %d0,0x30(%a4)
+    move.l  %sp,0x34(%a4)
     /* Boot the RAM-TOS like EmuTOS's own emutos.prg does (util/bootram.S):
        a first boot (no warm magic, no reset hook) but with VALID memory
        sysvars.  A RAM-TOS runs from the RAM it would size, so it must not
@@ -102,7 +106,7 @@ launch_entry:
     clr.l   0x6fc.w                 /* warm_magic */
     clr.l   0x426.w                 /* resvalid */
     move.b  0xffff8001.w,0x424.w    /* memctrl = what the BIOS programmed */
-    move.l  0x03F08018,0x42e.w      /* phystop */
+    move.l  0x18(%a4),0x42e.w       /* phystop */
     move.l  #0x752019f3,0x420.w     /* memvalid */
     move.l  #0x237698aa,0x43a.w     /* memval2 */
     move.l  #0x5555aaaa,0x51a.w     /* memval3 */
@@ -118,18 +122,21 @@ launch_entry:
     /* PMMU tree from ATOS (st_excl.c): 24-bit address mirror for programs
        that write $FFF8240-style addresses, empty ROM area -> zero page.
        TC = 0 in the parameters means no tree (no 68030 PMMU). */
-    tst.l   0x03F08048
+    tst.l   0x48(%a4)
     beq.s   5f
-    .long   0xf0394c00,0x03F08040   /* pmove 0x03F08040.l,crp */
+    lea     0x40(%a4),%a5
+    .long   0xf0154c00              /* pmove (a5),crp */
     /* TT0 (STE mode): instruction fetches below 16 MB bypass the tree.
        With 256-byte pages every fetch would need its own ATC entry (22 of
        them); code never runs from the I/O pages the tree is there for. */
-    .long   0xf0390800,0x03F0804C   /* pmove 0x03F0804C.l,tt0 */
-    .long   0xf0394000,0x03F08048   /* pmove 0x03F08048.l,tc */
+    lea     0x4C(%a4),%a5
+    .long   0xf0150800              /* pmove (a5),tt0 */
+    lea     0x48(%a4),%a5
+    .long   0xf0154000              /* pmove (a5),tc */
     .long   0xf0002400              /* pflusha */
-5:  cmp.b   #0x44,0x03F08006        /* 'D': debug stop before the jump */
+5:  cmp.b   #0x44,6(%a4)            /* 'D': debug stop before the jump */
     bne.s   3f
-    move.l  0x2170,0x03F08038
+    move.l  0x2170,0x38(%a4)
 4:  bra.s   4b
 3:  jmp     (%a2)
 

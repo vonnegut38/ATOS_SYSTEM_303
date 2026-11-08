@@ -29,6 +29,7 @@
  *   +28 top of the mirror's stack in TT-RAM (filled by ATOS)
  *   +32 bra resume_entry  (back to ATOS without a reboot)
  *   +36 st_resume_t *     (filled by ATOS)
+ *   +40 parameters        (filled by ATOS: g_tt.params)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -48,6 +49,7 @@
 #define ST_MIRROR_STACK      0x2000u
 #define ST_MIRROR_OFF_RESUME 32u          /* bra resume_entry: back to ATOS without a reboot */
 #define ST_MIRROR_OFF_RBLK   36u          /* st_resume_t *, filled by ATOS (0 = no resume) */
+#define ST_MIRROR_OFF_PARAMS 40u          /* exclusive-mode parameters (g_tt.params), filled by ATOS */
 #define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
 
 /* Exit without a reboot: launch saves the kernel's CPU context and copies
@@ -80,8 +82,9 @@ typedef struct st_resume {
 #define STE_PAGE_DMA        0x00ff8900u    /* DMA sound + microwire (sound goes nowhere) */
 #define STE_PAGE_JOY        0x00ff9200u    /* enhanced joystick ports */
 
-/* Exclusive-mode parameters for the RAM-TOS (port/emutos, -DATOS_EXCL). */
-#define ST_EXCL_PARAMS      0x03F08000u
+/* Exclusive-mode parameters for the RAM-TOS (port/emutos, -DATOS_EXCL):
+   host table + 0x8000 of the TT layout (include/tt_layout.h, g_tt.params);
+   the blob gets the address from ATOS (header +40, state->params). */
 #define ST_EXCL_MAGIC       0x4558434cu    /* 'EXCL' */
 
 #define ST_MIRROR_W         640u
@@ -179,6 +182,7 @@ typedef struct st_mirror_state {
     uint8_t  bmap[ST_MB_MAX * 16u];        /* band, ST colour -> card index */
     uint32_t nfq[12];                      /* NatFeat block for the 8 bpp calls */
     uint32_t esc_frame;                    /* ESC ESC: frame of the first ESC */
+    volatile uint8_t *params;              /* exclusive-mode parameters (TT layout) */
     uint8_t  esc_seen, esc_pad[3];
 } st_mirror_state_t;
 

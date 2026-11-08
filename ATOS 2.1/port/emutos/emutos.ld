@@ -56,7 +56,7 @@ MEMORY
        treat everything above ~$10000 as theirs and overwrote a RAM-TOS that
        sat at 0x2140.  Only sysvars and .low_stram (< 0x8000) stay in ST-RAM.
        The ATOS kernel copies the image here (system/st_excl.c). */
-    excltt : ORIGIN = 0x03800000, LENGTH = 4M
+    excltt : ORIGIN = ATOS_TT_EXCL_ORIGIN, LENGTH = 2M
 #endif
 #ifdef MACHINE_ATOS_THREAD
     /* The world runs as an ATOS thread: its code and variable space live in
@@ -64,7 +64,7 @@ MEMORY
        (sysvars below 0x800, .low_stram below 0x8000, __end_os_stram) must stay
        in low ST-RAM because TOS software and EmuTOS itself use absolute
        addresses there.  See docs/TOSBOX-MAPA-PAMIECI-20261027.md. */
-    worldtt : ORIGIN = 0x03000000, LENGTH = 16M
+    worldtt : ORIGIN = ATOS_TT_WORLD_ORIGIN, LENGTH = 1M
 #endif
 }
 

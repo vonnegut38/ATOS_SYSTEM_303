@@ -179,8 +179,9 @@ static uint32_t rd32(const uint8_t *p);
 uint32_t kdbg_tos_load_stage;
 /* Guest program area (TT-RAM).  Declared here because the Timer C path has to
    know which callback addresses are real code. */
-#define TOS_TPA_BASE 0x04000000UL
-#define TOS_TPA_TOP  0x05000000UL
+#include "tt_layout.h"
+#define TOS_TPA_BASE (g_tt.tpa_lo)   /* TT layout: include/tt_layout.h */
+#define TOS_TPA_TOP  (g_tt.tpa_hi)
 /* A guest callback/pointer is plausible when it points into ST-RAM (where TOS
    programs have always lived, and where the ROM/kernel is) or into the
    program's own TPA in TT-RAM.  The old check accepted only the first half, so
@@ -366,7 +367,7 @@ void asf_tos_fault(uint32_t vector)
         kdbg_tos_fault_sp=kernel_fault_sp;
         kdbg_tos_fault_usp=kernel_fault_usp;
         kdbg_tos_fault_a0=kernel_fault_a0;
-        if(q&&kernel_fault_sp>=0x04000000u&&kernel_fault_sp<0x05000000u)
+        if(q&&kernel_fault_sp>=TOS_TPA_BASE&&kernel_fault_sp<TOS_TPA_TOP)
             for(k=0;k<24u;++k)kdbg_tos_fault_stack[k]=rd32(q+4u*k);
     }
     tos_print("TOS FAULT vec=");tos_dec(vector&0xffffu);
@@ -375,7 +376,7 @@ void asf_tos_fault(uint32_t vector)
     kernel_linef_pc=pc;
     if(kdbg_tos_fault_ok&&!kdbg_tos_fault_pc)kdbg_tos_fault_pc=pc;
     kernel_linef_op=(pc>=0x00040000u&&pc<0x00c00000u)||
-                    (pc>=0x04000000u&&pc<0x05000000u)?
+                    (pc>=TOS_TPA_BASE&&pc<TOS_TPA_TOP)?
         (uint32_t)*(const uint16_t *)(uintptr_t)pc:0u;
     /* Keep arithmetic faults fatal; a visible window is not proof of success. */
     if((vector&0xffffu)==5u){
@@ -1630,7 +1631,7 @@ static int tos_ptr_plausible(uint32_t p)
        0xC00000 - bez tego zakresu Pterm czytal kod wyjścia jako 0, a
        diagnostyka faultów nie widziała opcode'u ani stosu programu. */
     if(p>=0x800u&&p<0x00C00000u)return 1;
-    return p>=0x04000000u&&p<0x05000000u;
+    return p>=TOS_TPA_BASE&&p<TOS_TPA_TOP;
 }
 static void tos_exit_capture(uint32_t usp)
 {
@@ -3722,11 +3723,16 @@ extern uint8_t __image_start;
    program (Session 9).  The TF536 has 64 MB TT-RAM; reserve its top 16 MB for
    the TOS TPA for p_hitpa. ST sysvars remain separate from this TT-RAM program area.
    (TOS_TPA_BASE/TOP are defined near the top: the Timer C callback checks need them.) */
-static uint32_t tos_tpa_next=TOS_TPA_BASE;
+static uint32_t tos_tpa_next;   /* 0 = TOS_TPA_BASE (set at run time) */
+/* nothing of a TOS program in the TPA: the exclusive ST mode may borrow it
+   (st_excl.c, 16 MB TT layout) */
+int tos_tpa_free(void){return !tos_tpa_next||tos_tpa_next==TOS_TPA_BASE;}
 static uint32_t tos_tpa_top(void){return TOS_TPA_TOP;}
 static void *tos_tpa_alloc(uint32_t bytes)
 {
-    uint32_t top=tos_tpa_top(),p=(tos_tpa_next+15u)&~15u;
+    uint32_t top=tos_tpa_top(),p;
+    if(!tos_tpa_next)tos_tpa_next=TOS_TPA_BASE;
+    p=(tos_tpa_next+15u)&~15u;
     if(bytes==0u||p<TOS_TPA_BASE||p>top||bytes>top-p)return 0;
     tos_tpa_next=p+bytes;
     return (void *)(uintptr_t)p;
@@ -3869,6 +3875,7 @@ static int32_t tos_run_program_impl(const char *path)
              tos_iorec[d]->head=0;tos_iorec[d]->tail=0;q+=TOS_IOREC_BYTES;
          }
      }}
+    if(!tos_tpa_next)tos_tpa_next=TOS_TPA_BASE;
     {uint32_t tpa_start=(tos_tpa_next+15u)&~15u,tpa_top=tos_tpa_top(),need=0x100u+tlen+dlen+blen;
      if(tpa_top<=tpa_start||tpa_top-tpa_start<need){kmem_free(file,KMEM_OWNER_KERNEL);return -6;}
      total=tpa_top-tpa_start;

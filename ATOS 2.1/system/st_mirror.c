@@ -896,7 +896,7 @@ static void mirror_frame_body(void)
         /* EmuTOS boots behind ATOS's "Starting ..." screen; the picture comes
            when it starts the program (flag at params+5, port/emutos bios.c)
            or after 15 s, whichever is first */
-        volatile uint8_t *pp = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
+        volatile uint8_t *pp = m->params;
         int release = ++m->hold > 750u;
         if (pp[5]) {
             /* the program runs; EmuTOS's screen is still up until the program
@@ -1038,7 +1038,7 @@ void mirror_acia(uint32_t status_before)
     ++m->kb_bytes;
     /* diagnostics for a debugger: count and last bytes at params+0x70 */
     {
-        volatile uint8_t *d = (volatile uint8_t *)(uintptr_t)(ST_EXCL_PARAMS + 0x70u);
+        volatile uint8_t *d = m->params + 0x70u;
         *(volatile uint32_t *)(void *)d = m->kb_bytes;
         d[4 + (m->kb_bytes & 7u)] = b;
     }

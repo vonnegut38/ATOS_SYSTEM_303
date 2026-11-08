@@ -29,25 +29,26 @@
 #include "kernel_fat.h"
 #include "kernel_memory.h"
 #include "kernel_block.h"
+#include "tt_layout.h"
 
 
 /* Fixed addresses of the contract. */
-#define WORLD_TABLE_ADDR   0x03F00000u
-#define WORLD_IMAGE_ADDR   0x03000000u
+#define WORLD_TABLE_ADDR   (g_tt.host)	/* TT layout: include/tt_layout.h */
+#define WORLD_IMAGE_ADDR   (g_tt.win_base)
 #define WORLD_IMAGE_MAX    (4u * 1024u * 1024u)
 /* Link base of the world's TT part (`.text` in the MACHINE_ATOS_THREAD link).
    The image is a PRG-style blob: 8-byte header (BRA, version, entry) followed
    by the payload that belongs exactly here. */
-#define WORLD_TEXT_ADDR    0x03000800u
+#define WORLD_TEXT_ADDR    (g_tt.win_text)
 /* Window reserved for the world in TT-RAM (see the memory map document). */
 #define WORLD_LOW_BSS_START 0x4000u	/* world's .low_stram (linker places it here) */
 #define WORLD_LOW_BSS_END   0x8000u	/* linker ASSERT keeps it below 32 KB */
 #define WORLD_TT_REQUIRED  (WORLD_TABLE_ADDR + 0x800u - 0x01000000u)	/* ~47.5 MB */
-#define WORLD_WINDOW_MIN   0x03000000u
-#define WORLD_WINDOW_MAX   0x03F00000u
-#define WORLD_ALTRAM_BASE  0x03100000u	/* above the image (< 1 MB with BSS) */
-#define WORLD_ALTRAM_END   0x03EF0000u
-#define WORLD_TT_SCREEN    0x03EF0000u	/* 32000 B, below the host table */
+#define WORLD_WINDOW_MIN   (g_tt.win_base)
+#define WORLD_WINDOW_MAX   (g_tt.host)
+#define WORLD_ALTRAM_BASE  (g_tt.altram_lo)	/* above the image (< 1 MB with BSS) */
+#define WORLD_ALTRAM_END   (g_tt.altram_hi)
+#define WORLD_TT_SCREEN    (g_tt.screen)	/* 32000 B, below the host table */
 
 /* Screen buffer the world draws into.  In the final design this is a WM
    surface; here it is a static buffer so the loader can be tested alone. */
@@ -129,7 +130,7 @@ static char world_fs_root[64];	/* root of drive H: on the ATOS volume */
 static int32_t world_fs(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 static void world_fs_init(void);
 static void world_mailbox_init(void);
-#define WORLD_MAILBOX_ADDR 0x03F00600u
+#define WORLD_MAILBOX_ADDR (g_tt.host + 0x600u)
 #define WORLD_RUN_MAGIC 0x52554E21u	/* 'RUN!' */
 extern volatile uint32_t g_world_runs;
 /* \SYSTEM\WORLD.TT present = every world program in fast RAM (tt_policy 1). */
@@ -296,8 +297,7 @@ int world_enter(void)
 
 int world_load(const char *name)
 {
-    static const char default_name[] = "\\SYSTEM\\WORLD.IMG";
-    const char *path = name ? name : default_name;
+    const char *path = name ? name : g_tt.world_img;
     world_host_t *t = (world_host_t *)(uintptr_t)WORLD_TABLE_ADDR;
     uint8_t hdr[32];
     uint8_t attr = 0;
@@ -316,7 +316,7 @@ int world_load(const char *name)
      * its padding).  A 4 MB TT machine (0x01000000-0x01400000) cannot host this
      * layout at all - refusing is honest, pretending to load is not.
      */
-    if (g_world_tt_bytes < WORLD_TT_REQUIRED) {
+    if (!g_tt.profile) {
         g_world_load_reason = 8;		/* no TT-RAM: refuse to start */
         g_world_load_stage = 1;
         return -1;
@@ -1245,7 +1245,7 @@ static int world_prog_running(void)
  * Anywhere else (the OS, an AES wait, supervisor code) we just try again on
  * the next slice.  The agent then reports done and the window logic settles.
  */
-#define WORLD_KILL_STUB 0x03F00780u
+#define WORLD_KILL_STUB (g_tt.host + 0x780u)
 static void world_kill_try(void)
 {
     const uint8_t *frame;
@@ -1283,7 +1283,7 @@ static void world_kill_try(void)
     if (sr & 0x2000u)
         return;					/* supervisor: inside the OS */
     sysbase = *(const uint32_t *)(const void *)(world_page0 + 0x4F2);
-    if (sysbase < 0x00E00000u && (sysbase < WORLD_WINDOW_MIN || sysbase >= 0x03F00000u))
+    if (sysbase < 0x00E00000u && (sysbase < WORLD_WINDOW_MIN || sysbase >= WORLD_WINDOW_MAX))
         return;
     run = *(const uint32_t *)(uintptr_t)(sysbase + 0x28);	/* OSHEADER.p_run */
     if (!run) return;
@@ -1306,9 +1306,16 @@ static void world_kill_try(void)
 /* -1 = the world does not take TOS programs (caller uses the old persona). */
 /* TOS.CFG next to a program asks for the exclusive (full-screen) ST mode:
    FULLSCREEN=1.  Games that program the ST chips themselves cannot run in
-   the window; system/st_excl.c gives them the whole machine. */
+   the window; system/st_excl.c gives them the whole machine.
+   HOST_PROFILE=STARDUST sends RUNME.TOS to the Mac STE launcher. */
 static int world_cfg_ste;			/* last TOS.CFG read had MACHINE=STE */
-static int world_wants_fullscreen(const char *atos_path)
+enum world_launch_mode {
+    WORLD_LAUNCH_WINDOW,
+    WORLD_LAUNCH_FULLSCREEN,
+    WORLD_LAUNCH_STARDUST
+};
+
+static enum world_launch_mode world_launch_config(const char *atos_path)
 {
     char cfg[96], buf[256];
     uint32_t i, cut = 0, n = 0, size = 0, k;
@@ -1326,6 +1333,24 @@ static int world_wants_fullscreen(const char *atos_path)
     for (i = 0; i < n; ++i)
         if (buf[i] >= 'a' && buf[i] <= 'z') buf[i] = (char)(buf[i] - 32);
     world_cfg_ste = 0;
+    {
+        static const char program[] = "RUNME.TOS";
+        static const char profile[] = "HOST_PROFILE=STARDUST";
+        const char *name = atos_path + cut + 1u;
+        for (k = 0; program[k]; ++k) {
+            char c = name[k];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+            if (c != program[k]) break;
+        }
+        if (!program[k] && !name[k]) {
+            for (i = 0; i + sizeof profile - 1u <= n; ++i) {
+                if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
+                for (k = 0; profile[k] && buf[i + k] == profile[k]; ++k) ;
+                if (!profile[k] && (!buf[i + k] || buf[i + k] == '\r' || buf[i + k] == '\n'))
+                    return WORLD_LAUNCH_STARDUST;
+            }
+        }
+    }
     for (i = 0; i + 11u < n; ++i) {
         static const char mkey[] = "MACHINE=STE";
         if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
@@ -1335,15 +1360,18 @@ static int world_wants_fullscreen(const char *atos_path)
     for (i = 0; i + 11u < n; ++i) {
         if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
         for (k = 0; key[k] && buf[i + k] == key[k]; ++k) ;
-        if (!key[k]) return buf[i + 11u] == '1' || buf[i + 11u] == 'Y';
+        if (!key[k] && (buf[i + 11u] == '1' || buf[i + 11u] == 'Y'))
+            return WORLD_LAUNCH_FULLSCREEN;
+        if (!key[k]) break;
     }
-    return 0;
+    return WORLD_LAUNCH_WINDOW;
 }
 
 int32_t world_request_run(const char *atos_path)
 {
     world_mailbox_t *mb = WORLD_MAILBOX_T;
     uint32_t i, cut = 0, n;
+    enum world_launch_mode launch = WORLD_LAUNCH_WINDOW;
 
     /* "C:\..." is the boot volume (same as "\..."); any other drive letter
        (Z: = host folder) is kept and the TOS world reads it through the
@@ -1351,7 +1379,13 @@ int32_t world_request_run(const char *atos_path)
        sees the real disk, so a program elsewhere runs in the window. */
     if (atos_path && (atos_path[0] == 'C' || atos_path[0] == 'c') && atos_path[1] == ':' && atos_path[2] == '\\')
         atos_path += 2;
-    if (atos_path && atos_path[0] == '\\' && world_wants_fullscreen(atos_path)) {
+    if (atos_path && atos_path[0] == '\\')
+        launch = world_launch_config(atos_path);
+    if (launch == WORLD_LAUNCH_STARDUST) {
+        static const char request[] = "STARDUST\n";
+        return kfat_save_path("Z:\\STARDUST.RUN", request, sizeof request - 1u);
+    }
+    if (launch == WORLD_LAUNCH_FULLSCREEN) {
         extern int32_t st_excl_start(uint32_t, const char *);
         char prg[120];
         prg[0] = 'C'; prg[1] = ':';

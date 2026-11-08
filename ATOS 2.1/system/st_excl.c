@@ -17,6 +17,7 @@
 #include "kernel_fat.h"
 #include "kernel_memory.h"
 #include "vofa_et4000.h"
+#include "tt_layout.h"
 
 extern const uint8_t st_mirror_blob_start[], st_mirror_blob_end[];
 extern int kvideo_program_mode_format(uint16_t width, uint16_t height, uint8_t bpp);
@@ -121,7 +122,7 @@ static int32_t st_excl_resume(void)
 {
     volatile uint8_t *mfp = (volatile uint8_t *)0xFFFFFA00u;
     volatile uint8_t *io = (volatile uint8_t *)(uintptr_t)VOFA_IO;
-    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
+    volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)g_tt.params;
     unsigned i;
     uint16_t sr;
     __asm__ __volatile__("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
@@ -181,7 +182,7 @@ static int32_t st_excl_resume(void)
    RAM-TOS reboots into ATOS.  Returns only on failure (< 0). */
 int32_t st_excl_start(uint32_t bootdrive, const char *prg)
 {
-    static const char path[] = "\\SYSTEM\\STTOS.IMG";
+    const char *path = g_tt.sttos_img;   /* STTOS.IMG / STTOS16.IMG (TT layout) */
     uint32_t size = 0, got = 0, entry, beg, i, blob_size, mstack_top;
     uint8_t attr = 0, *img, *blob;
     st_mirror_state_t *m;
@@ -192,6 +193,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     int ste = (bootdrive & 0x200u) != 0;      /* TOS.CFG MACHINE=STE */
 
     kdbg_excl_stage = 1u;
+    if (!g_tt.profile || !path)
+        return fail(1u, -33);             /* < 16 MB TT-RAM: no exclusive mode */
     if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND || size < 0x400u || size > 0x80000u)
         return fail(1u, -33);
     img = (uint8_t *)tt_alloc(size + 16u);
@@ -204,7 +207,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     /* The RAM-TOS is linked into TT-RAM at 0x03800000 (port/emutos
        emutos.ld, ATOS_EXCL); older images sat in low ST-RAM. */
     if (img[0] != 0x60u || entry < beg || entry >= beg + size ||
-        !((beg >= 0x800u && beg <= 0x10000u) || (beg >= 0x03800000u && beg < 0x03C00000u)))
+        !((beg >= 0x800u && beg <= 0x10000u) || (beg >= g_tt.win_base && beg < g_tt.altram_hi)))
         return fail(4u, -66);
 
     blob_size = (uint32_t)(st_mirror_blob_end - st_mirror_blob_start);
@@ -253,6 +256,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             m->nf_snd = id;             /* STE DMA sound to the emulated accelerator */
         m->mw_master = 40u; m->mw_left = 20u; m->mw_right = 20u;   /* LMC1992 0 dB */
     }
+    m->params = (volatile uint8_t *)(uintptr_t)g_tt.params;
+    *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_PARAMS) = g_tt.params;
     m->magic = ST_MIRROR_MAGIC;
     *(st_mirror_state_t **)(void *)(blob + ST_MIRROR_OFF_STATE) = m;
     *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_STACK) = mstack_top;
@@ -277,7 +282,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
 
     /* parameters for the RAM-TOS: magic + boot drive */
     {
-        volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)ST_EXCL_PARAMS;
+        volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)g_tt.params;
         p[0] = 'E'; p[1] = 'X'; p[2] = 'C'; p[3] = 'L';
         p[4] = 0; p[5] = 0; p[6] = (uint8_t)((bootdrive & 0x100u) ? 'D' : 0); p[7] = (uint8_t)(bootdrive & 0xffu);
         /* where everything is, for a debugger after the kernel is gone */
@@ -329,7 +334,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         } else if (ste)
             ste = 0, m->ste = 0;
         uint8_t *zp = (uint8_t *)track(kmem_alloc(0x8000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
-        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)ST_EXCL_PARAMS;
+        volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)g_tt.params;
         extern volatile uint32_t g_world_tt_bytes;
         uint32_t tt_blocks = g_world_tt_bytes >> 24;
         if (la && lb && lc && zp && (uint32_t)(uintptr_t)zp >= 0x01000000u &&
@@ -392,6 +397,13 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         uint32_t st_top = kernel_st_ram_bytes ? kernel_st_ram_bytes : 0x400000u;
         uint32_t st_len = (st_top - 8u) & ~15u, tt_len = (size + 0x100000u + 15u) & ~15u;
         uint8_t *b1 = rb ? (uint8_t *)track(kmem_alloc(st_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1)) : 0;
+        if (rb && !b1) {
+            /* 16 MB TT-RAM: the kernel heap has no 4 MB left, but the TOS
+               personality TPA (4 MB) is free when no TOS program runs */
+            extern int tos_tpa_free(void) __attribute__((weak));
+            if (g_tt.tpa_lo && g_tt.tpa_hi - g_tt.tpa_lo >= st_len && (!tos_tpa_free || tos_tpa_free()))
+                b1 = (uint8_t *)(uintptr_t)g_tt.tpa_lo;
+        }
         uint8_t *b2 = b1 ? (uint8_t *)track(kmem_alloc(tt_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1)) : 0;
         excl_saved.dac = (uint8_t *)track(kmem_alloc(768u, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         if (rb && b1 && b2 && (uint32_t)(uintptr_t)b1 >= 0x01000000u && (uint32_t)(uintptr_t)b2 >= 0x01000000u &&

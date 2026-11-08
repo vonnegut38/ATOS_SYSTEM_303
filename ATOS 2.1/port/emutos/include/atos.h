@@ -122,7 +122,7 @@ typedef struct {
  * TT-RAM, outside every world image, and is part of the loader contract
  * (docs/TOSBOX-PLAN-20261025.md).
  */
-#define ATOS_HOST_ADDR 0x03F00000UL
+#define ATOS_HOST_ADDR ((unsigned long)ATOS_TT_HOST)
 /* Overridable so a self-contained test build can point at a table compiled
    into the image (ATOS_SELFTEST, see bios/atos_selfhost.c). */
 #ifndef ATOS_HOST_OBJ

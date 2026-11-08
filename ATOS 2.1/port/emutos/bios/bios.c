@@ -856,8 +856,8 @@ void biosmain(void)
 #ifdef ATOS_EXCL
     /* ATOS exclusive ST mode: the boot drive chosen in ATOS (A: for a game
        disk) is left in TT-RAM next to the magic 'EXCL'. */
-    if (*(volatile ULONG *)0x03F08000UL == 0x4558434cUL) {
-        WORD want = (WORD)*(volatile UBYTE *)0x03F08007UL;
+    if (*(volatile ULONG *)(ATOS_TT_EXCL_PARAMS + 0UL) == 0x4558434cUL) {
+        WORD want = (WORD)*(volatile UBYTE *)(ATOS_TT_EXCL_PARAMS + 7UL);
         if (want >= 0 && want < BLKDEVNUM && blkdev_avail(want))
             bootdev = want;
     }
@@ -896,7 +896,7 @@ void biosmain(void)
     KDEBUG(("bootflags = 0x%02x\n", bootflags));
 #ifdef MACHINE_ATOS_WINDOW
     /* Diagnostics for the host: what the world decided about booting. */
-    *(volatile ULONG *)0x03F00410UL = ((ULONG)bootflags << 24) | ((ULONG)shiftbits << 16) | (UWORD)bootdev;
+    *(volatile ULONG *)(ATOS_TT_HOST + 0x410UL) = ((ULONG)bootflags << 24) | ((ULONG)shiftbits << 16) | (UWORD)bootdev;
     /* Ctrl/Alt held on the HOST (or garbage in the inherited shift state) must
        not make the world skip AUTO, accessories and EMUDESK.INF. */
     bootflags &= (UBYTE)~(BOOTFLAG_SKIP_AUTO_ACC | BOOTFLAG_SKIP_HDD_BOOT);
@@ -929,11 +929,11 @@ void biosmain(void)
 
 #ifdef ATOS_EXCL
     /* ATOS exclusive ST mode with a program: ATOS left its path at
-       0x03F08080 ("C:\\GAMES\\X\\X.PRG").  Run it from its own folder instead
+       params+0x80 ("C:\\GAMES\\X\\X.PRG").  Run it from its own folder instead
        of the AUTO folder, and when it ends go back to ATOS with a cold boot
        of the ROM (the ATOS BIOS): MMU off, VBR 0, reset vector. */
-    if (*(volatile ULONG *)0x03F08000UL == 0x4558434cUL && *(volatile char *)0x03F08080UL) {
-        char *prg = (char *)0x03F08080UL;
+    if (*(volatile ULONG *)(ATOS_TT_EXCL_PARAMS + 0UL) == 0x4558434cUL && *(volatile char *)(ATOS_TT_EXCL_PARAMS + 0x80UL)) {
+        char *prg = (char *)(ATOS_TT_EXCL_PARAMS + 0x80UL);
         char dir[128];
         WORD i, last = -1;
         if (prg[0] && prg[1] == ':') {
@@ -951,12 +951,12 @@ void biosmain(void)
         }
         /* tell the mirror the program starts now: until then the card keeps
            ATOS's "Starting ..." screen instead of EmuTOS's boot screen */
-        *(volatile UBYTE *)0x03F08005UL = 1;
+        *(volatile UBYTE *)(ATOS_TT_EXCL_PARAMS + 5UL) = 1;
         Pexec(PE_LOADGO, prg, "", NULL);
         /* back to ATOS without a reboot when ATOS left a snapshot: the
            mirror blob (address at params+0x10) restores the kernel */
         {
-            ULONG blob = *(volatile ULONG *)0x03F08010UL;
+            ULONG blob = *(volatile ULONG *)(ATOS_TT_EXCL_PARAMS + 0x10UL);
             if (blob >= 0x01000000UL) {
                 ULONG rb = *(volatile ULONG *)(blob + 36UL);
                 if (rb >= 0x01000000UL && *(volatile ULONG *)rb == 0x5253554dUL &&

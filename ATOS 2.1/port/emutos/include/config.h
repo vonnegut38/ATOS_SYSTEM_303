@@ -20,6 +20,23 @@
 #ifndef _CONFIG_H
 #define _CONFIG_H
 
+/* ATOS: TT-RAM layout of the windowed world and of the exclusive ST mode.
+ * Two profiles, one build each (keep in step with ATOS include/tt_layout.h):
+ *   default   64 MB TT-RAM (TF536):          window 0x03000000-0x03FFFFFF
+ *   ATOS_TT16 16 MB TT-RAM (PAK68/3 + FRAK): window 0x01800000-0x01BFFFFF
+ * Plain hex: emutos.ld goes through the preprocessor with this file. */
+#ifdef ATOS_TT16
+# define ATOS_TT_WORLD_ORIGIN 0x01800000
+# define ATOS_TT_EXCL_ORIGIN  0x01A00000
+# define ATOS_TT_HOST         0x01BE0000
+#else
+# define ATOS_TT_WORLD_ORIGIN 0x03000000
+# define ATOS_TT_EXCL_ORIGIN  0x03800000
+# define ATOS_TT_HOST         0x03F00000
+#endif
+#define ATOS_TT_EXCL_PARAMS   (ATOS_TT_HOST + 0x8000)
+#define ATOS_TT_KLOG          (ATOS_TT_HOST + 0x10000)
+
 /*
  * File localconf.h will be included if reported present by the Makefile.
  * Use it to put your local configuration. File localconf.h will not be

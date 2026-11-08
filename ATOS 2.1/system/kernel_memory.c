@@ -12,6 +12,27 @@ static void stats(const pool_t *p,kmem_stats_t *s);
    place the block; making that countable is the first step to halving it. */
 uint32_t kmem_list_walks;
 
+#include "tt_layout.h"
+tt_layout_t g_tt;
+void tt_layout_init(uint32_t tt_total)
+{
+    tt_layout_t *t=&g_tt;
+    if(tt_total>=0x04000000UL){
+        t->profile=64u;t->pool_end=0x03000000UL;t->win_base=0x03000000UL;
+        t->altram_lo=0x03100000UL;t->altram_hi=0x03EF0000UL;t->screen=0x03EF0000UL;
+        t->host=0x03F00000UL;t->tpa_lo=0x04000000UL;t->tpa_hi=0x05000000UL;
+        t->world_img="\\SYSTEM\\WORLD.IMG";t->sttos_img="\\SYSTEM\\STTOS.IMG";
+    }else if(tt_total>=0x01000000UL){
+        t->profile=16u;t->pool_end=0x01800000UL;t->win_base=0x01800000UL;
+        t->altram_lo=0x01900000UL;t->altram_hi=0x01BD0000UL;t->screen=0x01BD0000UL;
+        t->host=0x01BE0000UL;t->tpa_lo=0x01C00000UL;t->tpa_hi=0x02000000UL;
+        t->world_img="\\SYSTEM\\WORLD16.IMG";t->sttos_img="\\SYSTEM\\STTOS16.IMG";
+    }else{
+        t->profile=0u;t->pool_end=0x01000000UL+tt_total;t->world_img=t->sttos_img=0;
+        return;
+    }
+    t->win_text=t->win_base+0x800u;t->params=t->host+0x8000u;
+}
 static uint32_t align_up(uint32_t value,uint32_t alignment){return (value+alignment-1u)&~(alignment-1u);}
 static void pool_init(pool_t *p,uint32_t start,uint32_t end,uint32_t total)
 {
@@ -23,8 +44,10 @@ int kmem_init(uint32_t st_total,uint32_t tt_total,uint32_t kernel_end)
     uint32_t st_limit=st_total>0x4000u?st_total-0x4000u:0u;
     pool_init(&st_pool,kernel_end,st_limit,st_total);
     {uint32_t tt_end=0x01000000UL+tt_total;
-     /* Leave the top 16 MB of 64 MB TT-RAM for the TOS personality TPA. */
-     if(tt_end>0x04000000UL&&tt_total>=0x03000000UL)tt_end=0x04000000UL;
+     tt_layout_init(tt_total);
+     /* Above g_tt.pool_end TT-RAM belongs to the TOS world, the exclusive ST
+        mode and the TOS personality TPA (include/tt_layout.h). */
+     if(g_tt.profile&&tt_end>g_tt.pool_end)tt_end=g_tt.pool_end;
      /*
       * The TOS world lives at FIXED addresses in TT-RAM: its image at
       * 0x03000800 and its host table at 0x03F00000 (see
@@ -34,7 +57,6 @@ int kmem_init(uint32_t st_total,uint32_t tt_total,uint32_t kernel_end)
       * The pool therefore stops where the world's window begins; TT above
       * 0x03000000 belongs to the world, not to the kernel.
       */
-     if(tt_end>0x03000000UL)tt_end=0x03000000UL;
      pool_init(&tt_pool,0x01000000UL,tt_end,tt_total);}
     return st_pool.first!=0;
 }
