@@ -1,6 +1,6 @@
 import subprocess, os, time, shutil
 D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; O=D+"/OBRAZY_ATOS_20261109"; W=D+"/ATOS 2.1/work"; P=D+"/ATOS 2.1"
-shutil.copy(O+"/ATOS_ACSI_PAK3.img","/tmp/fd.img")   # \AUTO emptied below: the floppy must do it
+shutil.copy(O+"/ATOS_ACSI_PAK3_EMUTOS.img","/tmp/fd.img")   # \AUTO emptied below: the floppy must do it
 subprocess.run(["python3",P+"/tools/root_nonexec.py","/tmp/fd.img"])
 subprocess.run(["python3",P+"/tools/img_delete.py","/tmp/fd.img","\\AUTO\\ATOSBOOT.PRG"])
 args=["-c",A+"/hatari.cfg","--memsize","4","--machine","megast","--cpulevel","3","--cpuclock","32","--tf536","on","--ttram","16",

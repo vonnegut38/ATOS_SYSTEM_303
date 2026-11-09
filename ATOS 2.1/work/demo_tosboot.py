@@ -1,6 +1,6 @@
 import subprocess, os, time, shutil
 D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; O=D+"/OBRAZY_ATOS_20261109"; W=D+"/ATOS 2.1/work"
-shutil.copy(O+"/ATOS_ACSI_PAK3.img","/tmp/demo.img")
+shutil.copy(O+"/ATOS_ACSI_PAK3_EMUTOS.img","/tmp/demo.img")
 args=["-c",A+"/hatari.cfg","--memsize","4","--machine","megast","--cpulevel","3","--cpuclock","32","--tf536","on","--ttram","16",
  "--graphics-card","vofa","--gfx-chip","et4000","--monitor","rgb","--mmu","on","--cpu-exact","off","--compatible","off",
  "--tos",O+"/ROM_EMUTOS_256K_UK.img","--patch-tos","false","--sound","off","--natfeats","on","--confirm-quit","false",
