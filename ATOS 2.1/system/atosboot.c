@@ -30,6 +30,9 @@ static int32_t gd3(int16_t fn, int32_t a, int32_t b, int32_t c, int kind)
     else if (kind == 2)     /* fn, w, l, l */
         __asm__ __volatile__("move.l %3,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tmove.w %1,-(%%sp)\n\tmove.w %4,-(%%sp)\n\ttrap #1\n\tlea 12(%%sp),%%sp"
             : "=r"(r) : "r"(a), "r"(b), "r"(c), "r"((int32_t)fn) : "d1", "d2", "a0", "a1", "a2", "memory");
+    else if (kind == 4)     /* fn */
+        __asm__ __volatile__("move.w %1,-(%%sp)\n\ttrap #1\n\taddq.l #2,%%sp"
+            : "=r"(r) : "r"((int32_t)fn) : "d1", "d2", "a0", "a1", "a2", "memory");
     else                    /* fn, w */
         __asm__ __volatile__("move.w %1,-(%%sp)\n\tmove.w %2,-(%%sp)\n\ttrap #1\n\taddq.l #4,%%sp"
             : "=r"(r) : "r"(a), "r"((int32_t)fn) : "d1", "d2", "a0", "a1", "a2", "memory");
@@ -39,6 +42,7 @@ static int32_t gd3(int16_t fn, int32_t a, int32_t b, int32_t c, int kind)
 #define Fopen(n)       gd3(0x3d, (int32_t)(n), 0, 0, 1)
 #define Fread(h, l, b) gd3(0x3f, (h), (int32_t)(l), (int32_t)(b), 2)
 #define Fclose(h)      gd3(0x3e, (h), 0, 0, 3)
+#define Cconin()       gd3(0x01, 0, 0, 0, 4)
 
 static int32_t kbshift(void)
 {
@@ -112,6 +116,13 @@ static int32_t takeover(void)
     return 0;
 }
 
+static void fail(const char *m)
+{
+    Cconws(m);
+    Cconws("ATOSBOOT: press a key to continue in TOS.\r\n");
+    Cconin();
+}
+
 static void supexec(int32_t (*f)(void))
 {
     __asm__ __volatile__("move.l %0,-(%%sp)\n\tmove.w #38,-(%%sp)\n\ttrap #14\n\taddq.l #6,%%sp"
@@ -128,12 +139,12 @@ void _tos_main(void)
     }
     supexec(probe_tt);
     if (!tt_ok) {
-        Cconws("ATOSBOOT: no TT/Fast-RAM at 0x01000000 - staying in TOS.\r\n");
+        fail("ATOSBOOT: no TT/Fast-RAM at 0x01000000 - staying in TOS.\r\n");
         return;
     }
     h = Fopen("\\AUTO\\ATOSBIOS.IMG");
     if (h < 0) {
-        Cconws("ATOSBOOT: \\AUTO\\ATOSBIOS.IMG not found.\r\n");
+        fail("ATOSBOOT: \\AUTO\\ATOSBIOS.IMG not found.\r\n");
         return;
     }
     n = Fread(h, BIOS_SIZE, image);
@@ -141,7 +152,7 @@ void _tos_main(void)
     if (n != (int32_t)BIOS_SIZE || image[0x2c] != 'A' || image[0x2d] != 'S' ||
         image[0x2e] != 'F' || image[0x2f] != 'W' ||
         image[4] != 0x01 || image[5] != 0x00) {
-        Cconws("ATOSBOOT: ATOSBIOS.IMG is not a TT-RAM ATOS BIOS.\r\n");
+        fail("ATOSBOOT: ATOSBIOS.IMG is not a TT-RAM ATOS BIOS.\r\n");
         return;
     }
     Cconws("ATOSBOOT: starting ATOS...\r\n");

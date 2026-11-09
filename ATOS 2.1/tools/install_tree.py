@@ -41,18 +41,29 @@ def dirents(v, chain):
 
 
 def free_slot(v, chain):
-    """Offset wolnego wpisu (0x00/0xE5) w katalogu; dorecza klaster gdy brak."""
+    """Offset wolnego wpisu (0x00/0xE5) w katalogu; dorecza klaster gdy brak.
+
+    Wpis 0x00 konczy katalog: wszystko za nim jest niewazne, choc moze tam
+    zostac stary wpis (np. BPAGE.PRG w \\AUTO).  Zajmujac wpis 0x00 trzeba
+    wiec postawic nowy znacznik konca w nastepnym wpisie, inaczej stary wpis
+    "ozywa"."""
+    def take(off, raw, i, limit):
+        if raw[i] == 0x00 and i + 32 < limit:
+            v.wr(off + i + 32, b"\x00")
+        return off + i
     if chain is None:
         raw = v.rd(v.root_off, v.root_bytes)
         for i in range(0, len(raw), 32):
             if raw[i] in (0x00, 0xE5):
-                return v.root_off + i
+                return take(v.root_off, raw, i, len(raw))
         raise SystemExit("brak wolnego wpisu w katalogu glownym")
-    for c in chain:
+    for n, c in enumerate(chain):
         raw = v.rd(v.coff(c), v.cb)
         for i in range(0, len(raw), 32):
             if raw[i] in (0x00, 0xE5):
-                return v.coff(c) + i
+                if raw[i] == 0x00 and i + 32 >= len(raw) and n + 1 < len(chain):
+                    v.wr(v.coff(chain[n + 1]), b"\x00")
+                return take(v.coff(c), raw, i, len(raw))
     # katalog pelny: dolóz klaster (bez wpisow, same zera)
     last = chain[-1]
     new = v._alloc(1)[0]
@@ -72,8 +83,10 @@ def entry_bytes(name, attr, cluster, size):
 
 
 def find_in(v, chain, name):
+    # exact name: a prefix match found the file AUTOEXEC.PRG for the folder
+    # AUTO and a second AUTO folder was created next to the real one
     for e in dirents(v, chain):
-        if e[1].upper().startswith(name.upper()):
+        if e[1].upper() == name.upper():
             return e
     return None
 
