@@ -156,7 +156,7 @@ static int disk_write(uint32_t sector,uint16_t count,const void *source)
     copy_bytes(dma_buffer,source,(uint32_t)count*512u);
     if(sector<=0x1fffffu){n=6;cmd[0]=(uint8_t)((block_device<<5)|0x0a);cmd[1]=sector>>16;cmd[2]=sector>>8;cmd[3]=sector;cmd[4]=count;cmd[5]=0;}
     else{n=11;cmd[0]=(uint8_t)((block_device<<5)|31);cmd[1]=0x2a;cmd[2]=0;cmd[3]=sector>>24;cmd[4]=sector>>16;cmd[5]=sector>>8;cmd[6]=sector;cmd[7]=cmd[8]=cmd[10]=0;cmd[9]=count;}
-    DISK_REG8(0xffff8609u)=address>>16;DISK_REG8(0xffff860bu)=address>>8;DISK_REG8(0xffff860du)=address;
+    DISK_REG8(0xffff860du)=address;DISK_REG8(0xffff860bu)=address>>8;DISK_REG8(0xffff8609u)=address>>16; /* low, mid, high (as TOS) */
     DISK_REG16(0xffff8606u)=0x90;disk_delay();DISK_REG16(0xffff8606u)=0x190;disk_delay();
     DISK_REG16(0xffff8604u)=count;DISK_REG16(0xffff8606u)=0x188;
     for(i=0;i+1<n;i++){DISK_REG16(0xffff8604u)=cmd[i];__asm__ volatile("nop");DISK_REG16(0xffff8606u)=0x18a;if(!disk_irq(50000))goto done;}
@@ -205,7 +205,7 @@ static int diagnostic_command(const uint8_t *cmd,unsigned bytes)
 {
  unsigned i;uint32_t address=(uint32_t)(uintptr_t)dma_buffer;int ok=0;
  for(i=0;i<512;i++)dma_buffer[i]=0;
- DISK_REG8(0xffff8609u)=address>>16;DISK_REG8(0xffff860bu)=address>>8;DISK_REG8(0xffff860du)=address;
+ DISK_REG8(0xffff860du)=address;DISK_REG8(0xffff860bu)=address>>8;DISK_REG8(0xffff8609u)=address>>16; /* low, mid, high (as TOS) */
  DISK_REG16(0xffff8606u)=0x190;disk_delay();DISK_REG16(0xffff8606u)=0x90;disk_delay();
  DISK_REG16(0xffff8604u)=1;DISK_REG16(0xffff8606u)=0x88;
  for(i=0;i+1<bytes;i++){DISK_REG16(0xffff8604u)=cmd[i];__asm__ volatile("nop");DISK_REG16(0xffff8606u)=0x8a;if(!disk_irq(50000))goto done;}

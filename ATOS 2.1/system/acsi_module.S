@@ -117,13 +117,13 @@ acsi_retry:
 
     /* Program the byte-wide DMA address registers. */
     move.l %a2,%d0              /* Retry must restore the real DMA address. */
-    move.l %d0,%d1
-    swap %d1
-    move.b %d1,0xffff8609
+    move.b %d0,0xffff860d       /* low, mid, high: the order TOS uses */
     move.l %d0,%d1
     lsr.l #8,%d1
     move.b %d1,0xffff860b
-    move.b %d0,0xffff860d
+    move.l %d0,%d1
+    swap %d1
+    move.b %d1,0xffff8609
 
     /* Reset/select the DMA sector-count register, with settling delays. */
     move.w #0x0190,0xffff8606
@@ -187,6 +187,7 @@ acsi_send_byte:
     move.w #0x008a,0xffff8606
     move.l #50000,%d0
 acsi_wait_irq:
+    move.l %d1,-(%sp)          /* d1 is the caller's command-byte counter */
     move.l #4096,%d1          /* poll the kernel timer every ~2 ms; otherwise the
                                 poll-based 50 Hz tick misses wraps during a long
                                 DMA wait and the wall clock stalls */
@@ -210,8 +211,10 @@ acsi_wait_irq:
     bsr acsi_poll_timer
     move.l #4096,%d1
     bra.s 4b
-3:  rts                        /* timeout: d0 == 0 */
+3:  move.l (%sp)+,%d1
+    rts                        /* timeout: d0 == 0 */
 5:  moveq #1,%d0
+    move.l (%sp)+,%d1
     rts
 
 /* Poll the kernel timer service from the DMA wait so its tick keeps counting.

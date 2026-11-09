@@ -17,6 +17,10 @@ if os.path.isdir(W + "/uproot"):
     r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\", W + "/uproot"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 if os.path.isdir(W + "/upgame"):
     r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\GAMES", W + "/upgame"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
+if os.path.exists(W + "/upmachine.json") and json.load(open(W + "/upmachine.json")).get("auto"):
+    subprocess.run(["python3", P + "/tools/img_delete.py", IMG, "\\AUTO\\SYSINFO.PRG"], capture_output=True)
+    print(subprocess.run(["python3", P + "/tools/root_nonexec.py", IMG], capture_output=True, text=True).stdout)
+    r = subprocess.run(["python3", P + "/tools/install_tree.py", IMG, "\\AUTO", W + "/upauto"], capture_output=True, text=True); print(r.stdout[-300:], r.stderr[-300:])
 sym = {}
 for l in subprocess.run("/usr/local/bin/m68k-elf-nm '%s/build/system/kernel.elf'" % P, shell=True, capture_output=True, text=True).stdout.splitlines():
     p = l.split()
@@ -32,6 +36,8 @@ if MCH.get("ttram"): args[args.index("--ttram") + 1] = str(MCH["ttram"])
 if MCH.get("cpuclock"): args[args.index("--cpuclock") + 1] = str(MCH["cpuclock"])
 if MCH.get("notf"):
     k = args.index("--tf536"); args[k + 1] = "off"; k = args.index("--ttram"); args[k + 1] = "0"
+if MCH.get("bios"): args[args.index("--tos") + 1] = MCH["bios"]
+if MCH.get("parse"): args += ["--parse", MCH["parse"]]
 if MCH.get("trace"): args += ["--trace", MCH["trace"]]
 if MCH.get("disk") == "acsi":
     k = args.index("--ide-master"); args[k + 1] = "none"   # hatari.cfg has an IDE master too

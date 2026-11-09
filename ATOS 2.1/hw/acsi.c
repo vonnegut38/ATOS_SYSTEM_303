@@ -57,9 +57,12 @@ static int acsi_command6(uint8_t id,uint8_t *command,uint8_t sectors,
     uint8_t i,status;
 
     command[0]|=(uint8_t)(id<<5);
-    REG8(DMA_ADDR_HIGH)=(uint8_t)(buffer_address>>16);
-    REG8(DMA_ADDR_MID)=(uint8_t)(buffer_address>>8);
+    /* Low, mid, high - the order TOS uses.  The DMA chip's address is a
+       counter: high first (the old order) put reads 256 bytes off in Hatari
+       (boot from ACSI: "BOOT FILESYSTEM ERROR"). */
     REG8(DMA_ADDR_LOW)=(uint8_t)buffer_address;
+    REG8(DMA_ADDR_MID)=(uint8_t)(buffer_address>>8);
+    REG8(DMA_ADDR_HIGH)=(uint8_t)(buffer_address>>16);
     dma_start(control);
     REG16(DMA_DATA)=sectors;
     control|=DMA_CS_ACSI;
@@ -126,9 +129,12 @@ static int acsi_write_command6(uint8_t id,uint8_t *command,uint8_t sectors,
     uint8_t i,status;
 
     command[0]|=(uint8_t)(id<<5);
-    REG8(DMA_ADDR_HIGH)=(uint8_t)(buffer_address>>16);
-    REG8(DMA_ADDR_MID)=(uint8_t)(buffer_address>>8);
+    /* Low, mid, high - the order TOS uses.  The DMA chip's address is a
+       counter: high first (the old order) put reads 256 bytes off in Hatari
+       (boot from ACSI: "BOOT FILESYSTEM ERROR"). */
     REG8(DMA_ADDR_LOW)=(uint8_t)buffer_address;
+    REG8(DMA_ADDR_MID)=(uint8_t)(buffer_address>>8);
+    REG8(DMA_ADDR_HIGH)=(uint8_t)(buffer_address>>16);
     /* Write direction: 0x90 then 0x190 (the reverse of the read start). */
     REG16(DMA_CONTROL)=(uint16_t)(DMA_DRQ_FLOPPY|DMA_SCREG);
     short_delay();

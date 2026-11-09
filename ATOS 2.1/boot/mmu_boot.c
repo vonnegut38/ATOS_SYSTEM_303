@@ -62,7 +62,10 @@ int mmu_boot_rom(const tos_image_t *im)
     if(!im||!im->compatible||!im->rom_address)return 0;
     if(im->size>MMU_IMAGE_BYTES)return 0;
     if(g_system.tt_ram_bytes<MMU_IMAGE_BYTES)return 0;   /* image and tables need ALT-RAM */
-    phys=0x01000000UL;
+    /* The BIOS itself may run from the start of TT-RAM (ATOSBOOT.PRG,
+       linker/tt-bios.ld): put the image above it then. */
+    {extern char __rom_start[];
+     phys=((uint32_t)(uintptr_t)__rom_start>=0x01000000UL)?0x01040000UL:0x01000000UL;}
     root=(uint32_t *)(uintptr_t)MMU_ROOT_PHYS;
     sec=(uint32_t *)(uintptr_t)MMU_SEC_PHYS;
     dst=(uint8_t *)(uintptr_t)phys;

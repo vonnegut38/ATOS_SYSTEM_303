@@ -425,6 +425,11 @@ void kernel_main(const boot_handoff_t *h)
         h->console_puts("THIS MACHINE REPORTS NONE - CANNOT START.\n");
         for(;;)__asm__ volatile("stop #0x2700");
     }
+    /* BIOS loaded from \AUTO (ATOSBOOT.PRG) runs from the first 256 KB of
+       TT-RAM: its services (the handoff pointers) live there, keep them. */
+    {extern uint32_t kmem_tt_reserved_low;
+     if((uint32_t)(uintptr_t)h->start_kernel>=0x01000000UL&&(uint32_t)(uintptr_t)h->start_kernel<0x01040000UL)
+         kmem_tt_reserved_low=0x00040000UL;}
     if(!kmem_init(h->st_ram_bytes,h->tt_ram_bytes,(uint32_t)(uintptr_t)&__image_memory_end)){h->console_puts("MEMORY MANAGER: FAILED\n");for(;;)__asm__ volatile("stop #0x2700");}
     /* TOS disables the blitter when an 030 is present, and the TF536 community
        removes the chip outright: an accelerator replaces the 68000, so the

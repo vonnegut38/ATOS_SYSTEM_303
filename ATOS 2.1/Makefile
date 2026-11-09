@@ -1016,6 +1016,27 @@ build/bios_mste.elf: $(OBJ) linker/mste-rom.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJ) -lgcc
 	$(SIZE) $@
 
+# ATOS BIOS run from TT-RAM (0x01000000), loaded by \AUTO\ATOSBOOT.PRG under a
+# ROM TOS/EmuTOS (Mega ST + TF536 or PAK68/3 + FRAK).  Same objects as the
+# Mega ST ROM, only linked for the start of TT-RAM.
+build/bios_ttram.elf: $(OBJ) linker/tt-bios.ld
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/tt-bios.ld -Wl,-Map,build/bios_ttram.map -Wl,--gc-sections -o $@ $(OBJ) -lgcc
+	$(SIZE) $@
+
+build/system/ATOSBIOS.IMG: build/bios_ttram.elf tools/patch_rom_checksum.py
+	@mkdir -p $(@D)
+	$(OBJCOPY) -O binary $< $@
+	python3 tools/padrom.py $@ 262144
+	python3 tools/patch_rom_checksum.py $@
+
+build/system/atosboot.o: system/atosboot.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+
+build/system/ATOSBOOT.PRG: build/system/atosboot.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/atosboot.elf build/system/tos_start.o build/system/atosboot.o
+	python3 tools/mk_tosprg.py build/system/atosboot.elf build/system/ATOSBOOT.PRG
+
 build/bios_mste.bin: build/bios_mste.elf tools/patch_rom_checksum.py
 	$(OBJCOPY) -O binary $< $@
 	python3 tools/padrom.py $@ 262144

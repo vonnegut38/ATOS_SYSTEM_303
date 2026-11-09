@@ -14,6 +14,7 @@ uint32_t kmem_list_walks;
 
 #include "tt_layout.h"
 tt_layout_t g_tt;
+uint32_t kmem_tt_reserved_low;   /* TT-RAM BIOS (ATOSBOOT.PRG) */
 void tt_layout_init(uint32_t tt_total)
 {
     tt_layout_t *t=&g_tt;
@@ -57,7 +58,7 @@ int kmem_init(uint32_t st_total,uint32_t tt_total,uint32_t kernel_end)
       * The pool therefore stops where the world's window begins; TT above
       * 0x03000000 belongs to the world, not to the kernel.
       */
-     pool_init(&tt_pool,0x01000000UL,tt_end,tt_total);}
+     pool_init(&tt_pool,0x01000000UL+kmem_tt_reserved_low,tt_end,tt_total);}
     return st_pool.first!=0;
 }
 static void pool_heal(pool_t *p)
