@@ -28,6 +28,10 @@ static int kmem_shrink(void *p,uint32_t n,uint16_t o){assert(p&&n&&o==1);shrinks
    persona nie includuje).  Nieruchoma zaslepka utrzymuje fragment linkowalnym. */
 static void kaudio_dosound_revalidate(const uint8_t *a,const uint8_t *b,const uint8_t *c)
 {(void)a;(void)b;(void)c;}
+/* Mshrink of the program's OWN block updates p_hitpa and the Pexec bump
+   pointer (tos_prg.c defines both outside the slice). */
+static uint32_t tos_tpa_next;
+static void wr32(uint8_t *p,uint32_t v){p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;}
 '''+s[a:b]+r'''
 int main(void){
  uint8_t proc1,proc2;void *p;

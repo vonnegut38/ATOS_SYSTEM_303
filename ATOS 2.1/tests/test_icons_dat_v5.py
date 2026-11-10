@@ -121,7 +121,10 @@ class IconsDatV5(unittest.TestCase):
 
     def test_sixtyfour_mask_matches_png(self):
         """Maska ikony #0 z sekcji 64 = progowa alfa PNG przeskalowanego do 64."""
-        from PIL import Image
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("brak Pillow (pip3 install pillow) - porownanie z PNG pominiete")
         secs = {s["px"]: s for s in self.sections()}
         s = secs[64]
         # kolejnosc ID: ta sama co pliki PNG w generatorze (baseline z icons_ids.h)

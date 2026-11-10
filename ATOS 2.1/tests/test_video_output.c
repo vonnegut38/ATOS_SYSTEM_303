@@ -28,6 +28,8 @@ void *kmem_alloc(uint32_t bytes,uint32_t align,uint16_t owner,uint16_t flags,int
 int kmem_pin(void *p,uint16_t owner){(void)owner;assert(p==(void *)shadow_ptr);return 1;}
 int kmem_free(void *p,uint16_t owner){(void)p;(void)owner;return 1;}
 void kvideo_shifter_base(const volatile uint8_t *p){assert(p);shifter_calls++;}
+/* Flush timing/bench counters only; any monotonic value will do. */
+uint32_t kernel_user_hires_clock(void){static uint32_t t;return t+=7u;}
 int main(void){
  static uint16_t a[16000],b[16000];static uint8_t vram[38402];
  kvideo_reset((uint8_t *)a);kvideo_select((uint8_t *)b);assert(shifter_calls==1&&!kvideo_is_vofa());

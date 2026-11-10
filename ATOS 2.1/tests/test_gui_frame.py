@@ -32,10 +32,12 @@ static void kgfx_overlay_hide(void){}
 static void kgfx_cursor_hide(void){}
 static uint32_t kernel_user_hires_clock(void){return ++clockvalue;}
 static uint8_t *kgfx_set_target(uint8_t *p){uint8_t *old=target;target=p;return old;}
-static void kgfx_draw_batch(const gui_draw_t *p,uint32_t n){assert(target==surface);assert(p==draws+drawn);drawn+=n;}
+static uint8_t kgfx_offscreen;
+static void kgfx_draw_batch(const gui_draw_t *p,uint32_t n){assert(target==surface&&kgfx_offscreen);assert(p==draws+drawn);drawn+=n;}
 static int kgfx_batch_bounds(int32_t *l,int32_t *t,int32_t *r,int32_t *b){*l=dirty*100;*r=*l+8;*t=0;*b=8;return 1;}
 static void kernel_wm_app_dirty(uint8_t *s,int32_t l,int32_t t,int32_t r,int32_t b){assert(s==surface&&r-l==8&&b-t==8);dirty++;}
-static void kernel_wm_compose_now(void){assert(target==screen&&drawn==4&&dirty==2);composed++;}
+/* The frame only REQUESTS a composition now; the main loop does it. */
+void kernel_wm_compose_request(void){assert(target==screen&&!kgfx_offscreen&&drawn==4&&dirty==2);composed++;}
 static int invoke(uint32_t argument0,uint32_t argument1,void *pointer0,void *pointer1){
  unsigned call=81;user_syscall_result=0;
 '''

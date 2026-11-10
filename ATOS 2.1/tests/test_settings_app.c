@@ -70,6 +70,7 @@ int main(void)
     /* 5. Klawiatura: strzalki po liscie, TAB przelacza zakladke. */
     focus_row=0;key(0x50);assert(focus_row==1);key(0x48);assert(focus_row==0);
     key(0x0f);assert(tab==1);key(0x0f);assert(tab==2);   /* RES->THEMES->VOLUME */
+    key(0x0f);assert(tab==3);key(0x0f);assert(tab==4);   /* ->DESK->TILE */
     key(0x0f);assert(tab==0);
     /* 6. APPLY: opcode 40 z GLEBIA KARTY | PREVIEW, jeszcze bez zapisu. */
     focus_row=5;rc=0;confirm_pending=0;saves=0;op=0;

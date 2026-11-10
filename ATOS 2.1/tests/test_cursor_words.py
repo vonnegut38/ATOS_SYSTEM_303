@@ -23,6 +23,18 @@ static const void *kvideo_front(void){return (const void *)screen.words;}
 static surface_t active_surface(void){return screen;}
 static void mark_dirty(int32_t x,int32_t y,int32_t w,int32_t h){(void)x;(void)y;(void)w;(void)h;}
 static int kgame_owns_screen(void){return 0;}
+/* The WM overlay-cursor path (compositor on) is not under test: with the WM
+   off it returns at once and the classic XOR cursor below is exercised. */
+static uint8_t desktop_is_active;
+static int kernel_wm_enabled(void){return 0;}
+static uint8_t kgfx_offscreen;
+static void kvideo_damage(int32_t x,int32_t y,int32_t w,int32_t h){(void)x;(void)y;(void)w;(void)h;}
+/* extern'd inside the overlay path; never reached with the WM off. */
+volatile uint32_t kernel_timer_ticks;
+int ksessions_mouse_x(void){return 0;}
+int ksessions_mouse_y(void){return 0;}
+void kernel_ikbd_mouse_preview(int32_t *x,int32_t *y){*x=*y=0;}
+void kvideo_flush_rows(unsigned a,unsigned b){(void)a;(void)b;}
 '''
         main = '''
 int main(void){

@@ -265,6 +265,7 @@ void kvideo_flush(void)
 /* One-off bus benchmark (probe): hires counts for 32768 long reads of the
    front buffer, of the shadow, and 8192 long writes to the card (rewriting
    what the shadow says is already there, so nothing visible changes). */
+#ifdef KVIDEO_BENCH
 uint32_t kdbg_vbench[4];
 static void vbench(void)
 {
@@ -278,6 +279,7 @@ static void vbench(void)
     t=kernel_user_hires_clock();for(i=0;i<8192u;++i)c[i]=sh[i];kdbg_vbench[2]=kernel_user_hires_clock()-t;
     kdbg_vbench[3]=acc;
 }
+#endif /* KVIDEO_BENCH: debug probe, off in release builds */
 /* One damaged scanline of the 8 bpp / mono word path: compare the front
    buffer with the shadow and write the changed words to the card. */
 static void flush_row(unsigned y)
@@ -417,7 +419,9 @@ static void kvideo_flush_inner(void)
   return;
  }
  ++kvideo_dbg_copies;
+#ifdef KVIDEO_BENCH
  {static uint8_t benched;if(!benched&&!full&&mode_w>=800u){benched=1u;vbench();}}
+#endif
  {unsigned y0=full?0u:row_min,y1=full?mode_h:row_max;
   if(y0>=y1){full=0;pending=0;return;}
   for(y=y0;y<y1;y++){

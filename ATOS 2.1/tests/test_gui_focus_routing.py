@@ -46,6 +46,11 @@ static int kernel_wm_dragging(void){return 0;}
 /* Focus manager under test. */
 static uint32_t pid_at_return,focus_return;
 static uint32_t kernel_wm_pid_at(int32_t x,int32_t y){(void)x;(void)y;return pid_at_return;}
+/* Dock bar and the TOS world window: neither is in these scenarios. */
+static int kernel_wm_dock_at(int32_t x,int32_t y){(void)x;(void)y;return 0;}
+static int world_owns_pid(uint32_t pid){(void)pid;return 0;}
+static int world_mouse(uint32_t b,int32_t x,int32_t y){(void)b;(void)x;(void)y;return 1;}
+static int world_keyboard(void){return 0;}
 static int chrome_return;
 static int kernel_wm_chrome_at(int32_t x,int32_t y){(void)x;(void)y;return chrome_return;}
 static int game_return;

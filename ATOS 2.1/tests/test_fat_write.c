@@ -19,6 +19,9 @@ static uint8_t selected_device;static int select_denied,block_ready=1;
 uint8_t kblock_device(void){return selected_device;}
 int kblock_is_ready(void){return block_ready;}
 int kblock_select(uint8_t device){selected_device=device;if(select_denied){block_ready=0;return 0;}block_ready=1;return 1;}
+/* The test edits disk[] directly between steps, so the generation never
+   repeats: kernel_fat.c's own FAT-sector cache always re-reads. */
+uint32_t kblock_generation(void){static uint32_t g;return ++g;}
 #endif
 #ifdef FAT_TEST_CACHE
 #include "kernel_block.h"

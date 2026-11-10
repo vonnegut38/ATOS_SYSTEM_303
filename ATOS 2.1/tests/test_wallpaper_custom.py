@@ -57,6 +57,15 @@ static void kgfx_fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8_t c
 }
 '''
 
+# Tapeta-obraz (wzor 5) i licznik debugowy kafelka - wzor 4 ich nie uzywa.
+STUBS_WALL = r'''
+
+static const uint8_t *wall_img; static uint32_t wall_w, wall_h;
+static struct { uint32_t width, height; } graphics;
+static void copy_bytes(volatile uint8_t *d, const volatile uint8_t *q, uint32_t n)
+{ while (n--) *d++ = *q++; }
+'''
+
 # kernel_theme.c setter wola te dwa - licza, czy pulpit dostal sygnal
 STUBS_THEME = r'''
 #include <assert.h>
@@ -84,8 +93,11 @@ def build(code, tmp):
 class WallpaperCustom(unittest.TestCase):
     def test_pattern_four_draws_custom_tile(self):
         gfx = (ROOT / 'system/kernel_graphics.c').read_text()
-        body = slice_between(gfx, 'static uint8_t custom_tile[32];', 'void kgfx_fill_rect')
-        code = STUBS + body + r'''
+        # Kafelek (do siatki edycji) i sama kgfx_pattern_fill; pomiedzy nimi
+        # jadro ma zapis/odtwarzanie prostokatow menu, ktore test pomija.
+        body = (slice_between(gfx, 'static uint8_t custom_tile[32];', '/* Siatka edycyna') +
+                slice_between(gfx, 'void kgfx_pattern_fill(', 'void kgfx_fill_rect'))
+        code = STUBS + STUBS_WALL + body + r'''
 static uint8_t px(int x, int y) { return fb[y * FB_W + x]; }
 /* SZYBKA sciezka (x=0, szerokosc %16==0) zapisuje wiersz osmiona slowami
    16-bitowymi w kolejnosci BIG-endian (t[0] w gornym bajcie).  Na m68k bajt
@@ -159,7 +171,8 @@ int main(void)
     assert(kgfx_theme_wall() == 4u);          /* CUSTOM przechodzi do jadra */
     assert(theme_damage_all == 1 && theme_repaint == 1);
     assert(kgfx_theme_set_wall(3u) == 0 && kgfx_theme_wall() == 3u);
-    assert(kgfx_theme_set_wall(5u) == 0 && kgfx_theme_wall() == 0u);  /* smiec -> SOLID */
+    assert(kgfx_theme_set_wall(5u) == 0 && kgfx_theme_wall() == 5u);  /* tapeta-obraz WALL.DAT */
+    assert(kgfx_theme_set_wall(6u) == 0 && kgfx_theme_wall() == 0u);  /* smiec -> SOLID */
     return 0;
 }
 '''
@@ -168,7 +181,7 @@ int main(void)
 
     def test_desktop_config_parser_keeps_four(self):
         wm = (ROOT / 'system/desktop_wm.c').read_text()
-        body = slice_between(wm, '#define WALL_PATTERN_MAX 4u',
+        body = slice_between(wm, '#define WALL_PATTERN_MAX 5u',
                              '/* Restore the config saved by desktop_save()')
         code = r'''
 #include <assert.h>
@@ -181,7 +194,8 @@ int main(void)
     assert(parse_wall("3") == 3u);
     assert(parse_wall("4") == 4u);          /* WALL=4 -> CUSTOM (bylo 0!) */
     assert(parse_wall("4\r") == 4u);        /* plik z CRLF */
-    assert(parse_wall("5") == 0u);          /* poza zakresem -> SOLID */
+    assert(parse_wall("5") == 5u);          /* tapeta-obraz WALL.DAT */
+    assert(parse_wall("6") == 0u);          /* poza zakresem -> SOLID */
     assert(parse_wall("40") == 0u);
     assert(parse_wall("") == 0u);
     assert(parse_wall("A") == 0u);

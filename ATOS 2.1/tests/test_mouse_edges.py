@@ -15,6 +15,8 @@ static uint8_t user_mouse_buttons;
 typedef struct {int (*poll)(uint32_t);} kernel_input_service_t;
 typedef struct {int (*pending)(uint32_t);int (*receive)(uint32_t,uint32_t *,uint32_t *);} kernel_event_service_t;
 static uint32_t packets[4];static unsigned n,pos;
+/* Raw IKBD ring: empty, so the reader's pump loop stops after one poll. */
+static unsigned ikbd_raw_head,ikbd_raw_tail;
 static int poll(uint32_t task){(void)task;return 0;}
 static int pending(uint32_t task){assert(task==1);return pos<n;}
 static int receive(uint32_t task,uint32_t *type,uint32_t *v){assert(task==1&&pos<n);*type=3;*v=packets[pos++];return 1;}

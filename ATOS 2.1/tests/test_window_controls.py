@@ -28,6 +28,15 @@ static void kernel_gui_focus_set(uint32_t v){focus=v;}
 static void notify_geometry(unsigned i){assert(i<wm.count);++notices;}
 static int kgame_owns_screen(void){return 0;}
 static void window_zoom(unsigned i);
+/* Repaint and scrollbar helpers live outside the slices; geometry does not
+   depend on them (no scrollbar in these windows). */
+static void wm_redraw_rect(wm_rect_t r){(void)r;}
+static uint32_t kdbg_sb_content,kdbg_sb_client,kdbg_sb_h,kdbg_sb_vis;
+static int sb_visible(unsigned w){(void)w;return 0;}
+static int32_t sb_h(unsigned w){(void)w;return 0;}
+/* Focus notification to the app and the ESC debug counters (extern in the slice). */
+void kernel_user_notify_focus(uint32_t pid){(void)pid;}
+uint32_t kdbg_ksw_wm_esc,kdbg_ksw_wm_mods;
 '''+s[s.index('static void task_build_rows(void)\n{'):s.index('\nvoid kernel_wm_set_title')]+s[s.index('static void window_minimize(unsigned i)\n{'):s.index('/* Freestanding kernel:')]+s[s.index('static int console_fit(unsigned i)\n{'):s.index('\n/* "Open terminal"',s.index('static int console_fit(unsigned i)\n{'))]+'''
 int main(void){
  wm_init(&wm,800,600);wm.count=2;

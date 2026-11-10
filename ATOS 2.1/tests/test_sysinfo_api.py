@@ -31,7 +31,8 @@ static uint32_t kpart_size(uint8_t p){(void)p;return part_size;}
 static int kblock_read_uncached(uint32_t lba,uint16_t n,void *p){assert(n<=8&&user_write_range(p,n*512u));reads++;last=lba;return success;}
 static uint32_t kernel_user_process_name(uint32_t slot,char name[13]){(void)slot;(void)name;return 0;}
 static uint32_t kernel_user_process_resources(uint32_t slot,uint32_t info[4]){(void)slot;(void)info;return 0;}
-static uint32_t kernel_user_process_cpu_ticks(uint32_t slot){(void)slot;return 7;}
+/* Call 70 now reports a percentage (SYSINFO CPU column), not raw ticks. */
+static uint32_t kernel_user_process_cpu_percent(uint32_t slot){(void)slot;return 7;}
 static int kernel_user_kill(uint32_t pid){(void)pid;return 1;}
 static int kernel_user_suspend(uint32_t pid){(void)pid;return 1;}
 static int kernel_user_resume(uint32_t pid){(void)pid;return 1;}

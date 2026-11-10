@@ -21,13 +21,19 @@ static void video_render_log(void)
 }
 static void video_delay(void)
 {volatile unsigned i;for(i=0;i<64;i++)__asm__ volatile("nop");}
+/* Both helpers write into a VIDEO_LINE-byte buffer and always leave it
+   NUL-terminated: the line goes straight to kconsole_puts, and the RAMDAC name
+   comes from the loaded VOFA.SYS, so its length is not ours to trust. */
+#define VIDEO_LINE 72u
 static void append_text(char *line,unsigned *k,const char *text)
-{while(*text)line[(*k)++]=*text++;}
+{while(*text&&*k<VIDEO_LINE-1u){line[(*k)++]=*text++;}
+ line[*k]=0;}
 static void append_u32(char *line,unsigned *k,uint32_t value)
-{char digits[10];unsigned n=0;
- if(!value){line[(*k)++]='0';return;}
- while(value&&n<sizeof(digits)){digits[n++]=(char)('0'+value%10u);value/=10u;}
- while(n)line[(*k)++]=digits[--n];}
+{char digits[11];unsigned n=0;
+ if(!value)digits[n++]='0';
+ while(value&&n<10u){digits[n++]=(char)('0'+value%10u);value/=10u;}
+ while(n&&*k<VIDEO_LINE-1u){line[(*k)++]=digits[--n];}
+ line[*k]=0;}
 /* "VOFA" selects the default 640x480 card mode; an optional size token picks
    800x600 or 1024x768.  Returns the mode index, or -1 when the file is not a
    VOFA request. */
@@ -191,7 +197,7 @@ void kvideo_boot(uint8_t mode,uint8_t cpu,uint32_t ram,const kernel_timer_servic
   kvideo_set_mode_format(m->width,m->height,
                          (uint8_t)((mode_index==(int)VOFA_MODE_800_8)?8u:1u));
   if(kvideo_activate_vofa((volatile uint8_t *)(uintptr_t)VOFA_MEM)){
-   char line[72];unsigned k=0;
+   char line[VIDEO_LINE];unsigned k=0;
    append_text(line,&k,"");
    append_u32(line,&k,m->width);append_text(line,&k,"x");append_u32(line,&k,m->height);
    append_text(line,&k," MONO / VIEW ");

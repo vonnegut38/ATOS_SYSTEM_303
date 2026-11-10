@@ -63,7 +63,9 @@ def main(image, path):
                 if e[0]!=0xE5 and e[:11]==wanted: entry_off=o; first=le16(e,26); break
             if entry_off is not None: break
     if entry_off is None: raise SystemExit("file not found: "+path)
-    for c in chain(first): fset(c,0)
+    # list() FIRST: chain() is lazy and reads the next link from the FAT, so
+    # freeing while walking stopped after the first cluster and leaked the rest.
+    for c in list(chain(first)): fset(c,0)
     e=bytearray(rd(entry_off,32)); e[0]=0xE5; wr(entry_off,bytes(e))
     d.flush(); d.close()
     print("deleted",path,"first_cluster",first)

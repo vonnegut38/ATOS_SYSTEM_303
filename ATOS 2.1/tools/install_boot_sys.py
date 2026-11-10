@@ -89,6 +89,7 @@ def allocate_directory(parent, name):
         for o in range(co,co+cluster_bytes,32):
             e=read_at(o,32)
             if e[0] in (0,0xE5):
+                if e[0]==0 and o+32<co+cluster_bytes: write_at(o+32,b"\0")  # keep an end marker
                 entry=bytearray(32);entry[:11]=wanted;entry[11]=0x10
                 struct.pack_into("<H",entry,26,new_cluster);write_at(o,entry)
                 return new_cluster
@@ -108,7 +109,10 @@ system_cluster = 0
 root_slot = None
 for o in range(root_off, root_off+roots*32, 32):
     e=read_at(o,32)
-    if e[0] in (0,0xE5):
+    if e[0]==0:                       # end of directory: nothing valid past it
+        if root_slot is None: root_slot=o
+        break
+    if e[0]==0xE5:
         if root_slot is None: root_slot=o
         continue
     if e[:11] == b"SYSTEM     " and e[11] & 0x10: system_cluster=le16(e,26); break
@@ -117,7 +121,16 @@ if system_cluster < 2:
     try: system_cluster=next(c for c in range(2,max_clusters) if fat_get(c)==0)
     except StopIteration: raise SystemExit("not enough free FAT clusters")
     fat_set(system_cluster,0xFFFF)
-    write_at(cluster_off(system_cluster),b"\0"*cluster_bytes)
+    # A real subdirectory: "." and ".." first (TOS/EmuTOS walk ".." with them).
+    block=bytearray(cluster_bytes)
+    block[0:11]=b".          "; block[11]=0x10
+    struct.pack_into("<H",block,26,system_cluster)
+    block[32:43]=b"..         "; block[43]=0x10
+    write_at(cluster_off(system_cluster),block)
+    # Taking the 0x00 end marker: put a new one after it, or a stale entry
+    # left behind it would come back to life.
+    if read_at(root_slot,1)==b"\0" and root_slot+32<root_off+roots*32:
+        write_at(root_slot+32,b"\0")
     entry=bytearray(32);entry[:11]=b"SYSTEM     ";entry[11]=0x10
     struct.pack_into("<H",entry,26,system_cluster);write_at(root_slot,entry)
 
@@ -143,6 +156,7 @@ def allocate_root_subdirectory(name):
     for o in range(root_off, root_off+root_bytes, 32):
         e=read_at(o,32)
         if e[0] in (0,0xE5):
+            if e[0]==0 and o+32<root_off+root_bytes: write_at(o+32,b"\0")  # keep an end marker
             entry=bytearray(32);entry[:11]=wanted;entry[11]=0x10
             struct.pack_into("<H",entry,26,new_cluster);write_at(o,entry)
             return new_cluster

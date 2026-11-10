@@ -19,6 +19,7 @@ int kernel_user_desktop_visible(void){return current==graphic_session;}
 int kernel_user_gui_keyboard_active(void){return current==graphic_session;}
 int kgfx_desktop_active(void){return desktop_active;}
 int kconsole_boot_active(void){return 0;}
+void kconsole_dump_text(void){}
 /* Geometry the pointer clamp follows; the test switches it to 800x600. */
 static kgfx_info_t test_info;
 const kgfx_info_t *kgfx_get_info(void){return &test_info;}

@@ -19,6 +19,8 @@ typedef struct {int (*pending)(uint32_t);int (*receive)(uint32_t,uint32_t *,uint
 unsigned ikbd_raw_head,ikbd_raw_tail,remaining,queued,raw_reads,available=1;
 uint8_t raw_bytes[256];
 void kernel_ikbd_irq_capture(void){}
+/* Debug counters the reader bumps; the test only needs them to exist. */
+uint32_t kdbg_ksw_funnel_keys,kdbg_ksw_funnel_esc,kdbg_ksw_funnel_mods,kdbg_ksw_funnel_chord;
 int32_t ikbd_raw_pop(void){raw_reads++;return raw_bytes[ikbd_raw_tail++];}
 static int poll(uint32_t t){assert(t==0);if(ikbd_raw_tail==ikbd_raw_head)return 0;
  unsigned b=raw_bytes[ikbd_raw_tail++];

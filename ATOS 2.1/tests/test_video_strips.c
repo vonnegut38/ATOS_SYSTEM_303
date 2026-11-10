@@ -75,6 +75,8 @@ static int card_matches_front(void)
  return 1;
 }
 
+/* Flush timing counters only; any monotonic value will do. */
+uint32_t kernel_user_hires_clock(void){static uint32_t t;return t+=7u;}
 int main(void)
 {
  int fx=104,fy=40;const int fw=420,fh=300,dx=10,dy=8;
