@@ -8,6 +8,7 @@
 #include "world.h"
 #include "system_report.h"
 #include "kernel_block.h"
+#include "hw_report.h"
 #include "kernel_partition.h"
 #include "boot_protocol.h"
 #include "app_abi_version.h"
@@ -2307,6 +2308,11 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         if(services->floppy_mount)(void)services->floppy_mount();
         if(!services->floppy_read_file(name,pointer1,argument0,&fsize)){user_syscall_result=-1;return 0;}
         user_syscall_result=(int32_t)fsize;return 0;}
+    if(call==94u){extern int khw_report(hw_report_t *);
+        /* SYSINFO: BIOS, ISA PnP, cartridge port, ATOS Sound. */
+        if(argument0!=sizeof(hw_report_t)||!user_write_aligned(pointer0,sizeof(hw_report_t),2u)){
+            user_syscall_result=-0x3c0;return 0;}
+        user_syscall_result=khw_report((hw_report_t *)pointer0);return 0;}
     if(call==93u){
         /* SHUT DOWN / RESTART (desktop menu, FILEOPS.APP).  FAT writes are
            write-through and each one is a closed transaction (FAT[1] clean bit

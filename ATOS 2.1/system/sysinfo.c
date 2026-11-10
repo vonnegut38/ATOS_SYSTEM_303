@@ -6,6 +6,7 @@
 #define LNG_SYS
 #include "app_lng.h"
 #include "system_report.h"
+#include "hw_report.h"
 
 #define KKEY 0x4b4b4559u
 #define KMOU 0x4b4d4f55u
@@ -33,6 +34,7 @@
 #define CLIENT_H (WH-16u)
 
 static system_report_t info;
+static hw_report_t hw;              /* ATOS_CALL_HW_REPORT (94); hw.magic 0 = not available */
 static gui_message_t m;
 static int32_t gfx_pid,gui_pid;
 static gui_draw_t list[80];
@@ -98,12 +100,21 @@ static const char *cpu_name(uint32_t v){switch(v){case 0:return "Motorola 68000"
 static const char *machine_name(uint32_t v){switch(v){case 0:return "Atari ST";case 1:return "Atari Mega ST";case 2:return "Atari STE";case 3:return "Atari Mega STE";case 4:return "Atari TT";case 5:return "Atari Falcon";default:return lng_text(SYS_UNKNOWN);}}
 static const char *chip_name(uint32_t v){switch(v){case 0:return lng_text(SYS_NO_CARD);case 1:return lng_text(SYS_ET4000);case 2:return "ATI Mach32";case 3:return "ATI Mach64";default:return lng_text(SYS_UNKNOWN_CARD);}}
 static const char *adapter_name(uint32_t v){switch(v){case 0:return lng_text(SYS_NONE);case 1:return "Nova VME";case 2:return "CrazyDots VME";case 3:return "VOFA / Volksfarben";default:return lng_text(SYS_UNKNOWN);}}
-static int refresh(void){int r=gui_call(56,sizeof(info),0,&info,0);
+static void hw_refresh(void)
+{
+    if(gui_call(ATOS_CALL_HW_REPORT,sizeof(hw),0,&hw,0)||hw.magic!=HWREPORT_MAGIC||
+       hw.version!=HWREPORT_VERSION||hw.size!=sizeof(hw))hw.magic=0;
+}
+static int refresh(void){int r=gui_call(56,sizeof(info),0,&info,0);hw_refresh();
  if(r||info.magic!=SYSREPORT_MAGIC||info.version!=SYSREPORT_VERSION||info.size!=sizeof(info)||info.volumes>SYSREPORT_VOLUMES)return -1;
  return 0;}
 static uint32_t quotient(uint32_t n,uint32_t d){uint32_t q=0,r=0;unsigned i;if(!d)return 0;
  for(i=0;i<32;i++){uint32_t carry=r>>31;r=(r<<1)|(n>>31);n<<=1;q<<=1;if(carry||r>=d){r-=d;q|=1;}}return q;}
 static void size_kib(char *s,uint32_t v){s[0]=0;addnum(s,v/1024);append(s," KiB");}
+static void addhex(char *s,uint32_t v,unsigned digits)
+{static const char h[]="0123456789ABCDEF";char t[9];unsigned i;if(digits>8u)digits=8u;
+ for(i=0;i<digits;++i){t[i]=h[(v>>(4u*(digits-1u-i)))&15u];}
+ t[digits]=0;append(s,t);}
 static void size_mib(char *s,uint32_t v){s[0]=0;addnum(s,v/2048);append(s,".");addnum(s,((v%2048)*10)/2048);append(s," MiB");}
 
 /* ---- benchmark state ----------------------------------------------------- */
@@ -131,7 +142,7 @@ static void line(unsigned y,const char *label,const char *value)
 }
 /* Device inventory: report detected hardware and exposed API capabilities.
    Fixed controls stay in place; only the data rows are paged. */
-#define DEV_SLOTS 32u
+#define DEV_SLOTS 48u
 #define DEV_VIS   8u
 static char dev_lbl[DEV_SLOTS][26];
 static char dev_val[DEV_SLOTS][52];
@@ -158,6 +169,50 @@ static void devices_build(void)
     /* graphics - the compositor is drawing through it right now */
     dev_add("Graphics",info.hardware_report?(info.active_video==1?"ET4000 + VOFA":
              info.active_video==2?"ATI Mach32":"Shifter"):"no hardware report");
+    /* BIOS, ISA PnP, cartridge port, ATOS Sound: ATOS_CALL_HW_REPORT */
+    if(hw.magic){
+        unsigned i,k;
+        dev_add("BIOS",hw.bios_version);
+        if(hw.bios_source==HW_BIOS_ROM){s[0]=0;append(s,"ROM at ");addhex(s,hw.bios_base,6);}
+        else if(hw.bios_source==HW_BIOS_TTRAM){s[0]=0;append(s,"TT-RAM at ");addhex(s,hw.bios_base,8);append(s," (from \\AUTO)");}
+        else copytext(s,"unknown (older BIOS)",sizeof(s));
+        dev_add("BIOS location",s);
+        if(hw.isa_state==HW_ISA_CARDS){
+            s[0]=0;addnum(s,hw.isa_ncards);append(s,hw.isa_ncards==1?" card, ":" cards, ");
+            addnum(s,hw.isa_nactive);append(s,"/");addnum(s,hw.isa_ndevs);append(s," devices active");
+        }else copytext(s,hw.isa_state==HW_ISA_EMPTY?"VOFA bus, no PnP cards":
+                         hw.isa_state==HW_ISA_NO_BUS?"no ISA bus":"not scanned (older BIOS)",sizeof(s));
+        dev_add("ISA PnP",s);
+        for(i=0;i<hw.isa_ncards&&i<HWREPORT_CARDS;++i){
+            char l[26];l[0]=0;append(l," card ");addnum(l,hw.card[i].csn);append(l," ");append(l,hw.card[i].id);
+            s[0]=0;append(s,hw.card[i].name[0]?hw.card[i].name:"(no name)");
+            dev_add(l,s);
+            for(k=0;k<hw.isa_ndevs&&k<HWREPORT_DEVS;++k){
+                const hw_isa_dev_t *d=&hw.dev[k];unsigned j;
+                if(d->card!=i)continue;
+                l[0]=0;append(l,"  ");append(l,d->id);
+                s[0]=0;append(s,d->name[0]?d->name:(d->compat[0]?d->compat:"device"));append(s,"  ");
+                if(d->problem==HW_DEV_NO_RESOURCES)append(s,"no free resources");
+                else if(d->problem==HW_DEV_NOT_ACTIVE)append(s,"did not activate");
+                else if(d->problem==HW_DEV_UNSUPPORTED)append(s,"not configurable");
+                else{
+                    for(j=0;j<d->nio;++j){if(j)append(s,",");addhex(s,d->io[j],3);}
+                    if(d->irq!=0xffu){append(s," IRQ");addnum(s,d->irq);}
+                    if(d->dma!=0xffu){append(s," DMA");addnum(s,d->dma);}
+                }
+                dev_add(l,s);
+            }
+        }
+        s[0]=0;
+        if(hw.cart_flags&HW_CART_NETUSBEE_ETH)append(s,"NetUSBee Ethernet (RTL8019)");
+        if(hw.cart_flags&HW_CART_NETUSBEE_USB){if(s[0])append(s," + ");append(s,"USB (ISP1160)");}
+        if(!s[0])copytext(s,"nothing detected",sizeof(s));
+        dev_add("Cartridge port",s);
+        if(hw.snd_available){s[0]=0;append(s,"ASND over NatFeats, ");addnum(s,hw.snd_calls);append(s," exchanges");
+            if(hw.snd_errors){append(s,", ");addnum(s,hw.snd_errors);append(s," errors");}}
+        else copytext(s,"not detected",sizeof(s));
+        dev_add("ATOS Sound",s);
+    }else dev_add("BIOS","no hardware report (older kernel)");
     /* sound - capability word of the kernel audio service */
     dev_add("Sound (PSG)",caps&1u?"YM2149 - tone API available":"tone API unavailable");
     /* audio interrupt + queue, from the service counters */

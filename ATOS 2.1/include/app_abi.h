@@ -144,12 +144,16 @@ enum atos_app_syscall {
                                    mode (plain EmuTOS owns the machine, screen
                                    mirrored to the ET4000).  Returns only on
                                    failure (<0); back to ATOS = reset. */
-    ATOS_CALL_POWER = 93         /* d1=0 prepare: drop the block cache, mute the
+    ATOS_CALL_POWER = 93,        /* d1=0 prepare: drop the block cache, mute the
                                    YM, return fat_health (1 = clean volume);
                                    d1=1 restart (as Ctrl+Alt+Del);
                                    d1=2 halt: interrupts off, CPU stopped - the
                                    picture on screen stays until power off or
                                    the reset button.  1 and 2 do not return. */
+    ATOS_CALL_HW_REPORT = 94     /* d1=sizeof(hw_report_t), a0=buffer
+                                   (include/hw_report.h): BIOS version and
+                                   location, ISA PnP cards, cartridge port,
+                                   ATOS Sound; 0 = ok */
 };
 
 /* App-visible directory entry (opcodes 13/52); mirrors the kernel's

@@ -9,6 +9,8 @@
 #include "version.h"
 
 system_info_t g_system;
+/* Reported to the kernel (handoff.bios_version) and shown by SYSINFO. */
+const char g_bios_version[]=ATOS_VERSION_STRING "  " __DATE__;
 
 /* ---- small formatters (the ROM is freestanding, no libc) ---------------- */
 static uint16_t slen(const char *s){uint16_t n=0;while(s[n])++n;return n;}

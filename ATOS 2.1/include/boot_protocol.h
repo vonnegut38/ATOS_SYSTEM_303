@@ -87,7 +87,17 @@ typedef struct {
     /* v20: keep early progress on the ROM's working display until the
        kernel video driver takes ownership. Called only during bring-up. */
     void (*boot_progress)(uint16_t percent,const char *label);
+    /* Appended without a version bump (still 20): BOOT.SYS and the kernel
+       accept any size >= BOOT_HANDOFF_MIN_SIZE and read these only when
+       size covers them, so an older ROM still boots a newer disk and back. */
+    uint32_t bios_base;          /* where the running BIOS image starts */
+    const char *bios_version;    /* "ATOS 2.1-BETA1  <build date>" */
+    const void *isa_pnp;         /* isa_pnp_result_t of the ROM's PnP scan */
+    uint8_t bios_in_ttram;       /* 1 = loaded from \AUTO into TT-RAM */
+    uint8_t isa_state;           /* enum isa_pnp_state */
+    uint16_t reserved21;
 } boot_handoff_t;
+#define BOOT_HANDOFF_MIN_SIZE 132u   /* v20 as first shipped */
 
 /* MC68000 faults on unaligned longword access. Keep every 32-bit handoff
    member even-aligned and make ABI drift fail at compile time.  The asserted
@@ -98,7 +108,8 @@ typedef struct {
 #if defined(__m68k__)
 _Static_assert(offsetof(boot_handoff_t,st_ram_bytes)==22u,"boot handoff RAM alignment");
 _Static_assert(offsetof(boot_handoff_t,console_clear)==30u,"boot handoff callback alignment");
-_Static_assert(sizeof(boot_handoff_t)==132u,"boot handoff ABI size");
+_Static_assert(offsetof(boot_handoff_t,bios_base)==132u,"boot handoff v20 tail");
+_Static_assert(sizeof(boot_handoff_t)==148u,"boot handoff ABI size");
 #endif
 
 #endif

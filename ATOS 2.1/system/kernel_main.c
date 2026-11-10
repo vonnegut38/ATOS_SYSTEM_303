@@ -400,7 +400,7 @@ void kernel_main(const boot_handoff_t *h)
     const kernel_timer_service_t *timer_service=0;
     const kernel_input_service_t *input_service=0;
     int timer_ready=0,input_ready=0,shell_ready=0;
-    if(!h||h->magic!=BOOT_HANDOFF_MAGIC||h->version!=BOOT_HANDOFF_VERSION||h->size<sizeof(*h)||!h->console_clear||!h->console_puts)
+    if(!h||h->magic!=BOOT_HANDOFF_MAGIC||h->version!=BOOT_HANDOFF_VERSION||h->size<BOOT_HANDOFF_MIN_SIZE||!h->console_clear||!h->console_puts)
         for(;;)__asm__ volatile("stop #0x2700");
     kernel_exception_bind(h);
     if(h->cpu_type>1u)__asm__ volatile("moveq #0,%d0\n\t.long 0x4e7b0801");
@@ -474,7 +474,11 @@ void kernel_main(const boot_handoff_t *h)
             kgfx_palette_defaults();   /* the RAMDAC is reachable only now */
         }
     }
-    {uint32_t k;for(k=0;k<sizeof(runtime_handoff);++k)((uint8_t *)&runtime_handoff)[k]=((const uint8_t *)h)[k];}
+    /* An older ROM hands over a shorter block: copy what it sent, zero the rest
+       (the v20 tail fields then read as "not reported"). */
+    {uint32_t k,n=h->size<sizeof(runtime_handoff)?h->size:sizeof(runtime_handoff);
+     for(k=0;k<sizeof(runtime_handoff);++k)((uint8_t *)&runtime_handoff)[k]=k<n?((const uint8_t *)h)[k]:0u;}
+    {extern void khw_capture(const boot_handoff_t *);khw_capture(&runtime_handoff);}
     runtime_handoff.console_clear=kconsole_clear;
     runtime_handoff.console_puts=kconsole_puts;
     runtime_handoff.console_put_u32=kconsole_put_u32;
