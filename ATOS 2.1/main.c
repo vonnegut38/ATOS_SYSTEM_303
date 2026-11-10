@@ -84,7 +84,7 @@ done:
     REG8(MFP_TCDCR)=(uint8_t)(old_control&0x0fu);
     REG8(MFP_TCDR)=old_data;
     REG8(MFP_TCDCR)=old_control;
-    console_clear_text_row(23);
+    post_clear_hint();
     return result;
 }
 
@@ -199,11 +199,11 @@ void firmware_main(void)
         if(g_config.video_pending){g_config.video_pending=0u;(void)cfg_save();}
     }
     kblit_init(g_system.blitter_present,g_system.blitter_enabled);
+    /* The card notes go into the VIDEO row of the check list. */
+    if(failover_notice)post_video_note(1u);
+    else if(card_unsupported)post_video_note(2u);
     post_run();
-    /* post_run() clears the screen, so the notice is drawn on the free banner
-       row to stay readable through the boot countdown. */
-    if(failover_notice){console_set_cursor(0,22);console_puts("VIDEO: SHIFTER (CARD DISABLED AFTER FAILED BOOT)");}
-    else if(card_unsupported){console_set_cursor(0,22);console_puts("VIDEO: SHIFTER (CARD FOUND, APERTURE NOT SUPPORTED)");}
+    post_isa_scan();                      /* ISA PnP on the VOFA bus, shown live */
     if(post_tests_failed()){
         /* Emergency POST screen: keep the menu up instead of auto-booting a
            machine that just failed its self-test.  F2 runs diagnostics; the

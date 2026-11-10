@@ -57,7 +57,7 @@ LDFLAGS := -nostdlib -nostartfiles -Wl,-T,linker/mste-rom.ld -Wl,-Map,build/bios
 
 OBJ := build/boot/reset.o build/boot/memdetect.o build/boot/exception.o build/boot/ramjump.o build/boot/mmu030.o build/boot/mmu_boot.o build/hw/machine.o \
 	build/hw/memory.o build/hw/shifter.o build/hw/ikbd.o build/hw/rtc.o build/hw/expansion.o build/hw/nova.o build/hw/acsi.o build/hw/ide.o build/hw/block_device.o build/hw/config.o build/hw/nvram.o build/hw/fdc.o build/hw/fat12.o build/hw/psg.o \
-	build/hw/vofa_rom.o build/hw/vofa_et4000_rom.o \
+	build/hw/vofa_rom.o build/hw/vofa_et4000_rom.o build/hw/isa_pnp.o build/hw/isa_bus.o \
 	build/diag/tests.o build/system/kernel_blitter.o \
 	build/ui/font.o build/ui/console.o build/ui/post.o build/ui/setup.o \
 	build/ui/diagnostics.o build/ui/hardware.o build/ui/boot.o build/ui/lang.o build/ui/exception_report.o build/main.o
@@ -1722,6 +1722,12 @@ check-languages:
 	build/tests/test_setup
 
 .PHONY: check-terminal-chunky
+check: check-isa-pnp
+check-isa-pnp:
+	@mkdir -p build/tests
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Itests tests/test_isa_pnp.c hw/isa_pnp.c tests/emul/isapnp.c -o build/tests/test_isa_pnp
+	build/tests/test_isa_pnp 2>/dev/null
+
 check: check-terminal-chunky
 check-terminal-chunky:
 	@mkdir -p build/tests

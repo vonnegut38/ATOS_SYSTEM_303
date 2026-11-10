@@ -4,6 +4,7 @@
 #include "system.h"
 #include "fdc.h"
 #include "fat12.h"
+#include "isa_pnp.h"
 
 static uint8_t fdc_sector[512];
 
@@ -42,6 +43,36 @@ void hardware_inventory_run(void)
     console_puts(g_system.netusbee_ethernet ? "RTL8019 PRESENT\n" : "NOT PRESENT\n");
     console_puts("NETUSBEE USB  ");
     console_puts(g_system.netusbee_usb ? "ISP1160 PRESENT\n" : "NOT PRESENT\n");
+    console_puts("ISA PNP       ");
+    if(g_isa_pnp_state==ISA_PNP_STATE_NO_BUS||g_isa_pnp_state==ISA_PNP_STATE_NOT_RUN)console_puts("NO ISA BUS\n");
+    else if(!g_isa_pnp.ncards)console_puts("VOFA BUS, NO PNP CARDS\n");
+    else {
+        unsigned i,k;char id[8];
+        console_put_u32(g_isa_pnp.ncards);console_puts(" CARD(S) ON THE VOFA BUS, READ PORT ");
+        {static const char h[]="0123456789ABCDEF";char t[4];t[0]=h[(g_isa_pnp.rd_port>>8)&15u];t[1]=h[(g_isa_pnp.rd_port>>4)&15u];t[2]=h[g_isa_pnp.rd_port&15u];t[3]=0;console_puts(t);}
+        console_putc('\n');
+        for(i=0;i<g_isa_pnp.ncards;++i){
+            isa_pnp_id_string(g_isa_pnp.card[i].vendor,id);
+            console_puts("  CARD ");console_put_u32(g_isa_pnp.card[i].csn);console_puts(" ");console_puts(id);
+            console_puts(" ");console_puts(g_isa_pnp.card[i].name);console_putc('\n');
+            for(k=0;k<g_isa_pnp.ndevs;++k){
+                const isa_pnp_dev_t *d=&g_isa_pnp.dev[k];unsigned j;
+                if(d->card!=i)continue;
+                isa_pnp_id_string(d->id,id);
+                console_puts("    ");console_puts(id);
+                if(d->compat){char c[8];isa_pnp_id_string(d->compat,c);console_puts("/");console_puts(c);}
+                console_puts(" ");console_puts(d->name);console_puts(" ");
+                if(d->problem==ISA_PNP_NO_RESOURCES){console_puts("NO FREE RESOURCES\n");continue;}
+                if(d->problem==ISA_PNP_NOT_ACTIVE){console_puts("DID NOT ACTIVATE\n");continue;}
+                if(d->problem==ISA_PNP_UNSUPPORTED){console_puts("NOT CONFIGURABLE\n");continue;}
+                console_puts("IO");
+                for(j=0;j<d->nio;++j){static const char h[]="0123456789ABCDEF";char t[5];t[0]=' ';t[1]=h[(d->io[j]>>8)&15u];t[2]=h[(d->io[j]>>4)&15u];t[3]=h[d->io[j]&15u];t[4]=0;console_puts(t);}
+                if(d->irq!=ISA_PNP_NONE){console_puts(" IRQ ");console_put_u32(d->irq);}
+                if(d->dma!=ISA_PNP_NONE){console_puts(" DMA ");console_put_u32(d->dma);}
+                console_putc('\n');
+            }
+        }
+    }
     if(g_system.ide_units){
         console_puts("IDE           PRESENT, UNIT MASK ");
         console_put_u32(g_system.ide_units); console_putc('\n');

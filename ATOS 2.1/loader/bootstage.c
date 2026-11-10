@@ -7,7 +7,6 @@
 /* Boot progress is drawn on two FIXED rows and rewritten in place, so the boot
    log never scrolls: the header stays and only the value changes (user request). */
 #define PROBE_ROW  21u
-#define STATUS_ROW 22u
 #include "block_device.h"
 #include "ide.h"
 
@@ -122,20 +121,20 @@ static void start_kernel(void)
     boot_file_t file;uint32_t entry;kernel_header_t hdr;
     post_draw_progress(5u,"LOADING KERNEL.SYS");
     if(locate_system_file(active_id,g_system.acsi_part_start[active_part],kernel_name,&file)!=1){
-        console_clear_text_row(STATUS_ROW);console_set_cursor(0,STATUS_ROW);console_puts("KERNEL.SYS NOT FOUND        ");return;
+        post_status_line();console_puts("KERNEL.SYS NOT FOUND        ");return;
     }
     if(!read_kernel_header(&file,&hdr)){
-        console_clear_text_row(STATUS_ROW);console_set_cursor(0,STATUS_ROW);console_puts("KERNEL HEADER READ FAILED   ");return;
+        post_status_line();console_puts("KERNEL HEADER READ FAILED   ");return;
     }
     if(hdr.load!=KERNEL_IMAGE_LOAD_ADDRESS){
-        console_clear_text_row(STATUS_ROW);console_set_cursor(0,STATUS_ROW);
+        post_status_line();
         console_puts("KERNEL LOAD ADDRESS MISMATCH: EXPECTED ");put_hex32(KERNEL_IMAGE_LOAD_ADDRESS);
         console_puts(" GOT ");put_hex32(hdr.load);console_puts("    ");return;
     }
     if(load_image(&file,kernel_magic,BOOT_IMAGE_VERSION,KERNEL_IMAGE_LOAD_ADDRESS,KERNEL_IMAGE_LOAD_ADDRESS,&entry)){
         ((void (*)(const boot_handoff_t *))(uintptr_t)entry)(&handoff);
     } else {
-        console_clear_text_row(STATUS_ROW);console_set_cursor(0,STATUS_ROW);
+        post_status_line();
         console_puts("KERNEL IMAGE INVALID (MAGIC/SIZE/CHECKSUM/ABI)  ");
     }
 }
@@ -224,7 +223,7 @@ void boot_stage2_run(void)
 {
     static const char boot_name[11]={'B','O','O','T',' ',' ',' ',' ','S','Y','S'};
     static const char boot_magic[8]={'A','S','Y','S','B','O','O','T'};
-    boot_file_t file;uint32_t entry;uint8_t id=0xffu,part=0u;int result;post_begin_boot();console_set_cursor(0,22);
+    boot_file_t file;uint32_t entry;uint8_t id=0xffu,part=0u;int result;post_begin_boot();console_set_cursor(0,post_status_row());
     if(g_system.boot_selection_valid){
         id=g_system.boot_acsi_id;part=g_system.boot_partition;
         if(id==BLOCK_FLOPPY_ID){

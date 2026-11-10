@@ -1,0 +1,67 @@
+--- vofa.c.przed-isapnp	2026-11-10 21:01:30.666540087 +0000
++++ vofa.c	2026-11-10 21:01:30.704758132 +0000
+@@ -24,6 +24,7 @@
+ #include "stMemory.h"
+ #include "ioMem.h"
+ #include "video.h"
++#include "isapnp.h"
+ #include "vofa.h"
+ #include "log.h"
+ 
+@@ -67,6 +68,7 @@
+  */
+ void VOFA_Reset(void)
+ {
++	ISAPNP_Reset();
+ 	memset(vofa_vram, 0, sizeof(vofa_vram));
+ 	memset(vofa_seq, 0, sizeof(vofa_seq));
+ 	memset(vofa_crtc, 0, sizeof(vofa_crtc));
+@@ -446,12 +448,19 @@
+  */
+ uae_u32 REGPARAM3 VOFA_Reg_bget(uaecptr addr)
+ {
++	uint8_t v;
++	/* ISA PnP cards decode 12 address bits (0xA79); the VGA ports keep
++	   their 10-bit alias. */
++	if (ISAPNP_PortRead((int)(addr & 0xfff), &v))
++		return v;
+ 	if (vofa_wtrace < 250) { fprintf(stderr, "VOFA-WIN reg R off=%x\n", (unsigned)(addr & 0x3ff)); vofa_wtrace++; }
+ 	return VOFA_PortRead((int)(addr & 0x3ff));
+ }
+ 
+ void REGPARAM3 VOFA_Reg_bput(uaecptr addr, uae_u32 val)
+ {
++	if (ISAPNP_PortWrite((int)(addr & 0xfff), (uint8_t)val))
++		return;
+ 	if (vofa_wtrace < 250) { fprintf(stderr, "VOFA-WIN reg W off=%x <- %02x\n", (unsigned)(addr & 0x3ff), (unsigned)val); vofa_wtrace++; }
+ 	VOFA_PortWrite((int)(addr & 0x3ff), (uae_u8)val);
+ }
+--- reset.c.przed-isapnp	2026-11-10 21:07:45.453248213 +0000
++++ reset.c	2026-11-10 21:07:45.476965550 +0000
+@@ -32,6 +32,7 @@
+ #include "ncr5380.h"
+ #include "blitter.h"
+ #include "psg.h"
++#include "isapnp.h"
+ #include "reset.h"
+ #include "scc.h"
+ #include "screen.h"
+@@ -79,6 +80,7 @@
+ 
+ 	CycInt_Reset();               /* Reset interrupts */
+ 	MFP_Reset_All();              /* Setup MFPs */
++	ISAPNP_Reset();               /* ISA RESET: PnP cards back to Wait for Key */
+ 	Video_Reset();                /* Reset video */
+ 	VDI_Reset();                  /* Reset internal VDI variables */
+ 	NvRam_Reset();                /* reset NvRAM (video) settings */
+--- CMakeLists.txt.przed-isapnp	2026-11-10 21:01:30.675357247 +0000
++++ CMakeLists.txt	2026-11-10 21:01:56.189705096 +0000
+@@ -57,7 +57,7 @@
+ 	scc.c
+ 	screenSnapShot.c
+ 	scu_vme.c
+-	vofa.c
++	vofa.c isapnp.c
+ 	shortcut.c
+ 	sound.c
+ 	spec512.c

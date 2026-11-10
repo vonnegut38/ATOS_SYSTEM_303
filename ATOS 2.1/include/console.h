@@ -24,4 +24,11 @@ void post_draw_logo(void);
 void post_begin_boot(void);
 void post_draw_progress(uint16_t percent,const char *label);
 void post_boot_progress(uint16_t percent,const char *label);
+/* Boot screen (ui/post.c): ISA PnP row, boot messages, notes. */
+void post_isa_scan(void);                  /* run the PnP scan and show it */
+uint16_t post_status_row(void);            /* text row for boot messages */
+void post_status_line(void);               /* boot error: cursor there, START [FAIL] */
+void post_notice(const char *text);
+void post_video_note(uint8_t why);         /* 1 card off after failed boot, 2 unsupported */
+void post_clear_hint(void);
 #endif

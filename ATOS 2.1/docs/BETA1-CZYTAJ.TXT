@@ -35,6 +35,17 @@ B) TOS lub EmuTOS w ROM: TOS uruchamia \AUTO\ATOSBOOT.PRG z C: (lub z
    Oryginalny TOS potrzebuje sterownika dysku twardego - bez niego uzyj
    dyskietki.
 
+3a. Ekran startu i ISA PnP
+--------------------------
+BIOS pokazuje jedna liste od wlaczenia do pulpitu: CPU, PAMIEC, GRAFIKA,
+ZEGAR, KLAWIATURA, DYSK, ISA PNP i START, kazdy z [ OK ] / [ -- ] (brak) /
+[ !! ] (uwaga) / [FAIL].  Pasek na dole idzie przez BIOS, BOOT.SYS i jadro.
+F3 HARDWARE: pelna lista kart ISA PnP (porty, IRQ, DMA).
+ISA PnP dziala na szynie adaptera VOFA (porty 0x279 / 0xA79 / 0x203).
+Karty PnP dekoduja 12 bitow adresu - jesli adapter VOFA nie wyprowadza linii
+A10-A11, BIOS pokaze "NO PNP CARDS" mimo wlozonej karty.  Prosimy o zgloszenie
+wyniku z prawdziwym sprzetem.
+
 4. Skroty
 ---------
 DESK > SHUT DOWN...   bezpieczne zamkniecie ("IT IS NOW SAFE TO SWITCH OFF")
