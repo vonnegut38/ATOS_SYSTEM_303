@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+r"""Test dymny wydania ATOS w Hatari - jedno polecenie, trzy konfiguracje.
+
+    python3 tools/smoke_test.py <katalog-wydania> [--hatari DIR] [--only NAZWA]
+
+Katalog wydania: ATOS21_*_IDE_ACSI.img, BIOS_ROM_E00000.bin, ROM_EMUTOS_256K_UK.img.
+Konfiguracje:
+  tf536        Mega ST + TF536 64 MB TT-RAM, dysk IDE,  BIOS ATOS w ROM
+  pak3         Mega ST + PAK68/3 16 MB TT-RAM, dysk ACSI, BIOS ATOS w ROM
+  pak3-emutos  jak pak3, ale w ROM EmuTOS: start przez \AUTO\ATOSBOOT.PRG
+Kroki w kazdej: pulpit -> folder GAMES -> FASTER (tryb ST) -> ESC ESC, Y
+(powrot bez resetu) -> DESK > SHUT DOWN (CPU zatrzymany).  Wynik: PASS/FAIL
+na krok, zrzuty w <katalog>/logs/smoke-<konfiguracja>-*.png, podsumowanie
+w logs/SMOKE.TXT.  Obraz testowany jest na KOPII (APFS clone), oryginal
+zostaje nietkniety.
+"""
+import argparse, glob, json, os, re, shutil, subprocess, sys, time
+
+ap = argparse.ArgumentParser()
+ap.add_argument("release")
+ap.add_argument("--hatari", default=os.path.join(os.path.dirname(__file__), "..", "..", "ATOS_AKTUALNY"))
+ap.add_argument("--only")
+a = ap.parse_args()
+R = os.path.abspath(a.release); H = os.path.abspath(a.hatari)
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+IMG = sorted(glob.glob(os.path.join(R, "ATOS*_IDE_ACSI.img")))[0]
+LOG = os.path.join(R, "logs"); os.makedirs(LOG, exist_ok=True)
+sym = {}
+for l in subprocess.run(["m68k-elf-nm", os.path.join(ROOT, "build/system/kernel.elf")], capture_output=True, text=True).stdout.splitlines():
+    p = l.split()
+    if len(p) == 3: sym[p[2]] = int(p[0], 16)
+
+CONFIGS = {
+    "tf536": dict(ttram=64, disk="ide", rom="BIOS_ROM_E00000.bin", boot=40),
+    "pak3": dict(ttram=16, disk="acsi", rom="BIOS_ROM_E00000.bin", boot=40),
+    "pak3-emutos": dict(ttram=16, disk="acsi", rom="ROM_EMUTOS_256K_UK.img", boot=70),
+}
+
+def run_config(name, cf):
+    img = "/tmp/smoke-%s.img" % name
+    if os.path.exists(img): os.unlink(img)
+    subprocess.run(["cp", "-c", IMG, img], check=True)          # APFS clone
+    fifo = "/tmp/smoke.fifo"; out = "/tmp/smoke-%s.out" % name
+    if os.path.exists(fifo): os.unlink(fifo)
+    args = ["-c", H + "/hatari.cfg", "--machine", "megast", "--cpulevel", "3", "--cpuclock", "32",
+            "--memsize", "4", "--ttram", str(cf["ttram"]), "--tf536", "on", "--graphics-card", "vofa",
+            "--gfx-chip", "et4000", "--monitor", "rgb", "--mmu", "on", "--cpu-exact", "off",
+            "--compatible", "off", "--fast-forward", "off", "--tos", os.path.join(R, cf["rom"]),
+            "--patch-tos", "false", "--statusbar", "false", "--borders", "false", "--sound", "off",
+            "--natfeats", "on", "--confirm-quit", "false", "--cmd-fifo", fifo]
+    if cf["disk"] == "ide":
+        args += ["--ide-master", img] + sum([["--acsi", "%d=none" % i] for i in range(8)], [])
+    else:
+        args += ["--ide-master", "none", "--acsi", "0=" + img] + sum([["--acsi", "%d=none" % i] for i in range(1, 8)], [])
+    env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+    lo = open(out, "w")
+    proc = subprocess.Popen([H + "/hatari"] + args, stdout=lo, stderr=subprocess.STDOUT, env=env)
+    for _ in range(200):
+        if os.path.exists(fifo): break
+        time.sleep(0.05)
+    w = open(fifo, "w")
+    def c(s, d=0.15): w.write(s + "\n"); w.flush(); time.sleep(d)
+    seq = [0]
+    def ev(x, y, b):
+        seq[0] = (seq[0] + 1) & 0xff
+        v = (x << 20) | (y << 10) | (b << 8) | seq[0]
+        c("hatari-debug w $%x %s" % (sym["kdbg_test_mouse"], " ".join("$%02x" % q for q in v.to_bytes(4, "big"))), 0.09)
+    def clk(x, y): ev(x, y, 0); time.sleep(0.3); ev(x, y, 1); ev(x, y, 0)
+    def dbl(x, y): ev(x, y, 0); time.sleep(0.3); ev(x, y, 1); ev(x, y, 0); ev(x, y, 1); ev(x, y, 0)
+    def shot(tag): c("hatari-debug screenshot %s/smoke-%s-%s.png" % (LOG, name, tag), 0.8)
+    marks = [0]
+    def mem(symname, n=4):
+        marks[0] += 1; tag = "MEMQ%d" % marks[0]
+        c("hatari-debug echo %s" % tag, 0.1); c("hatari-debug m $%x %d" % (sym[symname], n), 0.6)
+        lo.flush(); time.sleep(0.3)
+        txt = open(out, errors="replace").read()
+        m = re.search(tag + r".*?\n.*?%08X:\s+((?:[0-9A-F]{2} ?){4})" % sym[symname], txt, re.S)
+        return int(m.group(1).replace(" ", ""), 16) if m else None
+    def mem_at(addr):
+        marks[0] += 1; tag = "MEMA%d" % marks[0]
+        c("hatari-debug echo %s" % tag, 0.1); c("hatari-debug m $%x 4" % addr, 0.6)
+        lo.flush(); time.sleep(0.3)
+        txt = open(out, errors="replace").read()
+        m = re.search(tag + r".*?\n.*?%08X:\s+((?:[0-9A-F]{2} ?){4})" % addr, txt, re.S)
+        return int(m.group(1).replace(" ", ""), 16) if m else None
+    def regs():
+        marks[0] += 1; tag = "REGQ%d" % marks[0]
+        c("hatari-debug echo %s" % tag, 0.1); c("hatari-debug r", 0.6); lo.flush(); time.sleep(0.3)
+        txt = open(out, errors="replace").read(); txt = txt[txt.rfind(tag):]
+        sr = re.search(r"SR=([0-9A-F]{4})", txt); nx = re.search(r"Next PC: ([0-9a-f]{8})", txt)
+        stp = re.search(r"STP=(\d)", txt)
+        return (sr.group(1) if sr else "?", nx.group(1) if nx else "?", stp.group(1) if stp else "?")
+    res = []
+    def check(step, ok, info=""):
+        res.append((step, ok, info)); print("  %-28s %s %s" % (step, "PASS" if ok else "FAIL", info)); sys.stdout.flush()
+    time.sleep(cf["boot"])
+    shot("1-pulpit")
+    pid = mem("kernel_desktop_pid")
+    check("start do pulpitu", bool(pid), "desktop pid=%s" % pid)
+    modes = re.findall(r"VOFA-MODE: w=(\d+) h=(\d+) stride=\d+ bpp=(\d+)", open(out, errors="replace").read())
+    last = modes[-1] if modes else ("?", "?", "?")
+    check("pulpit w kolorze (DESKTOP.CFG RES)", last[2] == "8", "karta %sx%s %s bpp" % last)
+    dbl(551, 118); time.sleep(3); shot("2-games")         # desktop icon GAMES (column 5, row 1)
+    dbl(300, 145); time.sleep(2); shot("3-faster-dir")    # FASTER folder
+    dbl(300, 163); time.sleep(22); shot("4-faster-gra")   # LEMANS.PRG -> exclusive ST mode
+    sr, pc, _ = regs()
+    # In exclusive ST mode the CPU runs the game/RAM-TOS, not the ATOS kernel image.
+    kend = sym.get("_end", 0x00100000)
+    inkernel = pc != "?" and 0x00080000 <= int(pc, 16) < kend
+    snap = ""
+    if "kdbg_excl_snap" in sym:   # resume snapshot diagnostics: params+0x60 (TT-RAM)
+        params = (0x01BE0000 if cf["ttram"] == 16 else 0x03F00000) + 0x8000
+        vals = [mem_at(params + 0x60 + 4 * k) for k in range(4)]
+        snap = " snap=%s" % ",".join("%x" % v if v is not None else "?" for v in vals)
+    check("FASTER w trybie ST", pc != "?" and not inkernel, "PC=%s%s" % (pc, snap))
+    c("hatari-event keypress 01", 0.2); time.sleep(0.25); c("hatari-event keypress 01", 0.2)
+    time.sleep(2); shot("5-exit-dialog")
+    c("hatari-event keypress 21", 0.3); time.sleep(8); shot("6-powrot")
+    pid2 = mem("kernel_desktop_pid")
+    check("ESC ESC, Y: powrot bez resetu", bool(pid2) and pid2 == pid, "pid przed=%s po=%s" % (pid, pid2))
+    clk(16, 8); time.sleep(1.5); clk(40, 135); time.sleep(3); shot("7-shutdown-dialog")
+    clk(432, 292); time.sleep(4); shot("8-shutdown")
+    sr, pc, stp = regs()
+    check("DESK > SHUT DOWN", sr.startswith("27") and stp == "1", "SR=%s STP=%s PC=%s" % (sr, stp, pc))
+    proc.kill(); proc.wait(); lo.close()
+    shutil.copy(out, os.path.join(LOG, "smoke-%s.out" % name))
+    fs = subprocess.run([sys.executable, os.path.join(ROOT, "tools/fat_fsck.py"), img, "--part", "1"], capture_output=True, text=True)
+    check("dysk po tescie (fsck)", fs.returncode < 2, fs.stdout.strip().splitlines()[-1])
+    os.unlink(img)
+    return res
+
+summary = []
+for name, cf in CONFIGS.items():
+    if a.only and name != a.only: continue
+    print("==", name); sys.stdout.flush()
+    r = run_config(name, cf)
+    summary.append((name, r))
+lines = ["TEST DYMNY %s  (%s)" % (os.path.basename(IMG), time.strftime("%Y-%m-%d %H:%M"))]
+allok = True
+for name, r in summary:
+    lines.append("[%s]" % name)
+    for step, ok, info in r:
+        lines.append("  %-30s %s  %s" % (step, "PASS" if ok else "FAIL", info)); allok &= ok
+lines.append("WYNIK: " + ("PASS" if allok else "FAIL"))
+open(os.path.join(LOG, "SMOKE.TXT"), "w").write("\n".join(lines) + "\n")
+print("\n".join(lines))
+sys.exit(0 if allok else 1)

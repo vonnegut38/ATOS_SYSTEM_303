@@ -1,0 +1,7 @@
+ATOS 2.1-beta1 (2026-11-10)
+- pierwsze wydanie beta: czysty obraz (tylko system ATOS i wolne programy)
+- DESK > SHUT DOWN... / RESTART...
+- tryb ST: gry STE (FASTER), 256 kolorow na ET4000, ESC ESC = wyjscie bez resetu
+- PAK68/3 + FRAK/1 16 MB TT-RAM obok TF536 64 MB
+- start z dysku ACSI (ACSI2STM), start spod TOS/EmuTOS w ROM (\AUTO)
+- poprawki: komunikat wideo przy starcie, narzedzia obrazu (zgubione klastry)

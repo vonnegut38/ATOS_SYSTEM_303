@@ -350,8 +350,8 @@ static void op_format(void)
 }
 static void op_about(void)
 {
-    say(0,"ATOS 2.1",0);
-    say(1,"ATARI MEGA ST + TF536 (68030) + ET4000",0);
+    say(0,"ATOS 2.1-BETA1 (2026-11-10)",0);
+    say(1,"MEGA ST + 68030 (TF536/PAK68-3) + ET4000",0);
     say(2,"TOS PROGRAMS: EMUTOS 1.4 IN A WINDOW",0);
     say(3,"MENUS IN THE SPIRIT OF EMUDESK",0);
     dialog("ABOUT ATOS",0,"OK",0);

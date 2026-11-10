@@ -1,0 +1,73 @@
+ATOS 2.1-beta1 - instrukcja dla testera
+=======================================
+
+To jest WCZESNA BETA. Zrob kopie swoich danych, zanim podlaczysz do
+komputera karte/dysk z danymi. ATOS zapisuje na dysk C: (FAT16).
+
+1. Co jest potrzebne
+--------------------
+Atari Mega ST z akceleratorem 68030 i karta ET4000 (VOFA):
+  a) TF536 (64 MB TT-RAM) + dysk IDE/CF
+  b) PAK68/3 + FRAK/1 (16 MB TT-RAM) + dysk ACSI lub ACSI2STM (karta SD)
+Monitor kolorowy na karcie ET4000 (800x600).
+
+2. Pliki
+--------
+ATOS21_beta1_IDE_ACSI.img   obraz dysku 768 MB (C: 256 MB, D: 512 MB).
+                            Ten sam obraz dla IDE i ACSI.
+ATOS21_beta1_DYSKIETKA.st   dyskietka 720 KB: start ATOS spod TOS/EmuTOS
+                            w ROM (gdy TOS nie widzi dysku twardego).
+BIOS_ROM_E00000.bin         BIOS ATOS do EPROM (0xE00000, 256 KB).
+ROM_EMUTOS_256K_UK.img      zwykly EmuTOS 256 KB (do testu startu z ROM).
+URUCHOM_*.command           uruchomienie w Hatari (macOS): TF536/IDE, PAK68/3/ACSI,
+                            PAK68/3 z EmuTOS w ROM.  logs/SMOKE.TXT - wynik testu
+                            dymnego (tools/smoke_test.py).
+
+Nagranie obrazu: na CF/SD 1:1 (np. dd, balenaEtcher). ACSI2STM: karta SD
+do 1 GB (komendy ACSI 6-bajtowe; wieksze karty w nastepnej wersji).
+
+3. Sposoby startu
+-----------------
+A) BIOS ATOS w EPROM: wlacz komputer - BIOS startuje ATOS z C:.
+B) TOS lub EmuTOS w ROM: TOS uruchamia \AUTO\ATOSBOOT.PRG z C: (lub z
+   dyskietki), ten laduje BIOS ATOS do TT-RAM, robi reset i startuje ATOS.
+   Alternate przytrzymany przy starcie = zostan w TOS.
+   Oryginalny TOS potrzebuje sterownika dysku twardego - bez niego uzyj
+   dyskietki.
+
+4. Skroty
+---------
+DESK > SHUT DOWN...   bezpieczne zamkniecie ("IT IS NOW SAFE TO SWITCH OFF")
+DESK > RESTART...     restart
+Ctrl+Alt+Del          restart
+ESC ESC (w grze ST)   pytanie EXIT TO ATOS? Y/N - wyjscie z gry bez resetu
+Alt+F4 (w grze ST)    to samo
+Alt przy wlaczaniu    obraz na monitorze Shiftera (gdy karta nie pokazuje obrazu)
+
+5. Co jest na dysku
+-------------------
+\SYSTEM        system ATOS (nie zmieniaj)
+\SYSTEM\APP    aplikacje: COMMANDER, TERMINAL, SYSINFO, TASKMGR, SETTINGS,
+               MODPLAY (bez muzyki - wgraj wlasne MOD/XM/S3M), UNPACK/UNRAR
+\GAMES\FASTER  FASTER (freeware, Jonathan Thomas) - gra STE w trybie ST
+\TOS           tu wgrywaj programy TOS/GEM
+\LICENSES      licencje skladnikow (EmuTOS - GPL, dmc_unrar - GPL, micromod)
+\AUTO          start spod TOS (ATOSBOOT.PRG + ATOSBIOS.IMG)
+
+6. Znane ograniczenia
+---------------------
+- Gry czytajace klawiature bez przerwania ACIA nie widza ESC ESC/Alt+F4.
+- Programy GEM w oknie: AES/VDI ATOS sa niepelne - wiele programow dziala
+  lepiej w trybie ST (pelny ekran).
+- Po resecie w emulatorze karta ET4000 przez chwile pokazuje stary obraz.
+- Pliki .CFG w \SYSTEM edytowane na PC: zapisuj z koncem linii LF (Unix).
+  Z CRLF pulpit nie rozpoznaje np. RES= i startuje w trybie mono.
+- MODPLAY bez muzyki: wgraj wlasne moduly MOD/XM/S3M.
+- Nie testowane jeszcze na prawdziwym sprzecie: zapis ACSI, zimny start CF,
+  68000 bez akceleratora.
+
+7. Zglaszanie bledow
+--------------------
+Podaj: konfiguracje (TF536 / PAK68/3, ilosc TT-RAM, dysk), sposob startu
+(A/B), co robiles, co sie stalo. Zdjecie ekranu bardzo pomaga.
+Narzedzie do sprawdzenia dysku (na PC/Mac): python3 tools/fat_fsck.py obraz.img

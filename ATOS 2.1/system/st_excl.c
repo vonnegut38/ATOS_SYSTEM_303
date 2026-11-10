@@ -68,6 +68,8 @@ static int32_t fail(uint32_t stage, int32_t err)
     return err;
 }
 
+uint32_t kdbg_excl_snap[4];
+
 /* what the chips looked like before the trip (kernel BSS: in the snapshot) */
 static struct {
     uint16_t w, h; uint8_t bpp, have_dac;
@@ -391,20 +393,33 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         }
     }
 
-    /* exit without a reboot: snapshot of ST-RAM and the RAM-TOS window */
+    /* exit without a reboot: snapshot of ST-RAM and the RAM-TOS window.
+       kdbg_excl_snap: bit0 resume block, bit1 ST copy from the heap, bit2 ST
+       copy in the TPA, bit3 window copy, bit4 accepted; [1] = window bytes,
+       [2] = ST bytes, [3] = largest free heap block when it was tried. */
     {
+        extern uint32_t kmem_user_largest(int tt);
         st_resume_t *rb = (st_resume_t *)tt_alloc(sizeof(st_resume_t));
         uint32_t st_top = kernel_st_ram_bytes ? kernel_st_ram_bytes : 0x400000u;
         uint32_t st_len = (st_top - 8u) & ~15u, tt_len = (size + 0x100000u + 15u) & ~15u;
-        uint8_t *b1 = rb ? (uint8_t *)track(kmem_alloc(st_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1)) : 0;
-        if (rb && !b1) {
-            /* 16 MB TT-RAM: the kernel heap has no 4 MB left, but the TOS
-               personality TPA (4 MB) is free when no TOS program runs */
+        uint8_t *b1 = 0;
+        /* The TOS personality TPA (4 MB) is idle when no TOS program runs:
+           put the ST-RAM copy there FIRST and keep the kernel heap for the
+           RAM-TOS window copy.  With 16 MB TT-RAM the heap cannot hold both;
+           taking the heap for the ST copy whenever it happened to have 4 MB
+           free left ~1.1 MB for the window, so Y rebooted instead of resuming. */
+        {
             extern int tos_tpa_free(void) __attribute__((weak));
-            if (g_tt.tpa_lo && g_tt.tpa_hi - g_tt.tpa_lo >= st_len && (!tos_tpa_free || tos_tpa_free()))
+            if (rb && g_tt.tpa_lo && g_tt.tpa_hi - g_tt.tpa_lo >= st_len && (!tos_tpa_free || tos_tpa_free()))
                 b1 = (uint8_t *)(uintptr_t)g_tt.tpa_lo;
         }
+        if (rb && !b1)
+            b1 = (uint8_t *)track(kmem_alloc(st_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
+        kdbg_excl_snap[0] = (rb ? 1u : 0u) | ((b1 && (uint32_t)(uintptr_t)b1 != g_tt.tpa_lo) ? 2u : 0u) |
+                            ((b1 && (uint32_t)(uintptr_t)b1 == g_tt.tpa_lo) ? 4u : 0u);
+        kdbg_excl_snap[1] = tt_len; kdbg_excl_snap[2] = st_len; kdbg_excl_snap[3] = kmem_user_largest(1);
         uint8_t *b2 = b1 ? (uint8_t *)track(kmem_alloc(tt_len, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1)) : 0;
+        if (b2) kdbg_excl_snap[0] |= 8u;
         excl_saved.dac = (uint8_t *)track(kmem_alloc(768u, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         if (rb && b1 && b2 && (uint32_t)(uintptr_t)b1 >= 0x01000000u && (uint32_t)(uintptr_t)b2 >= 0x01000000u &&
             !((uint32_t)(uintptr_t)b2 < beg + tt_len && (uint32_t)(uintptr_t)b2 + tt_len > beg) &&
@@ -413,8 +428,13 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             rb->reg[0][0] = (uint32_t)(uintptr_t)b1; rb->reg[0][1] = 8u;  rb->reg[0][2] = st_len;
             rb->reg[1][0] = (uint32_t)(uintptr_t)b2; rb->reg[1][1] = beg; rb->reg[1][2] = tt_len;
             rb->magic = ST_RESUME_MAGIC;
+            kdbg_excl_snap[0] |= 16u;
             *(st_resume_t **)(void *)(blob + ST_MIRROR_OFF_RBLK) = rb;
         }
+        /* the kernel BSS is in ST-RAM, which the game overwrites: keep a copy
+           of the snapshot diagnostics in the params block (TT-RAM), +0x60 */
+        {volatile uint32_t *d = (volatile uint32_t *)(uintptr_t)(g_tt.params + 0x60u);unsigned k;
+         for (k = 0; k < 4u; ++k) d[k] = kdbg_excl_snap[k];}
         if ((uint32_t)(uintptr_t)excl_saved.dac < 0x01000000u)
             excl_saved.dac = 0;
         excl_save_chips();
