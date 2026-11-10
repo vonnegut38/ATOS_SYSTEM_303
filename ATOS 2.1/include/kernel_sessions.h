@@ -17,6 +17,7 @@ int ksessions_key(uint32_t type,uint32_t scan);
 void ksessions_init(const kernel_shell_service_t *shell,int enabled);
 /* Hand the kernel the ROM's warm-reset entry (Ctrl+Alt+Del). */
 void ksessions_set_reset(void (*fn)(void));
+void ksessions_reset_now(void);
 void ksessions_pump(void);
 void ksessions_unpaint(void);
 void ksessions_paint(void);

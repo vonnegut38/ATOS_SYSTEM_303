@@ -2307,6 +2307,22 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         if(services->floppy_mount)(void)services->floppy_mount();
         if(!services->floppy_read_file(name,pointer1,argument0,&fsize)){user_syscall_result=-1;return 0;}
         user_syscall_result=(int32_t)fsize;return 0;}
+    if(call==93u){
+        /* SHUT DOWN / RESTART (desktop menu, FILEOPS.APP).  FAT writes are
+           write-through and each one is a closed transaction (FAT[1] clean bit
+           set again on commit), so there is nothing to write back here: this
+           only drops the read cache, silences the YM and reports the volume. */
+        if(argument0==0u){
+            volatile uint8_t *ym=(volatile uint8_t *)0xffff8800UL;uint8_t r;
+            kblock_cache_clear();
+            for(r=8u;r<=10u;++r){ym[0]=r;ym[2]=0u;}       /* channel volumes 0 */
+            ym[0]=7u;ym[2]=0x3fu;                        /* tone+noise off, ports in */
+            user_syscall_result=(int32_t)kfat_health();return 0;}
+        if(argument0==1u){extern void ksessions_reset_now(void);ksessions_reset_now();
+            user_syscall_result=-1;return 0;}            /* no reset hook */
+        if(argument0==2u){
+            __asm__ volatile("move.w #0x2700,%%sr\n1: stop #0x2700\n bra.s 1b":::"memory");}
+        user_syscall_result=-0x3c0;return 0;}
     if(call==92u){extern int32_t st_excl_start(uint32_t,const char *);
         /* Exclusive ST mode: returns only on failure.  a0 = optional program. */
         char prg[120];unsigned i=0;

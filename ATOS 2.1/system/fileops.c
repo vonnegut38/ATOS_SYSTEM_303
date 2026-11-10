@@ -357,6 +357,44 @@ static void op_about(void)
     dialog("ABOUT ATOS",0,"OK",0);
 }
 
+/* SHUT DOWN / RESTART (DESK menu).  ATOS writes are write-through and every
+   FAT change is a closed transaction, so "prepare" only drops the cache and
+   mutes the sound; the final picture then stays on screen with the CPU
+   stopped until the power switch or the reset button. */
+static int32_t power(uint32_t op){return gui_call(ATOS_CALL_POWER,op,0,0,0);}
+static void power_prepare(void)
+{
+    unsigned i;int32_t h=power(0);
+    for(i=0;i<LINES;++i)line[i][0]=0;
+    has_input=0;b_ok=0;b_cancel=0;
+    if(h!=1)say(3,"NOTE: DISK NOT MARKED CLEAN (FIXDISK)",0);
+}
+static void settle(void){unsigned t;paint();for(t=0;t<25u;++t)pause_tick();}  /* ~0.5 s: let the screen update */
+static void do_shutdown(void)
+{
+    power_prepare();
+    say(0,"IT IS NOW SAFE TO SWITCH OFF",0);
+    say(1,"THE COMPUTER (OR PRESS RESET).",0);
+    dialog("ATOS IS SHUT DOWN",0,0,0);
+    settle();
+    (void)power(2);                   /* does not return */
+}
+static void do_restart(void)
+{
+    power_prepare();
+    say(0,"RESTARTING...",0);
+    dialog("RESTART",0,0,0);
+    settle();
+    (void)power(1);
+    done("RESTART IS NOT AVAILABLE HERE");
+}
+static void op_power(int restart)
+{
+    say(0,restart?"RESTART THE COMPUTER?":"SHUT DOWN ATOS?",0);
+    say(1,"UNSAVED WORK IN OPEN PROGRAMS IS LOST.",0);
+    dialog(restart?"RESTART":"SHUT DOWN",restart?"RESTART":"SHUT DOWN","CANCEL",restart?do_restart:do_shutdown);
+}
+
 /* SELFTEST: the operations without dialogs, results in \FOTEST\RESULT.TXT
    (automated test of the system calls behind the menu). */
 static void selftest(void)
@@ -431,7 +469,9 @@ int app_main(void)
     if(g>0){wx=((int)((uint32_t)g>>16)-(int)WW)/2;wy=((int)(uint16_t)g-(int)WH-16)/3;if(wy<24)wy=24;}
     if(gfx(20,((uint32_t)(uint16_t)wx<<16)|(uint16_t)wy,(WW<<16)|(WH+16),0)<0)return 2;
     upcase(cmd);
-    if(cmd[0]=='I')op_info();
+    if(cmd[0]=='S'&&cmd[1]=='H')op_power(0);              /* SHUTDOWN */
+    else if(cmd[0]=='R'&&cmd[1]=='E'&&cmd[2]=='S')op_power(1);   /* RESTART (not RENAME) */
+    else if(cmd[0]=='I')op_info();
     else if(cmd[0]=='N'){
         say(0,"NEW FOLDER IN: ",arg[0]?arg:"\\");
         if(!arg[0])copytext(arg,"\\",sizeof arg);

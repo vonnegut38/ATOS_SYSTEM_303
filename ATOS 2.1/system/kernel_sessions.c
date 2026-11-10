@@ -34,6 +34,8 @@ int ksess_mx=600,ksess_my=8;
 #define mouse_y ksess_my
 static void (*session_reset)(void);
 void ksessions_set_reset(void (*fn)(void)){session_reset=fn;}
+/* RESTART from the desktop menu: the same path as Ctrl+Alt+Del. */
+void ksessions_reset_now(void){if(session_reset)session_reset();}
 static uint32_t mouse_buttons;
 /* Ordered interaction queue.  The live pointer (mouse_x/mouse_y/mouse_buttons)
    drives presentation and the compositor; a GUI client instead receives the

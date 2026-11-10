@@ -140,10 +140,16 @@ enum atos_app_syscall {
                                    d2=drive<<16|track<<8|side (op1: sides<<8)
                                    a0=label (op1) ; 0 = ok, <0 = error,
                                    -100 = write track impossible (ST image) */
-    ATOS_CALL_ST_EXCL = 92       /* d1=boot drive (0=A:, 2=C:): exclusive ST
+    ATOS_CALL_ST_EXCL = 92,      /* d1=boot drive (0=A:, 2=C:): exclusive ST
                                    mode (plain EmuTOS owns the machine, screen
                                    mirrored to the ET4000).  Returns only on
                                    failure (<0); back to ATOS = reset. */
+    ATOS_CALL_POWER = 93         /* d1=0 prepare: drop the block cache, mute the
+                                   YM, return fat_health (1 = clean volume);
+                                   d1=1 restart (as Ctrl+Alt+Del);
+                                   d1=2 halt: interrupts off, CPU stopped - the
+                                   picture on screen stays until power off or
+                                   the reset button.  1 and 2 do not return. */
 };
 
 /* App-visible directory entry (opcodes 13/52); mirrors the kernel's
