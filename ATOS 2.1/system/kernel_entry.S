@@ -128,6 +128,7 @@ kernel_ikbd_acia:
 7:
 #endif
     movem.l %d0-%d1/%a0-%a1,-(%sp)
+    move.l 18(%sp),kdbg_acia_irq_pc   /* interrupted PC (diagnostics) */
     bclr #6,0xfffffa11
     jsr kernel_ikbd_irq_capture
     /* v10: central IRQ layer (IRQ_SRC_ACIA = 6). */

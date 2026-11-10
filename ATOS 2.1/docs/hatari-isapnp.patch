@@ -1,14 +1,15 @@
 --- vofa.c.przed-isapnp	2026-11-10 21:01:30.666540087 +0000
-+++ vofa.c	2026-11-10 21:01:30.704758132 +0000
-@@ -24,6 +24,7 @@
++++ vofa.c	2026-11-10 22:56:59.521077511 +0000
+@@ -24,6 +24,8 @@
  #include "stMemory.h"
  #include "ioMem.h"
  #include "video.h"
++#include <stdlib.h>
 +#include "isapnp.h"
  #include "vofa.h"
  #include "log.h"
  
-@@ -67,6 +68,7 @@
+@@ -67,6 +69,7 @@
   */
  void VOFA_Reset(void)
  {
@@ -16,7 +17,7 @@
  	memset(vofa_vram, 0, sizeof(vofa_vram));
  	memset(vofa_seq, 0, sizeof(vofa_seq));
  	memset(vofa_crtc, 0, sizeof(vofa_crtc));
-@@ -446,12 +448,19 @@
+@@ -446,12 +449,19 @@
   */
  uae_u32 REGPARAM3 VOFA_Reg_bget(uaecptr addr)
  {
@@ -36,6 +37,27 @@
  	if (vofa_wtrace < 250) { fprintf(stderr, "VOFA-WIN reg W off=%x <- %02x\n", (unsigned)(addr & 0x3ff), (unsigned)val); vofa_wtrace++; }
  	VOFA_PortWrite((int)(addr & 0x3ff), (uae_u8)val);
  }
+@@ -564,6 +574,20 @@
+ 
+ 	VOFA_GetMode(&width, &height, &stride, &bpp);
+ 
++	/* ATOS: pointer trace - HATARI_CURTRACE=<row> prints, every frame, the
++	   first column of that VRAM row holding colour 0 or 1 (the pointer's
++	   outline/fill; the desktop wallpaper uses other entries). */
++	{
++		static int row = -2;
++		if (row == -2) { const char *e = getenv("HATARI_CURTRACE"); row = e ? atoi(e) : -1; }
++		if (row >= 0 && bpp == 8 && row < height) {
++			const uae_u8 *r = vofa_vram + (uae_u32)row * stride;
++			int x;
++			for (x = 0; x < width && r[x] > 1; x++) {}
++			fprintf(stderr, "CURTRACE %d %d\n", nVBLs, x < width ? x : -1);
++		}
++	}
++
+ 	/* Only take over for a monochrome image we can map one to one onto the
+ 	 * ST's high resolution raster; anything else leaves the Shifter picture
+ 	 * untouched rather than replacing a readable screen with garbage.
 --- reset.c.przed-isapnp	2026-11-10 21:07:45.453248213 +0000
 +++ reset.c	2026-11-10 21:07:45.476965550 +0000
 @@ -32,6 +32,7 @@
@@ -65,3 +87,38 @@
  	shortcut.c
  	sound.c
  	spec512.c
+--- control.c.przed-mousemove	2026-11-10 22:52:53.230935832 +0000
++++ control.c	2026-11-10 22:52:53.260114376 +0000
+@@ -153,6 +153,15 @@
+  */
+ static bool Control_InsertEvent(const char *event)
+ {
++	if (strncmp(event, "mousemove ", 10) == 0) {
++		/* ATOS build: relative host mouse motion, as GuiEvent_HandleMouseMotion
++		 * delivers it (pointer smoothness tests without a display) */
++		int dx = 0, dy = 0;
++		if (sscanf(event + 10, "%d %d", &dx, &dy) != 2) return false;
++		KeyboardProcessor.Mouse.dx += dx;
++		KeyboardProcessor.Mouse.dy += dy;
++		return true;
++	}
+ 	if (strcmp(event, "doubleclick") == 0) {
+ 		Keyboard.LButtonDblClk = 1;
+ 		return true;
+--- ikbd.c.przed-curtrace	2026-11-10 22:58:48.529880857 +0000
++++ ikbd.c	2026-11-10 22:58:48.588582776 +0000
+@@ -1,3 +1,4 @@
++#include <stdlib.h>
+ /*
+   Hatari - ikbd.c
+ 
+@@ -1414,7 +1415,9 @@
+ 				IKBD_Cmd_Return_Byte (Header);
+ 				IKBD_Cmd_Return_Byte (ByteRelX);
+ 				IKBD_Cmd_Return_Byte (ByteRelY*KeyboardProcessor.Mouse.YAxis);
++				if (getenv("HATARI_CURTRACE")) fprintf(stderr, "IKBDMOUSE %d sent %d %d\n", nVBLs, ByteRelX, ByteRelY);
+ 			}
++			else if (getenv("HATARI_CURTRACE")) fprintf(stderr, "IKBDMOUSE %d FULL %d %d\n", nVBLs, ByteRelX, ByteRelY);
+ 
+ 			KeyboardProcessor.Mouse.DeltaX -= ByteRelX;
+ 			KeyboardProcessor.Mouse.DeltaY -= ByteRelY;

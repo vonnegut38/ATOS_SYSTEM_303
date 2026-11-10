@@ -113,7 +113,8 @@ def run_config(name, cf):
         vals = [mem_at(params + 0x60 + 4 * k) for k in range(4)]
         snap = " snap=%s" % ",".join("%x" % v if v is not None else "?" for v in vals)
     check("FASTER w trybie ST", pc != "?" and not inkernel, "PC=%s%s" % (pc, snap))
-    c("hatari-event keypress 01", 0.2); time.sleep(0.25); c("hatari-event keypress 01", 0.2)
+    # two ESC within the 35-frame window (0.7 s); the FIFO adds a frame or two each
+    c("hatari-event keypress 01", 0.05); time.sleep(0.12); c("hatari-event keypress 01", 0.05)
     time.sleep(2); shot("5-exit-dialog")
     c("hatari-event keypress 21", 0.3); time.sleep(8); shot("6-powrot")
     pid2 = mem("kernel_desktop_pid")

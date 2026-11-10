@@ -414,12 +414,23 @@ int world_load(const char *name)
  */
 static uint8_t world_page0[0x800] __attribute__((aligned(4)));
 
+/* The swaps run with interrupts masked and copy ~2 KB through the slow ST
+ * bus; one IKBD byte arrives every 1.28 ms, so the ACIA overran and the
+ * input module dropped mouse motion ("jumpy pointer", measured 11.11: 8 % of
+ * the IKBD bytes with OVRN while idle on the desktop).  Take a waiting byte
+ * into the kernel's IKBD ring every 64 longs. */
+extern void kernel_ikbd_irq_capture(void);
 static void page0_copy(uint8_t *dst, const uint8_t *src)
 {
     uint32_t *d = (uint32_t *)(void *)(dst + 8), *e = (uint32_t *)(void *)(dst + 0x800);
     const uint32_t *q = (const uint32_t *)(const void *)(src + 8);
-    while (d < e)
+    unsigned n = 0;
+    while (d < e) {
         *d++ = *q++;
+        if (!(++n & 63u))
+            kernel_ikbd_irq_capture();
+    }
+    kernel_ikbd_irq_capture();
 }
 
 /* Called with interrupts masked, kernel page 0 live. */

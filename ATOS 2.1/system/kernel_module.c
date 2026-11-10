@@ -85,6 +85,10 @@ extern void kernel_ikbd_poll_capture(void);
 static volatile uint8_t ikbd_raw_data[256],ikbd_raw_status[256];
 static volatile uint8_t ikbd_raw_head,ikbd_raw_tail;
 static volatile uint32_t ikbd_irq_dropped;
+/* Diagnostics: bytes taken from the ACIA and how many came with OVRN set (a
+   byte was lost because the previous one was not read in time). */
+volatile uint32_t kdbg_acia_bytes,kdbg_acia_overruns;
+volatile uint32_t kdbg_acia_irq_pc,kdbg_acia_ovr_pc[8];   /* PC the late IRQ interrupted */
 
 void kernel_ikbd_irq_reset(void)
 {ikbd_raw_head=ikbd_raw_tail=0;ikbd_irq_dropped=0;}
@@ -94,6 +98,7 @@ void kernel_ikbd_irq_capture(void)
     uint8_t status=REG8(IKBD_ACIA_CTRL),next,data;
     if(!(status&1u))return;
     data=REG8(IKBD_ACIA_DATA);next=(uint8_t)(ikbd_raw_head+1u);
+    ++kdbg_acia_bytes;if(status&0x20u){kdbg_acia_ovr_pc[kdbg_acia_overruns&7u]=kdbg_acia_irq_pc;++kdbg_acia_overruns;}
     if(next==ikbd_raw_tail){++ikbd_irq_dropped;return;}
     ikbd_raw_status[ikbd_raw_head]=status;ikbd_raw_data[ikbd_raw_head]=data;
     ikbd_raw_head=next;

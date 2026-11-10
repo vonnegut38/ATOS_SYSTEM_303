@@ -246,6 +246,16 @@ input_mouse_complete:
 input_packet_start:
     tst.b 1(%a0)
     beq.s input_packet_header
+    /* Inside an overrun burst a relative-mouse header (0xF8-0xFB) restarts
+       the mouse framing at once: continuous motion never leaves the quiet
+       interval, and dropping every packet until the mouse stops was the
+       "jumpy pointer".  Keyboard and joystick bytes stay dropped until the
+       quiet interval ends, so a stray coordinate cannot become a key. */
+    cmpi.b #0xf8,%d1
+    blo.s 2f
+    cmpi.b #0xfb,%d1
+    bls input_mouse_header
+2:
     lea input_stats(%pc),%a1
     addq.l #1,12(%a1)
     /* Still inside an overrun burst: drop this byte and restart the quiet
