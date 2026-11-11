@@ -425,16 +425,21 @@ extern void kernel_ikbd_irq_capture(void);
    The C loop before (one long, a counter test and a branch per long) ran
    from ST-RAM and took most of every world slice: four copies per slice,
    measured in Hatari as ~60 % of the CPU with a TOS program running. */
+/* No "register ... __asm__("a0")" variables here: GCC only pins such a
+   variable to its register inside the asm statement, and a function call in
+   between (kernel_ikbd_irq_capture) may clobber a0/a1 without the compiler
+   reloading them.  That corrupted the page-0 copy pointer and ended in a
+   kernel panic (bus error reading $FFFFFF29 in page0_copy). */
 static void blk_copy32(uint8_t *dst, const uint8_t *src, uint32_t blocks)
 {
-    register const uint8_t *s __asm__("a0") = src;
-    register uint8_t *d __asm__("a1") = dst;
-    register int32_t n __asm__("d0") = (int32_t)blocks - 1;
+    const uint8_t *s = src;
+    uint8_t *d = dst;
+    int32_t n = (int32_t)blocks - 1;
     if (!blocks) return;
     __asm__ __volatile__(
-        "1:\tmovem.l (%%a0)+,%%d1-%%d7/%%a2\n\t"
-        "movem.l %%d1-%%d7/%%a2,(%%a1)\n\t"
-        "lea 32(%%a1),%%a1\n\t"
+        "1:\tmovem.l (%1)+,%%d1-%%d7/%%a2\n\t"
+        "movem.l %%d1-%%d7/%%a2,(%2)\n\t"
+        "lea 32(%2),%2\n\t"
         "dbra %0,1b"
         : "+d"(n), "+a"(s), "+a"(d)
         :: "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a2", "cc", "memory");
@@ -442,23 +447,23 @@ static void blk_copy32(uint8_t *dst, const uint8_t *src, uint32_t blocks)
 
 static void page0_copy(uint8_t *dst, const uint8_t *src)
 {
-    register const uint8_t *s __asm__("a0") = src + 8;
-    register uint8_t *d __asm__("a1") = dst + 8;
+    const uint8_t *s = src + 8;
+    uint8_t *d = dst + 8;
     unsigned blk;
     for (blk = 0; blk < 63u; blk += 8u) {
-        register int32_t n __asm__("d0") = (blk + 8u <= 63u ? 8 : (int32_t)(63u - blk)) - 1;
+        int32_t n = (blk + 8u <= 63u ? 8 : (int32_t)(63u - blk)) - 1;
         __asm__ __volatile__(
-            "1:\tmovem.l (%%a0)+,%%d1-%%d7/%%a2\n\t"
-            "movem.l %%d1-%%d7/%%a2,(%%a1)\n\t"
-            "lea 32(%%a1),%%a1\n\t"
+            "1:\tmovem.l (%1)+,%%d1-%%d7/%%a2\n\t"
+            "movem.l %%d1-%%d7/%%a2,(%2)\n\t"
+            "lea 32(%2),%2\n\t"
             "dbra %0,1b"
             : "+d"(n), "+a"(s), "+a"(d)
             :: "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a2", "cc", "memory");
         kernel_ikbd_irq_capture();
     }
     __asm__ __volatile__(
-        "move.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+\n\t"
-        "move.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+"
+        "move.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\t"
+        "move.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+\n\tmove.l (%0)+,(%1)+"
         : "+a"(s), "+a"(d) :: "memory");
 }
 
@@ -620,12 +625,12 @@ static uint8_t *world_shadow;
    that differs, -1 when the buffers are equal.  n <= 65536. */
 static int32_t world_scan_first(const uint32_t *a, const uint32_t *b, uint32_t n)
 {
-    register const uint32_t *pa __asm__("a0") = a;
-    register const uint32_t *pb __asm__("a1") = b;
-    register int32_t cnt __asm__("d0") = (int32_t)n - 1;
+    const uint32_t *pa = a;
+    const uint32_t *pb = b;
+    int32_t cnt = (int32_t)n - 1;
     int32_t hit;
     __asm__ __volatile__(
-        "1:\tcmpm.l (%%a0)+,(%%a1)+\n\t"
+        "1:\tcmpm.l (%2)+,(%3)+\n\t"
         "dbne %0,1b\n\t"
         "sne %1"
         : "+d"(cnt), "=d"(hit), "+a"(pa), "+a"(pb) :: "cc", "memory");
@@ -634,13 +639,13 @@ static int32_t world_scan_first(const uint32_t *a, const uint32_t *b, uint32_t n
 }
 static int32_t world_scan_last(const uint32_t *a, const uint32_t *b, uint32_t n)
 {
-    register const uint32_t *pa __asm__("a0") = a + n;
-    register const uint32_t *pb __asm__("a1") = b + n;
-    register int32_t cnt __asm__("d0") = (int32_t)n - 1;
+    const uint32_t *pa = a + n;
+    const uint32_t *pb = b + n;
+    int32_t cnt = (int32_t)n - 1;
     int32_t hit, tmp;
     __asm__ __volatile__(
-        "1:\tmove.l -(%%a0),%2\n\t"
-        "cmp.l -(%%a1),%2\n\t"
+        "1:\tmove.l -(%3),%2\n\t"
+        "cmp.l -(%4),%2\n\t"
         "dbne %0,1b\n\t"
         "sne %1"
         : "+d"(cnt), "=d"(hit), "=&d"(tmp), "+a"(pa), "+a"(pb) :: "cc", "memory");
@@ -649,12 +654,12 @@ static int32_t world_scan_last(const uint32_t *a, const uint32_t *b, uint32_t n)
 }
 static void world_copy_longs(uint32_t *d, const uint32_t *s, uint32_t n)
 {
-    register uint32_t *pd __asm__("a1") = d;
-    register const uint32_t *ps __asm__("a0") = s;
-    register int32_t cnt __asm__("d0") = (int32_t)n - 1;
+    uint32_t *pd = d;
+    const uint32_t *ps = s;
+    int32_t cnt = (int32_t)n - 1;
     if (!n) return;
     __asm__ __volatile__(
-        "1:\tmove.l (%%a0)+,(%%a1)+\n\t"
+        "1:\tmove.l (%1)+,(%2)+\n\t"
         "dbra %0,1b"
         : "+d"(cnt), "+a"(ps), "+a"(pd) :: "cc", "memory");
 }
