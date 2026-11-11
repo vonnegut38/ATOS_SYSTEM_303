@@ -54,6 +54,8 @@ void kernel_wm_reconfigure(void);
 /* Keep the desktop pull-down list above application windows (GFX opcode 31).
    on=1 declares the rectangle, on=0 clears it. */
 void kernel_wm_overlay(int16_t x,int16_t y,uint16_t w,uint16_t h,int on);
+void kernel_wm_overlay_owner(uint32_t pid);
+uint32_t kernel_wm_overlay_pid(void);
 /* Repaint only the top-bar strip (task icon + session badge). */
 void kernel_wm_refresh_bar(void);
 /* An application repainted part of its own surface: damage that region so the

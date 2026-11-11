@@ -56,8 +56,9 @@
 #define AC_ENTRIES 160u
 #define AC_CHUNK 32u
 #define DBL_TICKS 5000u
-#define VIEW_CAP 2048u
-#define VIEW_COLS 31u
+#define VIEW_CAP 32768u
+#define VIEW_MAXROWS 4096u
+#define VIEW_MAXCOLS 96u
 
 typedef struct {char name[13];uint8_t attributes,padding[2];
                 uint32_t size,datetime;} dir_ent_t;
@@ -102,7 +103,8 @@ static uint8_t prompt,confirm;
 static char prompt_buf[13],pending_name[13];
 static unsigned prompt_len,last_action;
 static uint8_t viewing;
-static char *viewbuf;static unsigned viewlen,viewrows,viewtop;static char viewname[13];
+static char *viewbuf;static unsigned viewlen,viewrows,viewtop,viewcols;static char viewname[13];
+static uint32_t *viewrow;
 
 static gui_message_t m;
 static int32_t gfx_pid,gui_pid;
@@ -371,13 +373,38 @@ static void do_rename(void)
     copytext(status,r<0?"RENAME FAILED":"RENAMED",sizeof(status));
     refresh_both();
 }
-static void do_view(void)
+/* Text view: rows break at CR/LF/CRLF and wrap at the window width. */
+static unsigned view_width(void)
 {
-    const dir_ent_t *e=sel_ent(active);char path[64];int32_t fd,r;
-    if(!e){copytext(status,"SELECT A FILE",sizeof(status));paint();return;}
-    if(ent_is_dir(e)){copytext(status,"IS A DIRECTORY",sizeof(status));paint();return;}
+    unsigned c=(unsigned)(ww>24u?(ww-24u)/8u:8u);
+    if(c>VIEW_MAXCOLS)c=VIEW_MAXCOLS;
+    if(c<8u)c=8u;
+    return c;
+}
+static void view_layout(void)
+{
+    unsigned o=0,col=0,cols=view_width();
+    viewcols=cols;viewrows=0;
+    if(!viewrow)return;
+    viewrow[viewrows++]=0;
+    while(o<viewlen&&viewrows<VIEW_MAXROWS){
+        char ch=viewbuf[o];
+        if(ch=='\r'||ch=='\n'){
+            ++o;
+            if(ch=='\r'&&o<viewlen&&viewbuf[o]=='\n')++o;
+            if(o<viewlen)viewrow[viewrows++]=o;
+            col=0;continue;
+        }
+        if(col>=cols){viewrow[viewrows++]=o;col=0;continue;}
+        ++col;++o;
+    }
+    if(viewtop>=viewrows)viewtop=viewrows?viewrows-1u:0u;
+}
+static void view_path(const char *path,const char *name)
+{
+    int32_t fd,r;
     if(!viewbuf){viewbuf=(char *)(uintptr_t)(uint32_t)gui_call(SYS_ALLOC,VIEW_CAP,0,0,0);if(!viewbuf)return;}
-    join_path(path,pnl[active].path,e->name);
+    if(!viewrow){viewrow=(uint32_t *)(uintptr_t)(uint32_t)gui_call(SYS_ALLOC,VIEW_MAXROWS*4u,0,0,0);if(!viewrow)return;}
     fd=gui_call(SYS_OPEN,0,0,(void *)path,0);
     if(fd<0){copytext(status,"OPEN FAILED",sizeof(status));paint();return;}
     viewlen=0;
@@ -387,10 +414,18 @@ static void do_view(void)
         viewlen+=(unsigned)r;
     }
     (void)gui_call(SYS_CLOSE,(uint32_t)fd,0,0,0);
-    copytext(viewname,e->name,sizeof(viewname));
-    viewrows=(viewlen+VIEW_COLS-1u)/VIEW_COLS;
+    copytext(viewname,name,sizeof(viewname));
+    viewcols=0;view_layout();
     viewtop=0;viewing=1;
     paint();
+}
+static void do_view(void)
+{
+    const dir_ent_t *e=sel_ent(active);char path[64];
+    if(!e){copytext(status,"SELECT A FILE",sizeof(status));paint();return;}
+    if(ent_is_dir(e)){copytext(status,"IS A DIRECTORY",sizeof(status));paint();return;}
+    join_path(path,pnl[active].path,e->name);
+    view_path(path,e->name);
 }
 
 /* ---- painting ------------------------------------------------------------- */
@@ -552,20 +587,32 @@ static void paint_confirm(void)
 static void paint_view(void)
 {
     unsigned i,per=(unsigned)((client_h-70u)/ROW_H);int16_t y=48;
-    char line[34];
+    char line[VIEW_MAXCOLS+2u];
+    if(viewcols!=view_width())view_layout();
     n=0;
     add(GUI_FILL,4,26,(uint16_t)(ww-8),(uint16_t)(client_h-44),1,0);
     add(GUI_FRAME,4,26,(uint16_t)(ww-8),(uint16_t)(client_h-44),0,0);
-    add(GUI_TEXT,8,28,0,0,0,"VIEW  UP/DOWN SCROLL  ESC CLOSE");
+    add(GUI_TEXT,8,28,0,0,0,"UP/DOWN SPACE  ESC=CLOSE");
     add(GUI_TEXT,(int16_t)(ww-120),28,0,0,0,viewname);
     for(i=0;i<per&&viewtop+i<viewrows;++i){
-        unsigned off=(viewtop+i)*VIEW_COLS,k,c=0;
-        for(k=0;k<VIEW_COLS&&off+k<viewlen;++k){
+        unsigned off=viewrow[viewtop+i],k,c=0;
+        for(k=0;k<viewcols&&off+k<viewlen;++k){
             char ch=viewbuf[off+k];
+            if(ch=='\r'||ch=='\n')break;
             line[c++]=(ch=='\t')?' ':((ch>=32&&ch<127)?ch:'.');
         }
         line[c]=0;
-        add(GUI_TEXT,8,y,0,0,0,line);
+        if(n>72u)flush();
+        {   /* one GUI_TEXT carries at most 31 characters */
+            unsigned at=0;
+            while(at<c){
+                char part[32];unsigned q=0;
+                while(q<31u&&at+q<c){part[q]=line[at+q];++q;}
+                part[q]=0;
+                add(GUI_TEXT,(int16_t)(8+at*8u),y,0,0,0,part);
+                at+=q;
+            }
+        }
         y=(int16_t)(y+ROW_H);
     }
     flush();
@@ -644,8 +691,14 @@ static void mouse_click(int mx,int my)
 static void key_event(uint32_t scan,uint32_t ch)
 {
     if(viewing){
+        unsigned per=(unsigned)((client_h-70u)/ROW_H);
+        if(per<2u)per=2u;
+        if(ch==' ')scan=0x39u;
         if(scan==0x48u){if(viewtop)--viewtop;}
         else if(scan==0x50u){if(viewtop+1u<viewrows)++viewtop;}
+        else if(scan==0x49u||scan==0x62u){viewtop=viewtop>per-1u?viewtop-(per-1u):0u;}  /* PgUp / Help */
+        else if(scan==0x51u||scan==0x39u){viewtop+=per-1u;if(viewtop>=viewrows)viewtop=viewrows?viewrows-1u:0u;}  /* PgDn / Space */
+        else if(scan==0x47u){viewtop=0;}                                 /* ClrHome */
         else if(scan==0x01u||scan==0x1cu||scan==0x10u)viewing=0;
         paint();return;
     }
@@ -717,6 +770,17 @@ int app_main(void)
         (void)gfx(GFX_TITLE,(uint32_t)(uintptr_t)"ATARI COMMANDER",0,0);
     }
     copytext(status,fullscreen?"FULL SCREEN":"READY",sizeof(status));
+    {   /* AC.APP <file>: open the file's folder and show the file (the viewer
+           behind OPTIONS > INSTALL APPLICATION, e.g. TXT=\SYSTEM\APP\AC.APP) */
+        char a[64];int32_t n=gui_call(7u,sizeof(a)-1u,0,a,0);   /* ATOS_CALL_ARGS */
+        if(n>0&&a[0]=='\\'){
+            unsigned k,cut=0;a[n<63?n:63]=0;
+            for(k=0;a[k];++k){if(a[k]=='\\')cut=k;if(a[k]==' '||a[k]=='\r'||a[k]=='\n'){a[k]=0;break;}}
+            {char dir[64];for(k=0;k<cut;++k)dir[k]=a[k];dir[cut?cut:1u]=0;if(!cut)dir[0]='\\';
+             enter_path(0,dir);}
+            view_path(a,a+cut+1u);
+        }
+    }
     paint();
     for(;;){
         if(!pend_pop(&m)&&receive(&m,1)){pause_tick();continue;}

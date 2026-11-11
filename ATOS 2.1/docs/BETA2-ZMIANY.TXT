@@ -1,0 +1,68 @@
+ATOS 2.1-beta2 (2026-11-11)
+- swiat TOS w oknie: koniec z oknem EmuDesk po programie, poprawne zamykanie
+  okna, ok. 4x szybciej (w Hatari), komunikaty "TOS IS STARTING" itd.
+- ST bez TT-RAM (PAK68/3 bez FRAK, 4 MB): system startuje, pulpit mono
+- z TT-RAM kod jadra przenoszony do TT-RAM przy starcie
+- kontrola dysku po nieczystym zamknieciu (DISK CHECK w wierszu START)
+- menu jak w EmuDesku: SEARCH, SELECT ALL / Shift+klik, SET FILE MASK, COPY/
+  CUT/DELETE na wielu plikach, SORT BY SIZE, SIZE TO FIT, INSTALL ICON,
+  INSTALL APPLICATION, TOS SETTINGS, SET PREFERENCES, SHUT DOWN w FILE,
+  CLOSE FOLDER, CYCLE WINDOWS, EJECT FLOPPY, CACHE (68030)
+- AC.APP <plik> otwiera podglad pliku (np. TXT przez INSTALL APPLICATION)
+- pulpit mono jak EmuDesk (szare tlo, bialy pasek menu)
+- pulpit: MY ATARI, GAMES, TOS, ARKANOID, TERMINAL, kosz (reszta w docku)
+- test dymny: 4 konfiguracje, 29 krokow
+
+Szczegoly zmian od beta1:
+
+ATOS 2.1-beta1 (2026-11-10)
+- pierwsze wydanie beta: czysty obraz (tylko system ATOS i wolne programy)
+- DESK > SHUT DOWN... / RESTART...
+- tryb ST: gry STE (FASTER), 256 kolorow na ET4000, ESC ESC = wyjscie bez resetu
+- PAK68/3 + FRAK/1 16 MB TT-RAM obok TF536 64 MB
+- start z dysku ACSI (ACSI2STM), start spod TOS/EmuTOS w ROM (\AUTO)
+- poprawki: komunikat wideo przy starcie, narzedzia obrazu (zgubione klastry)
+
+Poprawki po beta1 (2026-11-11)
+- program TOS w oknie (np. \TOS\HWTEST): po jego zakonczeniu nie pojawia sie
+  juz okno EmuTOS (dysk swiata TOS w obrazie zawiera agenta ATOSRUN.PRG;
+  okno otwiera sie dopiero, gdy program naprawde wystartowal)
+- zamkniecie okna programu TOS konczy program i nie wraca okno EmuDesk
+- swiat TOS w oknie ok. 4x szybszy (kopiowanie strony 0, porownanie ekranu,
+  priorytet dla okna z fokusem); kursor nadal plynny
+- test dymny: dodatkowy krok "TOS w oknie: HWTEST"
+
+Zmiany 2026-11-11 (wieczor)
+- start na ST bez TT-RAM (PAK68/3 bez FRAK, 4 MB): pulpit mono, programy TOS
+  przez osobowosc TOS w ST-RAM; tryb ST i okno TOS wymagaja TT-RAM (komunikat)
+- z TT-RAM (>= 4 MB, 68030) kod jadra jest przenoszony do TT-RAM przy starcie
+- kontrola dysku przy starcie po nieczystym zamknieciu (reset/wylacznik):
+  wolne zgubione klastry, ucinanie zerwanych lancuchow, zgodnosc kopii FAT;
+  wynik w wierszu START; SHUT DOWN i RESTART zamykaja sesje czysto
+- FILE > SHUT DOWN... (na dole menu) oraz FILE > TOS SETTINGS...: przelaczniki
+  TOS.CFG (pelny ekran, zapis do folderu, STE, ladowanie do TT-RAM)
+- swiat TOS: komunikaty "TOS IS STARTING", "ONE TOS PROGRAM AT A TIME",
+  "NEEDS 16 MB TT-RAM"; okno programu, ktorego nie da sie zamknac: tytul
+  "- NOT RESPONDING"
+- pulpit: tylko MY ATARI, GAMES, TOS, ARKANOID, TERMINAL i kosz (aplikacje
+  sa w docku)
+- usunieta obsluga HOST_PROFILE=STARDUST (sluzyla jednemu tytulowi komercyjnemu)
+- test dymny: 4 konfiguracje (dodana ST bez TT-RAM), 29 krokow
+- pulpit mono (ST bez TT-RAM albo tryb mono wybrany na TF536) wyglada jak
+  EmuDesk: szare tlo z kropek, bialy pasek menu z czarna linia, separatory
+  w menu; ikony zostaja ATOS-owe
+- menu jak w EmuDesku: FILE > SEARCH..., SELECT ALL ITEMS (oraz Shift+klik),
+  SET FILE MASK...; COPY / CUT / DELETE / PASTE dzialaja na wielu plikach;
+  VIEW > SORT BY SIZE, SIZE TO FIT; OPTIONS > INSTALL ICON...,
+  INSTALL APPLICATION... (typ pliku otwierany wybranym programem .APP),
+  SET PREFERENCES... (potwierdzanie kasowania/kopiowania, szybkosc
+  podwojnego klikniecia); TOS SETTINGS przeniesione do OPTIONS
+- DESKTOP.APP bez limitu 32 KB (relokowany przy starcie jak UNRAR.APP)
+- FILE > CLOSE FOLDER (Ctrl+U), CYCLE WINDOWS (Ctrl+Y), EJECT FLOPPY;
+  OPTIONS > CACHE... (wlacz/wylacz cache instrukcji 68030, zapamietane
+  w PREFS.CFG)
+- podglad tekstu w ATARI COMMANDER (F3 albo plik .TXT skojarzony z AC.APP):
+  podzial na wiersze CR/LF, zawijanie na szerokosc okna, do 32 KB;
+  strzalki, Spacja - strona w dol, Help - strona w gore, ClrHome - poczatek
+- poprawka: rozwiniete menu nad oknem programu - klikniecie trafia do menu,
+  a nie do okna pod nim

@@ -16,6 +16,8 @@
  *   QUERY <folder>        (SEARCH) find files by name below a folder, open the hit
  *   INSTAPP <program>     a document type (extension) opens with this program
  *   PREFS                 desktop preferences (\SYSTEM\PREFS.CFG)
+ *   CACHE                 68020/030 instruction cache on/off (ATOS_CALL_CACHE)
+ *   EJECT                 the floppy may be swapped (drop the disk cache)
  * COPY, CUT and DELETE also take "@\SYSTEM\SELECT.LST": the items the
  * desktop marked with SELECT ALL / Shift+click, one path per line.
  *
@@ -140,7 +142,7 @@ static int item_next(unsigned *pos,char *out,unsigned cap)
 }
 /* \SYSTEM\PREFS.CFG: CONFIRMDEL=0 / CONFIRMCOPY=0 switch the questions off,
    DCLICK=1..3 is the double-click speed (read by the desktop). */
-static uint8_t pref_confirm_del=1,pref_confirm_copy=1,pref_dclick=2;
+static uint8_t pref_confirm_del=1,pref_confirm_copy=1,pref_dclick=2,pref_cache=1;
 static int starts(const char *a,const char *k){while(*k){if(*a++!=*k++)return 0;}return 1;}
 static void prefs_load(void)
 {
@@ -150,6 +152,7 @@ static void prefs_load(void)
         if(starts(b+i,"CONFIRMDEL="))pref_confirm_del=(uint8_t)(b[i+11]!='0');
         if(starts(b+i,"CONFIRMCOPY="))pref_confirm_copy=(uint8_t)(b[i+12]!='0');
         if(starts(b+i,"DCLICK=")&&b[i+7]>='1'&&b[i+7]<='3')pref_dclick=(uint8_t)(b[i+7]-'0');
+        if(starts(b+i,"CACHE="))pref_cache=(uint8_t)(b[i+6]!='0');
     }
 }
 /* Case-insensitive file-name match with * and ? (also used for the mask). */
@@ -444,7 +447,7 @@ static void op_format(void)
 }
 static void op_about(void)
 {
-    say(0,"ATOS 2.1-BETA1 (2026-11-10)",0);
+    say(0,"ATOS 2.1-BETA2 (2026-11-11)",0);
     say(1,"MEGA ST + 68030 (TF536/PAK68-3) + ET4000",0);
     say(2,"TOS PROGRAMS: EMUTOS 1.4 IN A WINDOW",0);
     say(3,"MENUS IN THE SPIRIT OF EMUDESK",0);
@@ -726,6 +729,7 @@ static void do_prefs(void)
     sput(b,"CONFIRMDEL=",pref_confirm_del?"1\r\n":"0\r\n",sizeof b);
     scat(b,"CONFIRMCOPY=",sizeof b);scat(b,pref_confirm_copy?"1\r\n":"0\r\n",sizeof b);
     scat(b,"DCLICK=",sizeof b);{char d[2];d[0]=(char)('0'+pref_dclick);d[1]=0;scat(b,d,sizeof b);}scat(b,"\r\n",sizeof b);
+    scat(b,"CACHE=",sizeof b);scat(b,pref_cache?"1\r\n":"0\r\n",sizeof b);
     r=gui_call(ATOS_CALL_SAVE,slen(b),0,(void *)"\\SYSTEM\\PREFS.CFG",b);
     toggle_fn=0;
     desktop_refresh();
@@ -737,6 +741,44 @@ static void op_prefs(void)
     prefs_lines();
     toggle_fn=prefs_toggle;toggle_n=3;
     dialog("PREFERENCES","SAVE","CANCEL",do_prefs);
+}
+
+/* CACHE (EmuDesk OPTIONS > Cache): the 68030 instruction cache.  The choice
+   is kept in PREFS.CFG (CACHE=) and applied again by the desktop at start. */
+static void cache_line(void)
+{
+    char b[44];
+    sput(b,pref_cache?"[X] ":"[ ] ","68030 INSTRUCTION CACHE",sizeof b);say(1,b,0);
+}
+static void cache_toggle(unsigned i){(void)i;pref_cache=(uint8_t)!pref_cache;cache_line();}
+static void do_cache(void)
+{
+    int32_t r=gui_call(ATOS_CALL_CACHE,pref_cache?1u:2u,0,0,0);
+    toggle_fn=0;
+    if(r<0){done("NO 68020/030 CACHE ON THIS CPU");return;}
+    do_prefs();
+    say(2,r?"CACHE IS ON":"CACHE IS OFF (SLOWER)",0);
+}
+static void op_cache(void)
+{
+    int32_t r=gui_call(ATOS_CALL_CACHE,0,0,0,0);
+    if(r<0){say(0,"THIS CPU HAS NO 68020/030 CACHE",0);dialog("CACHE",0,"CLOSE",0);return;}
+    pref_cache=(uint8_t)(r!=0);
+    say(0,"CLICK THE LINE OR PRESS 1:",0);
+    cache_line();
+    say(3,"OFF ONLY FOR PROGRAMS THAT NEED IT",0);
+    toggle_fn=cache_toggle;toggle_n=1;
+    dialog("CACHE","SET","CANCEL",do_cache);
+}
+/* EJECT FLOPPY: an ST drive has no eject motor; this tells ATOS that the
+   disk may change (the block cache is dropped), as EmuDesk does. */
+static void op_eject(void)
+{
+    (void)gui_call(ATOS_CALL_CACHE,3u,0,0,0);
+    say(0,"YOU CAN TAKE THE FLOPPY OUT NOW.",0);
+    say(1,"A NEW DISK IS READ FROM SCRATCH.",0);
+    desktop_refresh();
+    dialog("EJECT FLOPPY",0,"CLOSE",0);
 }
 
 /* ---- input -------------------------------------------------------------------- */
@@ -804,6 +846,8 @@ int app_main(void)
     else if(cmd[0]=='M')op_mask();
     else if(cmd[0]=='Q')op_search();                        /* QUERY = SEARCH */
     else if(cmd[0]=='P'&&cmd[1]=='R')op_prefs();
+    else if(cmd[0]=='C'&&cmd[1]=='A')op_cache();
+    else if(cmd[0]=='E'&&cmd[1]=='J')op_eject();
     else if(cmd[0]=='N'){
         say(0,"NEW FOLDER IN: ",arg[0]?arg:"\\");
         if(!arg[0])copytext(arg,"\\",sizeof arg);

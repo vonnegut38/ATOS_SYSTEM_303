@@ -53,6 +53,8 @@ static int world_mouse(uint32_t b,int32_t x,int32_t y){(void)b;(void)x;(void)y;r
 static int world_keyboard(void){return 0;}
 static int chrome_return;
 static int kernel_wm_chrome_at(int32_t x,int32_t y){(void)x;(void)y;return chrome_return;}
+static uint32_t overlay_owner_return;
+static uint32_t kernel_wm_overlay_pid(void){return overlay_owner_return;}
 static int game_return;
 static int kgame_owns_screen(void){return game_return;}
 static uint32_t kgame_owner(void){return 9u;}
@@ -124,6 +126,14 @@ int main(void){
  assert(kernel_user_gui_keyboard_wake());assert(got(1)==1&&got(0)==0);
  mouse_buttons_return=0;
  assert(kernel_user_gui_keyboard_wake());assert(got(1)==2&&got(0)==0);
+ /* Open pull-down menu (overlay of pid 7) over app 9: neither the window's
+    chrome nor its body may take the click - the menu owner gets both edges. */
+ reset();game_return=0;overlay_owner_return=7;chrome_return=1;mouse_event_pending=1;
+ mouse_buttons_return=1;pid_at_return=9;
+ assert(kernel_user_gui_keyboard_wake());assert(got(0)==1&&got(1)==0);
+ mouse_buttons_return=0;
+ assert(kernel_user_gui_keyboard_wake());assert(got(0)==2&&got(1)==0);
+ overlay_owner_return=0;chrome_return=0;
  return 0;}
 '''
   with tempfile.TemporaryDirectory() as d:

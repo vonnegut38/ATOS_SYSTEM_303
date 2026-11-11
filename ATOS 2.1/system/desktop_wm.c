@@ -444,7 +444,7 @@ static void paint_run(void)
    %s = the file selected in the file window, %d = that window's folder.
    No MENU.CFG: the old FILE/OPTIONS menus (mn_default). */
 #define MN_MENUS 5u
-#define MN_ITEMS 20u
+#define MN_ITEMS 24u
 typedef struct {char label[24];char act[42];} mn_item_t;
 typedef struct {char title[12];uint8_t count;int16_t x;uint16_t w;mn_item_t item[MN_ITEMS];} mn_menu_t;
 static mn_menu_t *mn;
@@ -775,6 +775,8 @@ static void mn_builtin(char c)
         else show_notice("OPEN A FOLDER FIRST");
         break;
     case 'Z':if(fb_open)fb_size_to_fit();break;                        /* SIZE TO FIT */
+    case 'U':if(fb_open)fb_activate(0);else show_notice("NO FOLDER OPEN");break;  /* CLOSE FOLDER: one level up */
+    case 'Y':(void)gfx(22u,0,0,0);break;                               /* CYCLE WINDOWS */
     case 'I':                                                          /* INSTALL ICON */
         if(fb_open&&fb_sel>0)icp_open_it(-1,fb_sel);
         else if(sel_icon>=0)icp_open_it(sel_icon,-1);
@@ -1369,8 +1371,12 @@ static void prefs_load(void)
     char *b=read_all("\\SYSTEM\\PREFS.CFG");unsigned i;
     if(!b)return;
     for(i=0;b[i];++i)
+    {
         if((!i||b[i-1]=='\n')&&b[i]=='D'&&b[i+1]=='C'&&b[i+6]=='='&&b[i+7]>='1'&&b[i+7]<='3')
             dbl_ticks=b[i+7]=='1'?18000u:b[i+7]=='3'?6000u:12000u;
+        if((!i||b[i-1]=='\n')&&b[i]=='C'&&b[i+1]=='A'&&b[i+5]=='=')        /* CACHE=0/1 */
+            (void)gui_call(ATOS_CALL_CACHE,b[i+6]=='0'?2u:1u,0,0,0);
+    }
 }
 /* SEARCH found something: \SYSTEM\GOTO.TXT holds its full path - open its
    folder in the file window and select it. */

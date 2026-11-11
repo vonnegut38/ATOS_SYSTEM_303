@@ -1155,7 +1155,8 @@ int kernel_user_gui_keyboard_wake(void)
             else {
                 if(dock_wm_capture&&dock_wm_session!=ksessions_current())
                     dock_wm_capture=0;
-                if(!mouse_capture_pid&&!dock_wm_capture&&kernel_wm_dock_at(ev_x,ev_y)){
+                if(!mouse_capture_pid&&!dock_wm_capture&&!kernel_wm_overlay_pid()&&
+                   kernel_wm_dock_at(ev_x,ev_y)){
                     dock_wm_capture=1;
                     dock_wm_session=ksessions_current();
                 }
@@ -1165,7 +1166,7 @@ int kernel_user_gui_keyboard_wake(void)
                     return 1;
                 }
                 if(!mouse_capture_pid&&!mouse_wm_capture&&(ev_buttons&1u)&&
-                   kernel_wm_chrome_at(ev_x,ev_y)){
+                   !kernel_wm_overlay_pid()&&kernel_wm_chrome_at(ev_x,ev_y)){
                     mouse_wm_capture=1;
                     mouse_wm_session=ksessions_current();
                 }
@@ -1179,6 +1180,7 @@ int kernel_user_gui_keyboard_wake(void)
              /* Exclusive game mode: every pointer event belongs to the game,
                 nothing underneath may be clicked blind. */
              if(kgame_owns_screen())want=kgame_owner();
+             else if(!mouse_capture_pid&&kernel_wm_overlay_pid())want=kernel_wm_overlay_pid();
              else if(ev_buttons&1u){
                  if(!mouse_capture_pid)
                      mouse_capture_pid=kernel_wm_pid_at(ev_x,ev_y);
@@ -2334,6 +2336,18 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         if(services->floppy_mount)(void)services->floppy_mount();
         if(!services->floppy_read_file(name,pointer1,argument0,&fsize)){user_syscall_result=-1;return 0;}
         user_syscall_result=(int32_t)fsize;return 0;}
+    if(call==95u){
+        /* OPTIONS > CACHE (EmuDesk "Cache"): the 68020/030 instruction cache,
+           and 3 = media change for FILE > EJECT FLOPPY. */
+        extern uint8_t kernel_cache_off,kernel_cpu_type;
+        extern void kernel_image_cache_sync(uint32_t);
+        if(argument0==3u){kblock_cache_clear();user_syscall_result=0;return 0;}
+        if(kernel_cpu_type<2u||kernel_cpu_type>3u){user_syscall_result=-1;return 0;}
+        if(argument0==1u||argument0==2u){
+            kernel_cache_off=(uint8_t)(argument0==2u);
+            kernel_image_cache_sync(kernel_cpu_type);
+        }
+        user_syscall_result=kernel_cache_off?0:1;return 0;}
     if(call==94u){extern int khw_report(hw_report_t *);
         /* SYSINFO: BIOS, ISA PnP, cartridge port, ATOS Sound. */
         if(argument0!=sizeof(hw_report_t)||!user_write_aligned(pointer0,sizeof(hw_report_t),2u)){
@@ -3086,7 +3100,8 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
            the kernel keeps it above application windows (they may sit at y=16,
            which is exactly where the list starts). */
         else if(request->opcode==31u)
-            kernel_wm_overlay(x,y,width,height,(int)(request->color&1u));
+        {   kernel_wm_overlay_owner(argument0);
+            kernel_wm_overlay(x,y,width,height,(int)(request->color&1u));}
         /* 32: wake the window owned by the pid in 'color' (un-minimise, raise,
            focus).  The desktop launcher uses it so clicking a running app's
            button restores it instead of starting a second copy. */

@@ -58,6 +58,8 @@ static int world_mouse(uint32_t b,int32_t x,int32_t y){(void)b;(void)x;(void)y;r
 static int world_keyboard(void){return 0;}
 static int chrome_return;
 static int kernel_wm_chrome_at(int32_t x,int32_t y){(void)x;(void)y;return chrome_return;}
+static uint32_t overlay_owner_return;
+static uint32_t kernel_wm_overlay_pid(void){return overlay_owner_return;}
 static int kgame_owns_screen(void){return 0;}
 static uint32_t kgame_owner(void){return 0u;}
 static uint32_t kernel_gui_focus_pid(void){return 0u;}

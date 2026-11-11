@@ -89,7 +89,10 @@ kernel_image_cache_sync:
     cmpi.l #3,%d0
     bhi.s 2f
     moveq #9,%d0
-    .word 0x4e7b,0x0002          /* 020/030: invalidate + enable I-cache; D-cache off */
+    tst.b kernel_cache_off       /* OPTIONS > CACHE switched it off */
+    beq.s 4f
+    moveq #8,%d0                 /* invalidate only, I-cache stays off */
+4:  .word 0x4e7b,0x0002          /* 020/030: invalidate + enable I-cache; D-cache off */
     bra.s 3f
 2:  .word 0xf4f8                 /* cpusha bc: 68040/68060 */
 3:  rts
@@ -912,6 +915,9 @@ kernel_dispatch_active_user:
     .section .data
     .globl kernel_text_delta,kernel_tt_text_lo,kernel_tt_text_hi
 kernel_text_delta:  .long 0          /* != 0: kernel code runs from TT-RAM */
+    .globl kernel_cache_off
+kernel_cache_off:   .byte 0           /* 1: OPTIONS > CACHE off (ATOS_CALL_CACHE) */
+    .even
 kernel_tt_text_lo:  .long 0
 kernel_tt_text_hi:  .long 0
 

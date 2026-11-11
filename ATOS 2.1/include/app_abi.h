@@ -152,10 +152,14 @@ enum atos_app_syscall {
                                    d1=2 halt: interrupts off, CPU stopped - the
                                    picture on screen stays until power off or
                                    the reset button.  1 and 2 do not return. */
-    ATOS_CALL_HW_REPORT = 94     /* d1=sizeof(hw_report_t), a0=buffer
+    ATOS_CALL_HW_REPORT = 94,    /* d1=sizeof(hw_report_t), a0=buffer
                                    (include/hw_report.h): BIOS version and
                                    location, ISA PnP cards, cartridge port,
                                    ATOS Sound; 0 = ok */
+    ATOS_CALL_CACHE = 95         /* d1=0 query, 1 cache on, 2 cache off,
+                                   3 media change (drop the disk cache: a
+                                   floppy was swapped - EJECT);
+                                   -> 1 on / 0 off / -1 no 68020+ cache */
 };
 
 /* App-visible directory entry (opcodes 13/52); mirrors the kernel's

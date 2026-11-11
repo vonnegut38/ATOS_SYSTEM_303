@@ -124,6 +124,8 @@ uint32_t kernel_wm_pid_at(int32_t x,int32_t y)
 
 static void window_close(unsigned i);
 static void window_zoom(unsigned i);
+static uint8_t overlay_on;
+static uint32_t overlay_pid;
 /* Close every window owned by a dying client.  Without this an application
    that exits (or crashes) without unregistering leaves a ghost window on the
    compositor and a stale keyboard focus behind it. */
@@ -133,6 +135,7 @@ void kernel_wm_close_pid(uint32_t pid)
     ++kdbg_wm_close_pid;
     int i;
     if(!pid||!wm_ready)return;
+    if(overlay_pid==pid&&overlay_on)kernel_wm_overlay(0,0,0,0,0);
     for(i=(int)wm.count-1;i>=0;--i){
         if(wm.win[i].flags&4u)continue;                     /* desktop background */
         if(window_owner_pid((unsigned)i)==pid)window_close((unsigned)i);
@@ -2526,8 +2529,12 @@ static void outline_video_damage(const wm_rect_t *o)
    compositor and the window chrome the kernel copies that rectangle from the
    canvas surface on top, so the menu always wins.  x must be 8-aligned so the
    1bpp copy is a plain byte run. */
-static uint8_t overlay_on;
 static wm_rect_t overlay_rect;
+/* While a pull-down menu is open every pointer event belongs to the process
+   that opened it (GEM-style modal menu): a list drawn over an application
+   window must not send its clicks to that window. */
+void kernel_wm_overlay_owner(uint32_t pid){overlay_pid=pid;}
+uint32_t kernel_wm_overlay_pid(void){return overlay_on?overlay_pid:0u;}
 void kernel_wm_overlay(int16_t x,int16_t y,uint16_t w,uint16_t h,int on)
 {
     if(!wm_ready)return;

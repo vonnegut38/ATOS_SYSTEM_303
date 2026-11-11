@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Czysty obraz wydania ATOS (beta) - od zera, z bialej listy.
 
-    mk_release_image.py --source ATOS.img --build build --out ATOS.img [--version 2.1-beta1]
+    mk_release_image.py --source ATOS.img --build build --out ATOS.img [--version 2.1-beta2] [--changes docs/BETA2-ZMIANY.TXT]
                         [--extra GAMES=host/dir ...] [--stage DIR]
 
 Co robi:
@@ -55,7 +55,7 @@ EMPTY_DIRS = ["\\USERS\\DOCUMENT", "\\USERS\\DOWNLOAD", "\\USERS\\DESKTOP", "\\T
 
 # --- fresh builds that replace the source copies ------------------------------
 FRESH_SYSTEM = ["KERNEL.SYS", "BOOT.SYS", "INPUT.SYS", "ACSI.SYS", "WORLD.IMG", "WORLD16.IMG", "STTOS.IMG", "STTOS16.IMG"]
-FRESH_APPS = ["DESKTOP.APP", "FILEOPS.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
+FRESH_APPS = ["DESKTOP.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
               "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP"]
 FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
 FRESH_TOS = {"HWTEST": ["HWTEST.TOS"]}
@@ -187,7 +187,8 @@ def main():
     ap.add_argument("--build", required=True, type=pathlib.Path, help="katalog build/ (z build/system)")
     ap.add_argument("--out", required=True, type=pathlib.Path)
     ap.add_argument("--stage", type=pathlib.Path, default=None)
-    ap.add_argument("--version", default="2.1-beta1")
+    ap.add_argument("--version", default="2.1-beta2")
+    ap.add_argument("--changes", type=pathlib.Path, help="lista zmian do C:\\ZMIANY.TXT")
     ap.add_argument("--extra", action="append", default=[], metavar="\\DIR=HOSTDIR",
                     help="dodatkowe drzewo do obrazu (tylko wolne oprogramowanie!)")
     ap.add_argument("--readme", type=pathlib.Path, help="plik tekstowy do C:\\CZYTAJ.TXT")
@@ -228,6 +229,8 @@ def main():
     # clean configuration
     menu = HERE.parent / "config" / "system" / "MENU.CFG"
     shutil.copy(menu, sysd / "MENU.CFG")
+    # .TXT opens in the ATARI COMMANDER viewer (FILE > INSTALL APPLICATION changes it)
+    shutil.copy(HERE.parent / "config" / "system" / "ASSOC.CFG", sysd / "ASSOC.CFG")
     (sysd / "LAUNCH.CFG").write_bytes(lf(LAUNCH_CFG))
     (sysd / "DESKTOP.CFG").write_bytes(lf(DESKTOP_CFG))
     (sysd / "DOCK.CFG").write_bytes(lf(DOCK_CFG))
@@ -242,7 +245,7 @@ def main():
     shutil.copy(stage / "TOSDISK.IMG", sysd / "TOSDISK.IMG")
     if a.readme:
         (S / "CZYTAJ.TXT").write_bytes(crlf(a.readme.read_text()))
-    zm = HERE.parent / "docs" / "BETA1-ZMIANY.TXT"
+    zm = a.changes or (HERE.parent / "docs" / "BETA2-ZMIANY.TXT")
     if zm.exists():
         (S / "ZMIANY.TXT").write_bytes(crlf(zm.read_text()))
     # Third-party code inside the system and its licences (GPL: EmuTOS in

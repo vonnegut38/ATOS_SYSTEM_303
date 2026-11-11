@@ -1,9 +1,9 @@
 import subprocess, os, time, shutil, json
-D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; R=D+"/OBRAZY_ATOS_2.1-beta1"; P=D+"/ATOS 2.1"; W=P+"/work"
+D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; R=D+"/OBRAZY_ATOS_2.1-beta2"; P=D+"/ATOS 2.1"; W=P+"/work"
 st=json.load(open(W+"/.sisteps.json"))
 img="/tmp/si.img"
 if os.path.exists(img): os.unlink(img)
-subprocess.run(["cp","-c",R+"/ATOS21_beta1_IDE_ACSI.img",img],check=True)
+subprocess.run(["cp","-c",R+"/ATOS21_beta2_IDE_ACSI.img",img],check=True)
 if os.path.exists(W+"/siextra"):
     print(subprocess.run(["python3",P+"/tools/install_tree.py",img,"\\SYSTEM",W+"/siextra"],capture_output=True,text=True).stdout)
 sym={}
@@ -33,6 +33,7 @@ time.sleep(38)
 for s in st:
     if s[0]=="dbl": ev(s[1],s[2],0); time.sleep(0.3); ev(s[1],s[2],1); ev(s[1],s[2],0); ev(s[1],s[2],1); ev(s[1],s[2],0)
     elif s[0]=="clk": ev(s[1],s[2],0); time.sleep(0.3); ev(s[1],s[2],1); ev(s[1],s[2],0)
+    elif s[0]=="sclk": ev(s[1],s[2],0); time.sleep(0.5); ev(s[1],s[2],1); time.sleep(0.4); ev(s[1],s[2],0)
     elif s[0]=="key": c("hatari-event keypress %s"%s[1],0.3)
     elif s[0]=="kd": c("hatari-event keydown %s"%s[1],0.3)
     elif s[0]=="ku": c("hatari-event keyup %s"%s[1],0.3)
