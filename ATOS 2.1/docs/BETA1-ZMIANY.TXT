@@ -5,3 +5,12 @@ ATOS 2.1-beta1 (2026-11-10)
 - PAK68/3 + FRAK/1 16 MB TT-RAM obok TF536 64 MB
 - start z dysku ACSI (ACSI2STM), start spod TOS/EmuTOS w ROM (\AUTO)
 - poprawki: komunikat wideo przy starcie, narzedzia obrazu (zgubione klastry)
+
+Poprawki po beta1 (2026-11-11)
+- program TOS w oknie (np. \TOS\HWTEST): po jego zakonczeniu nie pojawia sie
+  juz okno EmuTOS (dysk swiata TOS w obrazie zawiera agenta ATOSRUN.PRG;
+  okno otwiera sie dopiero, gdy program naprawde wystartowal)
+- zamkniecie okna programu TOS konczy program i nie wraca okno EmuDesk
+- swiat TOS w oknie ok. 4x szybszy (kopiowanie strony 0, porownanie ekranu,
+  priorytet dla okna z fokusem); kursor nadal plynny
+- test dymny: dodatkowy krok "TOS w oknie: HWTEST"

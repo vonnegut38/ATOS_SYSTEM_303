@@ -243,8 +243,12 @@ def main():
     (sysd / "DOCK.CFG").write_bytes(lf(DOCK_CFG))
     (sysd / "ICONS.CFG").write_bytes(lf(ICONS_CFG))
     (sysd / "VERSION.TXT").write_bytes(lf("ATOS %s\n" % a.version))
-    # empty TOS world disk
-    run(sys.executable, HERE / "mk_tos_disk.py", stage / "TOSDISK.IMG")
+    # TOS world disk: empty except the launcher agent.  Without ATOSRUN.PRG
+    # (EMUDESK.INF #Z) the world boots into EmuDesk and a double-clicked
+    # TOS program showed the EmuDesk window instead of running.
+    shutil.copy(bs / "ATOSRUN.PRG", stage / "ATOSRUN.PRG")
+    run(sys.executable, HERE / "mk_tos_disk.py", stage / "TOSDISK.IMG", stage / "ATOSRUN.PRG",
+        "--autorun", "ATOSRUN.PRG")
     shutil.copy(stage / "TOSDISK.IMG", sysd / "TOSDISK.IMG")
     if a.readme:
         (S / "CZYTAJ.TXT").write_bytes(crlf(a.readme.read_text()))

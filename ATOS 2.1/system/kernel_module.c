@@ -104,6 +104,11 @@ void kernel_ikbd_irq_capture(void)
     ikbd_raw_head=next;
 }
 
+/* Bytes from the keyboard/mouse still waiting in the raw ring (world.c:
+   the TOS window's foreground boost hands the CPU back to the main loop as
+   soon as the user does something). */
+int kernel_ikbd_raw_pending(void){return ikbd_raw_head!=ikbd_raw_tail;}
+
 static int32_t ikbd_raw_pop(void)
 {
     uint8_t tail,status,data;

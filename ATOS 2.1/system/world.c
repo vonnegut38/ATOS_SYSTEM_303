@@ -420,17 +420,45 @@ static uint8_t world_page0[0x800] __attribute__((aligned(4)));
  * the IKBD bytes with OVRN while idle on the desktop).  Take a waiting byte
  * into the kernel's IKBD ring every 64 longs. */
 extern void kernel_ikbd_irq_capture(void);
+/* 2040 bytes (0x008-0x7FF): 63 blocks of 32 bytes by movem, then 6 longs.
+   The C loop before (one long, a counter test and a branch per long) ran
+   from ST-RAM and took most of every world slice: four copies per slice,
+   measured in Hatari as ~60 % of the CPU with a TOS program running. */
+static void blk_copy32(uint8_t *dst, const uint8_t *src, uint32_t blocks)
+{
+    register const uint8_t *s __asm__("a0") = src;
+    register uint8_t *d __asm__("a1") = dst;
+    register int32_t n __asm__("d0") = (int32_t)blocks - 1;
+    if (!blocks) return;
+    __asm__ __volatile__(
+        "1:\tmovem.l (%%a0)+,%%d1-%%d7/%%a2\n\t"
+        "movem.l %%d1-%%d7/%%a2,(%%a1)\n\t"
+        "lea 32(%%a1),%%a1\n\t"
+        "dbra %0,1b"
+        : "+d"(n), "+a"(s), "+a"(d)
+        :: "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a2", "cc", "memory");
+}
+
 static void page0_copy(uint8_t *dst, const uint8_t *src)
 {
-    uint32_t *d = (uint32_t *)(void *)(dst + 8), *e = (uint32_t *)(void *)(dst + 0x800);
-    const uint32_t *q = (const uint32_t *)(const void *)(src + 8);
-    unsigned n = 0;
-    while (d < e) {
-        *d++ = *q++;
-        if (!(++n & 63u))
-            kernel_ikbd_irq_capture();
+    register const uint8_t *s __asm__("a0") = src + 8;
+    register uint8_t *d __asm__("a1") = dst + 8;
+    unsigned blk;
+    for (blk = 0; blk < 63u; blk += 8u) {
+        register int32_t n __asm__("d0") = (blk + 8u <= 63u ? 8 : (int32_t)(63u - blk)) - 1;
+        __asm__ __volatile__(
+            "1:\tmovem.l (%%a0)+,%%d1-%%d7/%%a2\n\t"
+            "movem.l %%d1-%%d7/%%a2,(%%a1)\n\t"
+            "lea 32(%%a1),%%a1\n\t"
+            "dbra %0,1b"
+            : "+d"(n), "+a"(s), "+a"(d)
+            :: "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a2", "cc", "memory");
+        kernel_ikbd_irq_capture();
     }
-    kernel_ikbd_irq_capture();
+    __asm__ __volatile__(
+        "move.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+\n\t"
+        "move.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+\n\tmove.l (%%a0)+,(%%a1)+"
+        : "+a"(s), "+a"(d) :: "memory");
 }
 
 /* Called with interrupts masked, kernel page 0 live. */
@@ -444,8 +472,7 @@ void world_page0_to_world(void)
     for (i = 24u; i < 32u; ++i)
         if (i != 26u && i != 28u)
             wv[i] = kv[i];
-    for (i = 64u; i < 256u; ++i)
-        wv[i] = kv[i];
+    blk_copy32((uint8_t *)(wv + 64), (const uint8_t *)(kv + 64), 24u);	/* 0x100-0x3FF */
     page0_copy((uint8_t *)0, world_page0);
 }
 
@@ -463,6 +490,8 @@ extern void world_run_slice(void);
  * Its first page 0 is the kernel's, with every exception vector pointing at
  * world_trap until the world's own vecs_init() replaces them.
  */
+extern volatile uint32_t kernel_timer_ticks;
+static uint32_t world_enabled_at;		/* tick of world_start() */
 int world_start(void)
 {
     uint32_t *wv = (uint32_t *)(void *)world_page0;
@@ -477,14 +506,21 @@ int world_start(void)
     world_started = 0;
     g_world_running = 1;
     g_world_enabled = 1;
+    world_enabled_at = kernel_timer_ticks;
     return 0;
 }
 
 static int world_prog_running(void);
 static void world_kill_try(void);
+static int world_prog_launched(void);
+static void world_request_timeout(void);
+static int world_boost_ok(void);
+#define WORLD_BOOST_SLICES 3u
+volatile uint32_t g_world_boost_slices;	/* diagnostics: extra slices given by the boost */
 
 static uint8_t *world_surface;
 volatile uint32_t g_world_slices_skipped;	/* diagnostics: idle slices not run */
+volatile uint32_t g_world_slice_time;	/* diagnostics: time inside slices, 246 units per tick */
 
 /* One slice: the world runs until the next kernel Timer C tick.
  * An idle world - no TOS program running, its window closed - is EmuTOS
@@ -504,8 +540,24 @@ void world_service(void)
         idle_skip = 0;
     }
     world_kill_try();
+    world_request_timeout();
     ++g_world_slices;
-    world_run_slice();
+    {
+        extern uint32_t kernel_user_hires_clock(void);
+        uint32_t t0 = kernel_user_hires_clock(), k;
+        world_run_slice();
+        /* Foreground boost: the TOS window has the focus and its program
+           runs - up to WORLD_BOOST_SLICES ticks in a row before the rest of
+           the main loop, as long as no key or mouse byte waits (those go
+           back to the loop at once, so the pointer stays smooth).  The main
+           loop costs ~7 ms per pass on TF536 (kernel code in ST-RAM); with
+           one tick per pass the world got about half of the CPU. */
+        for (k = 1u; k < WORLD_BOOST_SLICES && world_boost_ok(); ++k) {
+            ++g_world_slices; ++g_world_boost_slices;
+            world_run_slice();
+        }
+        g_world_slice_time += kernel_user_hires_clock() - t0;	/* 246 = one 20 ms tick */
+    }
 }
 
 /*
@@ -522,6 +574,11 @@ void world_service(void)
 #define WORLD_PAL_PAPER  236u		/* TOS client palette range (tos_prg.c) */
 #define WORLD_PAL_INK    237u
 #define WORLD_PRESENT_TICKS 4u		/* at most every 4 kernel ticks */
+#define WORLD_PRESENT_IDLE_TICKS 10u	/* after 3 presents without a change */
+/* Presents in a row that found the screen unchanged.  Input for the world
+   (world_ikbd_put) resets it: a key or the mouse usually changes the screen,
+   so the next frames are looked at at the full rate. */
+static uint8_t world_present_idle;
 
 extern void kernel_wm_set_window(uint32_t pid,uint16_t handle,int16_t x,int16_t y,uint16_t w,uint16_t h);
 extern void kernel_wm_set_title(uint32_t pid,uint16_t handle,const char *title);
@@ -548,7 +605,58 @@ static volatile int world_kill_pending;		/* 1: window closed by the user, progra
 volatile uint32_t g_world_window_closed, g_world_window_ended, g_world_kills_asked, g_world_kills_done;
 extern void kernel_wm_close_window(uint32_t pid, uint16_t handle);
 extern int kernel_wm_client_origin(uint8_t *surface, int32_t *x, int32_t *y);
-static uint8_t world_shadow[32000] __attribute__((aligned(4)));
+/* Copy of the world's screen as last shown, in TT-RAM (the kernel's BSS is
+   ST-RAM, 8 MHz bus on TF536).  The compare reads all 32000 bytes on every
+   present: with a C loop running from ST-RAM it was 35 % of the CPU while a
+   TOS program ran (Hatari, 11.11), with this copy, the cmpm scan below and
+   the slower rate for an unchanged screen it is ~6 %.  Allocated once. */
+static uint8_t *world_shadow;
+
+/* Screen compare for world_present.  The kernel runs from ST-RAM: a C loop
+   (load, compare, branch, index, bound) fetched ~26 bytes of code per long
+   and the whole compare took two 20 ms ticks per present.  cmpm/dbne is two
+   instruction words per long.  Return the index of the first / last long
+   that differs, -1 when the buffers are equal.  n <= 65536. */
+static int32_t world_scan_first(const uint32_t *a, const uint32_t *b, uint32_t n)
+{
+    register const uint32_t *pa __asm__("a0") = a;
+    register const uint32_t *pb __asm__("a1") = b;
+    register int32_t cnt __asm__("d0") = (int32_t)n - 1;
+    int32_t hit;
+    __asm__ __volatile__(
+        "1:\tcmpm.l (%%a0)+,(%%a1)+\n\t"
+        "dbne %0,1b\n\t"
+        "sne %1"
+        : "+d"(cnt), "=d"(hit), "+a"(pa), "+a"(pb) :: "cc", "memory");
+    if (!(hit & 0xff)) return -1;
+    return (int32_t)(n - 1u) - (int32_t)(int16_t)cnt;
+}
+static int32_t world_scan_last(const uint32_t *a, const uint32_t *b, uint32_t n)
+{
+    register const uint32_t *pa __asm__("a0") = a + n;
+    register const uint32_t *pb __asm__("a1") = b + n;
+    register int32_t cnt __asm__("d0") = (int32_t)n - 1;
+    int32_t hit, tmp;
+    __asm__ __volatile__(
+        "1:\tmove.l -(%%a0),%2\n\t"
+        "cmp.l -(%%a1),%2\n\t"
+        "dbne %0,1b\n\t"
+        "sne %1"
+        : "+d"(cnt), "=d"(hit), "=&d"(tmp), "+a"(pa), "+a"(pb) :: "cc", "memory");
+    if (!(hit & 0xff)) return -1;
+    return (int32_t)(int16_t)cnt;
+}
+static void world_copy_longs(uint32_t *d, const uint32_t *s, uint32_t n)
+{
+    register uint32_t *pd __asm__("a1") = d;
+    register const uint32_t *ps __asm__("a0") = s;
+    register int32_t cnt __asm__("d0") = (int32_t)n - 1;
+    if (!n) return;
+    __asm__ __volatile__(
+        "1:\tmove.l (%%a0)+,(%%a1)+\n\t"
+        "dbra %0,1b"
+        : "+d"(cnt), "+a"(ps), "+a"(pd) :: "cc", "memory");
+}
 
 void world_present(void)
 {
@@ -560,7 +668,8 @@ void world_present(void)
 
     if (!g_world_enabled || !world_started || t->screen == 0)
         return;
-    if ((uint32_t)(kernel_timer_ticks - world_present_at) < WORLD_PRESENT_TICKS)
+    if ((uint32_t)(kernel_timer_ticks - world_present_at) <
+        (world_present_idle >= 3u ? WORLD_PRESENT_IDLE_TICKS : WORLD_PRESENT_TICKS))
         return;
     world_present_at = kernel_timer_ticks;
     /* The window lives exactly as long as a program runs (step 4):
@@ -590,7 +699,7 @@ void world_present(void)
             return;
         }
     }
-    if (world_surface == 0 && (!world_prog_running() || world_kill_pending))
+    if (world_surface == 0 && (!world_prog_launched() || world_kill_pending))
         return;
     if (world_surface == 0) {
         uint16_t sw = kvideo_mode_width();
@@ -606,22 +715,34 @@ void world_present(void)
         changed = 1;
     }
     src = t->screen;
+    if (!world_shadow) {
+        world_shadow = (uint8_t *)kmem_alloc(32000u, 16u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1);
+        if (!world_shadow)
+            return;
+        changed = 1;
+    }
     {
         /* Only the rows that changed: a blinking cursor or a counter should
            cost one text line, not the whole 640x400 expansion (256 000 px). */
         const uint32_t *s32 = (const uint32_t *)(const void *)src;
         uint32_t *d32 = (uint32_t *)(void *)world_shadow;
-        int32_t first = -1, last = -1, y;
-        for (y = 0; y < 400; ++y) {
-            const uint32_t *a = s32 + y * 20, *e = a + 20;
-            uint32_t *b = d32 + y * 20;
-            int diff = changed;
-            for (; a < e; ++a, ++b)
-                if (*a != *b) { *b = *a; diff = 1; }
-            if (diff) { if (first < 0) first = y; last = y; }
+        int32_t first = -1, last = -1;
+        if (changed) {
+            first = 0; last = 399;
+        } else {
+            int32_t lo = world_scan_first(s32, d32, 8000u);
+            if (lo >= 0) {
+                first = lo / 20;
+                last = world_scan_last(s32, d32, 8000u) / 20;
+            }
         }
-        if (first < 0)
+        if (first >= 0)
+            world_copy_longs(d32 + first * 20, s32 + first * 20, (uint32_t)(last - first + 1) * 20u);
+        if (first < 0) {
+            if (world_present_idle < 255u) ++world_present_idle;
             return;
+        }
+        world_present_idle = 0;
         saved_override = kgfx_planar_surface_override;
         saved_pitch = kgfx_planar_surface_pitch;
         kgfx_planar_surface_override = world_surface;
@@ -636,6 +757,14 @@ void world_present(void)
     ++g_world_presents;
 }
 
+
+static int world_boost_ok(void)
+{
+    extern uint32_t kernel_gui_focus_pid(void);
+    extern int kernel_ikbd_raw_pending(void);
+    return world_surface && !world_kill_pending && world_prog_launched() &&
+           kernel_gui_focus_pid() == WORLD_WM_PID && !kernel_ikbd_raw_pending();
+}
 
 /*
  * ---- the world's C: ------------------------------------------------------
@@ -825,6 +954,7 @@ static void world_ikbd_put(uint8_t b)
 {
     world_ikbd_ring[world_ikbd_tail % WORLD_IKBD_RING] = b;
     ++world_ikbd_tail;
+    world_present_idle = 0;
 }
 
 /* World context (its slice / its tick consumer): only reads the ring. */
@@ -1194,7 +1324,7 @@ typedef struct {
     volatile uint32_t magic, seq, done;
     volatile int32_t rc;
     volatile uint32_t agent;
-    uint32_t pad[3];
+    volatile uint32_t pad[3];
     char path[128];
     char tail[128];
 } world_mailbox_t;
@@ -1205,6 +1335,7 @@ static void world_mailbox_init(void)
 {
     world_mailbox_t *mb = WORLD_MAILBOX_T;
     mb->seq = 0; mb->done = 0; mb->rc = 0; mb->agent = 0;
+    mb->pad[0] = 0; mb->pad[1] = 0; mb->pad[2] = 0;
     mb->path[0] = 0; mb->tail[0] = 0; mb->tail[1] = 0;
     mb->magic = WORLD_RUN_MAGIC;
 }
@@ -1244,6 +1375,33 @@ static int world_prog_running(void)
 {
     world_mailbox_t *mb = WORLD_MAILBOX_T;
     return mb->magic == WORLD_RUN_MAGIC && mb->seq != mb->done;
+}
+
+/* The agent has taken the request (pad[0] = seq just before shel_write):
+   only now is the world's screen the program's.  Before that it is the
+   world booting or the agent's idle screen - never shown in a window. */
+static int world_prog_launched(void)
+{
+    world_mailbox_t *mb = WORLD_MAILBOX_T;
+    return world_prog_running() && mb->pad[0] == mb->seq;
+}
+
+/* A request the agent never picked up: the world has no launcher agent
+   (a TOS disk without ATOSRUN.PRG / EMUDESK.INF boots into EmuDesk).
+   Cancel it instead of leaving "a program runs" forever - that kept the
+   window logic waiting and every new double-click was refused. */
+#define WORLD_AGENT_WAIT 1500u			/* ticks of 20 ms (~30 s) after boot / the request */
+static uint32_t world_req_at;
+volatile uint32_t g_world_runs_cancelled;
+static void world_request_timeout(void)
+{
+    world_mailbox_t *mb = WORLD_MAILBOX_T;
+    if (!world_prog_running() || mb->pad[0] == mb->seq || mb->agent == WORLD_RUN_MAGIC)
+        return;
+    if ((uint32_t)(kernel_timer_ticks - world_req_at) < WORLD_AGENT_WAIT)
+        return;
+    mb->done = mb->seq;
+    ++g_world_runs_cancelled;
 }
 
 /*
@@ -1310,6 +1468,12 @@ static void world_kill_try(void)
                              ::: "d0", "memory");	/* movec cacr: clear both caches */
     }
     *(uint32_t *)(uintptr_t)(frame + 2) = WORLD_KILL_STUB;
+    /* Served here: withdraw the AES-side request too.  Left set, it killed
+       the launcher agent at its own appl_init when the AES restarted it (the
+       agent's PC is in the TPA of the then running process), the AES fell
+       back to EmuDesk, "done" never came and the EmuDesk screen was all the
+       world showed from then on. */
+    world_kill_request(0);
     world_kill_pending = 2;			/* no new window until the agent is back */
     ++g_world_kills_done;
 }
@@ -1407,6 +1571,11 @@ int32_t world_request_run(const char *atos_path)
 
     if (!g_world_enabled || !atos_path || !atos_path[0])
         return -1;
+    /* No launcher agent long after the world started: the world cannot run
+       programs (see world_request_timeout); the caller uses the TOS persona. */
+    if (mb->agent != WORLD_RUN_MAGIC &&
+        (uint32_t)(kernel_timer_ticks - world_enabled_at) >= WORLD_AGENT_WAIT)
+        return -1;
     if (mb->seq != mb->done) {			/* one program at a time: */
         extern int kernel_wm_activate_pid(uint32_t pid);
         ++g_world_run_refused;			/* show the one that runs */
@@ -1438,6 +1607,7 @@ int32_t world_request_run(const char *atos_path)
     mb->tail[0] = 0; mb->tail[1] = 0;
     mb->pad[1] = 0;
     world_kill_pending = 0;
+    world_req_at = kernel_timer_ticks;
     ++mb->seq;
     ++g_world_runs;
     if (world_surface) {			/* bring the TOS window forward */

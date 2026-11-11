@@ -8,7 +8,8 @@ Konfiguracje:
   tf536        Mega ST + TF536 64 MB TT-RAM, dysk IDE,  BIOS ATOS w ROM
   pak3         Mega ST + PAK68/3 16 MB TT-RAM, dysk ACSI, BIOS ATOS w ROM
   pak3-emutos  jak pak3, ale w ROM EmuTOS: start przez \AUTO\ATOSBOOT.PRG
-Kroki w kazdej: pulpit -> folder GAMES -> FASTER (tryb ST) -> ESC ESC, Y
+Kroki w kazdej: pulpit (w tle HWTEST.TOS w oknie swiata TOS przez
+\\SYSTEM\\WORLD.RUN na kopii obrazu) -> folder GAMES -> FASTER (tryb ST) -> ESC ESC, Y
 (powrot bez resetu) -> DESK > SHUT DOWN (CPU zatrzymany).  Wynik: PASS/FAIL
 na krok, zrzuty w <katalog>/logs/smoke-<konfiguracja>-*.png, podsumowanie
 w logs/SMOKE.TXT.  Obraz testowany jest na KOPII (APFS clone), oryginal
@@ -40,6 +41,12 @@ def run_config(name, cf):
     img = "/tmp/smoke-%s.img" % name
     if os.path.exists(img): os.unlink(img)
     subprocess.run(["cp", "-c", IMG, img], check=True)          # APFS clone
+    # \SYSTEM\WORLD.RUN: the kernel "double-clicks" \TOS\HWTEST\HWTEST.TOS
+    # as soon as the TOS world's launcher agent listens (world_test_autorun).
+    wr = "/tmp/smoke-worldrun"; os.makedirs(wr, exist_ok=True)
+    with open(os.path.join(wr, "WORLD.RUN"), "wb") as f: f.write(b"\\TOS\\HWTEST\\HWTEST.TOS\r\n")
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools/install_tree.py"), img, "\\SYSTEM", wr],
+                   check=True, stdout=subprocess.DEVNULL)
     fifo = "/tmp/smoke.fifo"; out = "/tmp/smoke-%s.out" % name
     if os.path.exists(fifo): os.unlink(fifo)
     args = ["-c", H + "/hatari.cfg", "--machine", "megast", "--cpulevel", "3", "--cpuclock", "32",
@@ -74,14 +81,14 @@ def run_config(name, cf):
         c("hatari-debug echo %s" % tag, 0.1); c("hatari-debug m $%x %d" % (sym[symname], n), 0.6)
         lo.flush(); time.sleep(0.3)
         txt = open(out, errors="replace").read()
-        m = re.search(tag + r".*?\n.*?%08X:\s+((?:[0-9A-F]{2} ?){4})" % sym[symname], txt, re.S)
+        m = re.search(tag + r".*?\n.*?%08X:\s+((?:[0-9A-Fa-f]{2} ?){4})" % sym[symname], txt, re.S)
         return int(m.group(1).replace(" ", ""), 16) if m else None
     def mem_at(addr):
         marks[0] += 1; tag = "MEMA%d" % marks[0]
         c("hatari-debug echo %s" % tag, 0.1); c("hatari-debug m $%x 4" % addr, 0.6)
         lo.flush(); time.sleep(0.3)
         txt = open(out, errors="replace").read()
-        m = re.search(tag + r".*?\n.*?%08X:\s+((?:[0-9A-F]{2} ?){4})" % addr, txt, re.S)
+        m = re.search(tag + r".*?\n.*?%08X:\s+((?:[0-9A-Fa-f]{2} ?){4})" % addr, txt, re.S)
         return int(m.group(1).replace(" ", ""), 16) if m else None
     def regs():
         marks[0] += 1; tag = "REGQ%d" % marks[0]
@@ -100,6 +107,13 @@ def run_config(name, cf):
     modes = re.findall(r"VOFA-MODE: w=(\d+) h=(\d+) stride=\d+ bpp=(\d+)", open(out, errors="replace").read())
     last = modes[-1] if modes else ("?", "?", "?")
     check("pulpit w kolorze (DESKTOP.CFG RES)", last[2] == "8", "karta %sx%s %s bpp" % last)
+    # TOS program in the window: HWTEST ran to the end ('HWOK'), the agent
+    # reported it (done == seq) and the window closed again by itself.
+    host = 0x01BE0000 if cf["ttram"] == 16 else 0x03F00000
+    wseq, wdone, hw = mem_at(host + 0x604), mem_at(host + 0x608), mem_at(host + 0x700)
+    ended = mem("g_world_window_ended") if "g_world_window_ended" in sym else None
+    check("TOS w oknie: HWTEST", wseq == 1 and wdone == 1 and hw == 0x48574F4B and ended == 1,
+          "seq=%s done=%s r0=%s okno zamkniete=%s" % (wseq, wdone, "%x" % hw if hw is not None else "?", ended))
     dbl(551, 118); time.sleep(3); shot("2-games")         # desktop icon GAMES (column 5, row 1)
     dbl(300, 145); time.sleep(2); shot("3-faster-dir")    # FASTER folder
     dbl(300, 163); time.sleep(22); shot("4-faster-gra")   # LEMANS.PRG -> exclusive ST mode
