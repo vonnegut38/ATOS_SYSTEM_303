@@ -55,6 +55,9 @@ static void kgfx_fill_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint8_t c
     for (j = 0; j < h; ++j) for (i = 0; i < w; ++i)
         fb[(y + j) * FB_W + (x + i)] = color;
 }
+/* mono surfaces only (the test surface is chunky) */
+static void kgfx_emutos_background(int32_t x, int32_t y, int32_t w, int32_t h)
+{ (void)x; (void)y; (void)w; (void)h; }
 '''
 
 # Tapeta-obraz (wzor 5) i licznik debugowy kafelka - wzor 4 ich nie uzywa.

@@ -111,6 +111,14 @@ static char fb_path[64],fb_title[24];
 static dir_ent_t *fb_all;      /* whole directory, sorted in place */
 static unsigned fb_total,fb_count,fb_page;
 static int fb_sel;
+/* EmuDesk-style FILE/VIEW/OPTIONS functions (MENU.CFG builtins *A *Z *I and
+   FILEOPS MASK/QUERY/INSTAPP/PREFS).  A marked item has padding[0] = 1. */
+static unsigned fb_marks;           /* items marked by SELECT ALL / Shift+click */
+static uint8_t kb_shift;            /* a Shift key is down (KKEY make/break) */
+static char fb_mask[14];            /* \SYSTEM\FILEMASK.CFG, "" = all files */
+static uint32_t dbl_ticks=12000u;   /* PREFS.CFG DCLICK=1..3 */
+static void prefs_load(void);
+static void fb_goto(void);
 
 /* ---- Trash window (handle 3): items parked by kfat_trash_path() ------------
    One item per bucket: \TRASH\Txxxxxxx\<name>.  The app lists \TRASH, reads the
@@ -436,14 +444,15 @@ static void paint_run(void)
    %s = the file selected in the file window, %d = that window's folder.
    No MENU.CFG: the old FILE/OPTIONS menus (mn_default). */
 #define MN_MENUS 5u
-#define MN_ITEMS 16u
-typedef struct {char label[22];char act[42];} mn_item_t;
+#define MN_ITEMS 20u
+typedef struct {char label[24];char act[42];} mn_item_t;
 typedef struct {char title[12];uint8_t count;int16_t x;uint16_t w;mn_item_t item[MN_ITEMS];} mn_menu_t;
 static mn_menu_t *mn;
 static uint8_t mn_count;
 static const char mn_default[]="[FILE]\nOPEN TERMINAL=*T\nRUN...=*R\nSAVE DESKTOP=*S\nCLOSE=*Q\n"
     "[OPTIONS]\nSETTINGS=\\SYSTEM\\APP\\SETTINGS.APP\nTHEMES=\\SYSTEM\\APP\\SETTINGS.APP THEMES\n";
 static char *read_all(const char *path);
+static char *cfg_buffer(void);
 static void mn_load(void)
 {
     const char *src;unsigned i=0,len,k;int16_t x=8;
@@ -472,7 +481,7 @@ static void mn_load(void)
          if(m->count>=MN_ITEMS)continue;
          it=&m->item[m->count++];
          for(eq=0;eq<l&&line[eq]!='=';++eq){}
-         for(k=0;k<eq&&k<21u;++k)it->label[k]=line[k];
+         for(k=0;k<eq&&k<23u;++k)it->label[k]=line[k];
          it->label[k]=0;
          it->act[0]=0;
          if(eq<l){for(k=0;eq+1u+k<l&&k<41u;++k)it->act[k]=line[eq+1u+k];it->act[k]=0;}
@@ -742,6 +751,9 @@ static void fb_page_calc(void);
 static int fb_load(const char *path);
 static void fb_browser_open(void);
 static void tr_open_it(void);
+static void icp_open_it(int icon,int file_row);
+static void fb_size_to_fit(void);
+static unsigned slen_d(const char *s){unsigned k=0;while(s[k])++k;return k;}
 /* Desktop builtins named in MENU.CFG as "*X". */
 static void mn_builtin(char c)
 {
@@ -755,7 +767,20 @@ static void mn_builtin(char c)
     case 'O':if(fb_open&&fb_sel>0)fb_activate(fb_sel);else show_notice("SELECT A FILE");break;
     case 'W':if(fb_open){fb_open=0;(void)gfx(GFX_WINDOW,0u,0u,FBW);}break;
     case 'F':if(fb_open){(void)fb_load(fb_path);fb_paint();}break;     /* refresh */
-    case '0':case '1':case '2':                                        /* sort */
+    case 'A':                                                          /* SELECT ALL ITEMS */
+        if(fb_open&&fb_total){unsigned k;char v[24];
+            for(k=0;k<fb_total;++k)fb_all[k].padding[0]=1;
+            fb_marks=fb_total;fb_paint();
+            number(v,fb_marks);copytext(v+slen_d(v)," ITEMS SELECTED",sizeof v-slen_d(v));show_notice(v);}
+        else show_notice("OPEN A FOLDER FIRST");
+        break;
+    case 'Z':if(fb_open)fb_size_to_fit();break;                        /* SIZE TO FIT */
+    case 'I':                                                          /* INSTALL ICON */
+        if(fb_open&&fb_sel>0)icp_open_it(-1,fb_sel);
+        else if(sel_icon>=0)icp_open_it(sel_icon,-1);
+        else show_notice("SELECT A FILE OR AN ICON");
+        break;
+    case '0':case '1':case '2':case '3':                               /* sort */
         fb_sort=(uint8_t)(c-'0');
         if(fb_open){fb_sort_all();fb_page_calc();fb_paint();}
         break;
@@ -774,7 +799,22 @@ static void menu_activate(unsigned item)
         gui_spawn_t sp;unsigned i=0,j=0;char sel[64];
         zero(&sp,sizeof(sp));
         sel[0]=0;
-        if(fb_open&&fb_sel>0)fb_full_path(sel,fb_sel);
+        if(fb_open&&fb_marks){
+            /* several items: their paths go to a list file, FILEOPS reads it */
+            char *l=cfg_buffer();
+            unsigned k,o=0,d,e;
+            if(l){
+                for(k=0;k<fb_total&&o+70u<2000u;++k){
+                    if(!fb_all[k].padding[0])continue;
+                    for(d=0;fb_path[d]&&d<60u;++d)l[o++]=fb_path[d];
+                    if(d&&fb_path[d-1]!='\\')l[o++]='\\';
+                    for(e=0;e<12u&&fb_all[k].name[e];++e)l[o++]=fb_all[k].name[e];
+                    l[o++]='\r';l[o++]='\n';
+                }
+                (void)gui_call(ATOS_CALL_SAVE,o,0,(void *)"\\SYSTEM\\SELECT.LST",l);
+                copytext(sel,"@\\SYSTEM\\SELECT.LST",sizeof sel);
+            }
+        }else if(fb_open&&fb_sel>0)fb_full_path(sel,fb_sel);
         while(act[i]&&act[i]!=' '&&i+1u<sizeof(sp.path)){sp.path[i]=act[i];++i;}
         sp.path[i]=0;
         if(act[i]==' ')++i;
@@ -906,7 +946,7 @@ static void fb_add_row(unsigned i,int16_t y,int16_t ox,int clear)
 {
     char row[34],date[18];
     const dir_ent_t *e=&fb_all[fb_scrollmode?i:(fb_page*FB_ROWS+i)];
-    int sel=((int)(i+1)==fb_sel);
+    int sel=((int)(i+1)==fb_sel)||e->padding[0];
     fb_row(row,e);
     fb_date(date,e->datetime);
     if(sel||clear)add(GUI_FILL,(int16_t)(4+ox),y,(uint16_t)(fb_ww-8-ox),FB_ROW_H-2,sel?0:1,0);
@@ -982,6 +1022,11 @@ static void fb_paint(void)
     add(GUI_BEVEL,(int16_t)(4+ox),2,(uint16_t)(fb_ww-10-ox),18,0,0);
     list[n-1u].reserved=1;
     add(GUI_TEXT,(int16_t)(8+ox),3,0,0,0,fb_path);
+    if(fb_mask[0]){                    /* an active file mask is always visible */
+        char mk[18];unsigned k=0,j;
+        mk[k++]='[';for(j=0;fb_mask[j]&&k<15u;++j)mk[k++]=fb_mask[j];mk[k++]=']';mk[k]=0;
+        add(GUI_TEXT,(int16_t)(fb_ww-16-(int)k*8),3,0,0,0,mk);
+    }
     /* Sort bar, right under the title bar. */
     for(i=0;i<3u;++i){
         const char *lbl=(i==0u)?"NAME":(i==1u)?"DATE":"TYPE";
@@ -1120,6 +1165,24 @@ static int fb_ci(const char *a,const char *b)
         if(!ca)return 0;
     }
 }
+/* Case-insensitive name match with * and ? (the file mask). */
+static int wild(const char *p,const char *n)
+{
+    for(;*p;++p,++n){
+        char a=*p,b=*n;
+        if(a=='*'){
+            while(p[1]=='*')++p;
+            if(!p[1])return 1;
+            for(;*n;++n)if(wild(p+1,n))return 1;
+            return 0;
+        }
+        if(!b)return 0;
+        if(a>='a'&&a<='z')a=(char)(a-32);
+        if(b>='a'&&b<='z')b=(char)(b-32);
+        if(a!='?'&&a!=b)return 0;
+    }
+    return !*n;
+}
 static const char *fb_ext(const char *n)
 {const char *e=0;unsigned i;for(i=0;n[i];++i)if(n[i]=='.')e=&n[i+1];return e?e:"";}
 static int fb_cmp(const dir_ent_t *a,const dir_ent_t *b)
@@ -1128,6 +1191,8 @@ static int fb_cmp(const dir_ent_t *a,const dir_ent_t *b)
     if(da!=db)return da?-1:1;                 /* directories first */
     if(fb_sort==1u){                          /* date: newest first */
         if(a->datetime!=b->datetime)return a->datetime>b->datetime?-1:1;
+    }else if(fb_sort==3u){                    /* size: largest first */
+        if(a->size!=b->size)return a->size>b->size?-1:1;
     }else if(fb_sort==2u){                    /* extension, then name */
         int c=fb_ci(fb_ext(a->name),fb_ext(b->name));
         if(c)return c;
@@ -1175,6 +1240,20 @@ static int fb_load(const char *path)
         if((uint32_t)r<want)break;
     }
     fb_total=got;
+    {   /* the file mask: folders always stay, files must match */
+        char *m=read_all("\\SYSTEM\\FILEMASK.CFG");unsigned k=0,o=0;
+        if(m)for(;m[k]&&m[k]!='\r'&&m[k]!='\n'&&k<13u;++k)fb_mask[k]=m[k];
+        fb_mask[k]=0;
+        if(k==3u&&fb_mask[0]=='*'&&fb_mask[1]=='.'&&fb_mask[2]=='*')fb_mask[0]=0;
+        for(i=0;i<fb_total;++i){
+            fb_all[i].padding[0]=0;
+            if(fb_mask[0]&&!fb_is_dir(&fb_all[i])&&!wild(fb_mask,fb_all[i].name))continue;
+            if(o!=i)fb_copy_ent(&fb_all[o],&fb_all[i]);
+            ++o;
+        }
+        fb_total=o;
+    }
+    fb_marks=0;
     fb_sort_all();
     fb_page_calc();
     return fb_total!=0u;
@@ -1269,6 +1348,46 @@ static void fb_open_at(const char *path,const char *title)
     fb_open=1;
     fb_paint();
 }
+/* SIZE TO FIT: the file window just big enough for its list (and the
+   columns), within the screen. */
+static void fb_size_to_fit(void)
+{
+    uint32_t rows=(uint32_t)fb_count+1u+(fb_more?1u:0u);
+    uint32_t h=16u+64u+rows*(uint32_t)FB_ROW_H+6u,w=416u+(fb_browser?(uint32_t)SIDE_W:0u);
+    uint32_t mh=(uint32_t)SCRH>(uint32_t)fb_wy+40u?(uint32_t)SCRH-(uint32_t)fb_wy-40u:120u;
+    if(h>mh)h=mh;
+    if(h<140u)h=140u;
+    if(w+(uint32_t)fb_wx>(uint32_t)SCRW)w=(uint32_t)SCRW-(uint32_t)fb_wx;
+    fb_ww=(uint16_t)w;fb_wh=(uint16_t)h;
+    (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,((uint32_t)fb_ww<<16)|fb_wh,FBW);
+    fb_decl_w=fb_ww;fb_decl_h=fb_wh;fb_side_painted=-2;
+    fb_paint();
+}
+/* \SYSTEM\PREFS.CFG (FILEOPS PREFS): the double-click speed. */
+static void prefs_load(void)
+{
+    char *b=read_all("\\SYSTEM\\PREFS.CFG");unsigned i;
+    if(!b)return;
+    for(i=0;b[i];++i)
+        if((!i||b[i-1]=='\n')&&b[i]=='D'&&b[i+1]=='C'&&b[i+6]=='='&&b[i+7]>='1'&&b[i+7]<='3')
+            dbl_ticks=b[i+7]=='1'?18000u:b[i+7]=='3'?6000u:12000u;
+}
+/* SEARCH found something: \SYSTEM\GOTO.TXT holds its full path - open its
+   folder in the file window and select it. */
+static void fb_goto(void)
+{
+    char *b=read_all("\\SYSTEM\\GOTO.TXT"),dir[64],name[14];unsigned i,cut=0,k;
+    if(!b||b[0]!='\\')return;
+    for(i=0;b[i]&&b[i]!='\r'&&b[i]!='\n'&&i<63u;++i){dir[i]=b[i];if(b[i]=='\\')cut=i;}
+    dir[i]=0;
+    for(k=0;k<13u&&dir[cut+1u+k];++k)name[k]=dir[cut+1u+k];
+    name[k]=0;
+    dir[cut?cut:1u]=0;
+    fb_open_at(dir,dir);
+    for(i=0;i<fb_total;++i)if(!fb_ci(fb_all[i].name,name)){
+        if(!fb_scrollmode){fb_page=i/FB_ROWS;fb_page_calc();}
+        fb_sel=(int)(fb_scrollmode?i:i%FB_ROWS)+1;fb_paint();break;}
+}
 /* ---- Explorer activation: single click selects, double click opens -------- */
 #define DBL_TICKS 12000u    /* ~0.98 s at 12288 hires counts/s (forgiving) */
 static uint32_t fb_click_tick;
@@ -1280,7 +1399,7 @@ static int fb_double(int row,uint32_t ev)
        from when the busy loop got round to them: a slow repaint between the
        two clicks used to push the second one past DBL_TICKS. */
     uint32_t now=ev?ev:(uint32_t)hires();
-    int dbl=(fb_click_row==row)&&((uint32_t)(now-fb_click_tick)<DBL_TICKS);
+    int dbl=(fb_click_row==row)&&((uint32_t)(now-fb_click_tick)<dbl_ticks);
     fb_click_row=row;fb_click_tick=now;
     return dbl;
 }
@@ -1825,6 +1944,11 @@ static uint32_t cfg_len(const char *s){uint32_t n=0u;while(s&&s[n])++n;return n;
    run TOSCOL" report.  Loop until EOF, always NUL terminate, >=0 = bytes read. */
 #define CFG_BUF_BYTES 2048u
 static char *cfg_buf;                  /* heap: shared by the config readers */
+static char *cfg_buffer(void)
+{
+    if(!cfg_buf)cfg_buf=(char *)(uintptr_t)(uint32_t)gui_call(16,CFG_BUF_BYTES,1u,0,0);
+    return cfg_buf;
+}
 static char *read_all(const char *path)      /* NULL when the file/heap is missing */
 {
     uint32_t capacity=CFG_BUF_BYTES;
@@ -2035,7 +2159,7 @@ static void icp_click(int mx,int my)
                 uint32_t now=(uint32_t)hires();
                 /* A second click on the same icon IS the save: pick and commit in
                    one gesture instead of hunting for the button. */
-                if(icp_dbl_id==(int)id&&(uint32_t)(now-icp_dbl_tick)<DBL_TICKS){
+                if(icp_dbl_id==(int)id&&(uint32_t)(now-icp_dbl_tick)<dbl_ticks){
                     icp_sel=(int)id;icp_assign(id);icp_close();return;
                 }
                 icp_dbl_id=(int)id;icp_dbl_tick=now;
@@ -2658,7 +2782,7 @@ int app_main(void)
     icons=(icon_t *)(uintptr_t)(uint32_t)gui_call(16,ICON_MAX*(uint32_t)sizeof(*icons),1u,0,0);
     if(!launch||!icons)return 1;
     launch_load();                   /* \SYSTEM\LAUNCH.CFG, or the built-in list */
-    mn_load();                       /* \SYSTEM\MENU.CFG: DESK FILE VIEW OPTIONS */
+    mn_load();prefs_load();                       /* \SYSTEM\MENU.CFG: DESK FILE VIEW OPTIONS */
     (void)gui_call(39,0,0,(void *)"SYSTEM.DESK",0);   /* FILEOPS -> refresh */
     theme_sync();                    /* kernel owns the themes: learn count/current */
     /* Rozmiar ikon i gestosc siatki trzyma JADRO (wybiera je SETTINGS): opcode 49
@@ -2856,10 +2980,12 @@ int app_main(void)
            killed every click and key on the desktop. */
         if(!m.v[0])continue;
         /* FILEOPS (rename, copy, delete ...) asks for a fresh file window. */
-        if(m.v[0]==0x46524546u){if(fb_open){(void)fb_load(fb_path);fb_paint();}continue;}
+        if(m.v[0]==0x46524546u){prefs_load();if(fb_open){(void)fb_load(fb_path);fb_paint();}continue;}
+        if(m.v[0]==0x46474f54u){fb_goto();continue;}        /* 'FGOT': SEARCH opened a hit */
         if(m.sender!=0u&&m.sender!=(uint32_t)gui_pid)continue;
         if(m.v[0]==KKEY){
             uint32_t type=(m.v[1]>>24)&0xffu,scan=m.v[1]&0x7fu,ch=m.v[2];
+            if(scan==0x2au||scan==0x36u){kb_shift=(uint8_t)(type==1u);continue;}   /* Shift */
             if(type!=1u)continue;                       /* make only */
             if(run_mode){
                 if(scan==0x1cu||ch==0x0du)spawn_run();
@@ -3067,7 +3193,13 @@ int app_main(void)
                     }
                 }else{
                     int row=fb_row_at(my);
-                    if(row>=0&&row<=(int)fb_count+1){
+                    if(kb_shift&&row>=1&&row<=(int)fb_count){       /* Shift+click: mark/unmark */
+                        dir_ent_t *e=&fb_all[fb_scrollmode?(unsigned)(row-1):fb_page*FB_ROWS+(unsigned)(row-1)];
+                        e->padding[0]=(uint8_t)!e->padding[0];
+                        if(e->padding[0])++fb_marks;else if(fb_marks)--fb_marks;
+                        fb_paint_sel(row,row);
+                    }else if(row>=0&&row<=(int)fb_count+1){
+                        if(fb_marks){unsigned k;for(k=0;k<fb_total;++k)fb_all[k].padding[0]=0;fb_marks=0;fb_paint();}
                         if(fb_double(row,ev_tick))fb_activate(row);   /* double click opens */
                         else if(row!=fb_sel){int o=fb_sel;fb_sel=row;
                             if(row<=(int)fb_count)fb_paint_sel(o,row);else fb_paint();}
@@ -3109,7 +3241,7 @@ int app_main(void)
                     /* Release without moving = click: one click selects the
                        icon, a second click on the same icon launches it. */
                     uint32_t now=ev_tick?ev_tick:(uint32_t)hires();
-                    int dbl=(dbl_icon==drag_icon)&&((uint32_t)(now-dbl_tick)<DBL_TICKS);
+                    int dbl=(dbl_icon==drag_icon)&&((uint32_t)(now-dbl_tick)<dbl_ticks);
                     int o=sel_icon;
                     if(dbl){icon_activate(drag_icon);dbl_icon=-1;}
                     else{dbl_icon=drag_icon;dbl_tick=now;}

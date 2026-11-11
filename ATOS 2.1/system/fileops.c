@@ -12,6 +12,12 @@
  *   DELETE <path>         move to the trash, after a confirmation
  *   FORMAT <A|B>          format a floppy (ATOS_CALL_FLOPPY_FORMAT)
  *   TOSCFG <path>         switches of TOS.CFG in the program's folder
+ *   MASK <folder>         file mask of the file window (\SYSTEM\FILEMASK.CFG)
+ *   QUERY <folder>        (SEARCH) find files by name below a folder, open the hit
+ *   INSTAPP <program>     a document type (extension) opens with this program
+ *   PREFS                 desktop preferences (\SYSTEM\PREFS.CFG)
+ * COPY, CUT and DELETE also take "@\SYSTEM\SELECT.LST": the items the
+ * desktop marked with SELECT ALL / Shift+click, one path per line.
  *
  * After a change it asks the desktop (service SYSTEM.DESK, message 'FREF')
  * to re-read its file window.
@@ -92,6 +98,77 @@ static void desktop_refresh(void)
 {
     int32_t pid=lookup("SYSTEM.DESK");
     if(pid>0)(void)send((uint32_t)pid,FREF,0,0,0);
+}
+/* Whole small file into buf (NUL-terminated); returns the length, 0 if none. */
+static unsigned read_file(const char *path,char *buf,unsigned cap)
+{
+    int32_t fd,r=0;
+    buf[0]=0;
+    fd=gui_call(ATOS_CALL_OPEN,0,0,(void *)path,0);
+    if(fd<0)return 0;
+    r=gui_call(ATOS_CALL_READ,(uint32_t)fd,cap-1u,buf,0);
+    (void)gui_call(ATOS_CALL_CLOSE,(uint32_t)fd,0,0,0);
+    if(r<0)r=0;
+    buf[r]=0;return (unsigned)r;
+}
+/* The items of an operation: arg itself, or the list file named "@path". */
+static char items[1600];
+static unsigned item_count;
+static void items_load(void)
+{
+    unsigned i,k=0;
+    if(arg[0]=='@')(void)read_file(arg+1,items,sizeof items);
+    else{sput(items,arg,"\n",sizeof items);}
+    for(i=0;items[i];++i)if(items[i]=='\r')items[i]='\n';
+    item_count=0;
+    for(i=0;items[i];){
+        while(items[i]=='\n')++i;
+        if(!items[i])break;
+        ++item_count;
+        while(items[i]&&items[i]!='\n')++i;
+    }
+    (void)k;
+}
+/* Next item path from *pos (items[]), copied into out; 0 when done. */
+static int item_next(unsigned *pos,char *out,unsigned cap)
+{
+    unsigned i=*pos,k=0;
+    while(items[i]=='\n')++i;
+    if(!items[i])return 0;
+    while(items[i]&&items[i]!='\n'){if(k+1u<cap)out[k++]=items[i];++i;}
+    out[k]=0;*pos=i;return 1;
+}
+/* \SYSTEM\PREFS.CFG: CONFIRMDEL=0 / CONFIRMCOPY=0 switch the questions off,
+   DCLICK=1..3 is the double-click speed (read by the desktop). */
+static uint8_t pref_confirm_del=1,pref_confirm_copy=1,pref_dclick=2;
+static int starts(const char *a,const char *k){while(*k){if(*a++!=*k++)return 0;}return 1;}
+static void prefs_load(void)
+{
+    char b[160];unsigned n2=read_file("\\SYSTEM\\PREFS.CFG",b,sizeof b),i;
+    for(i=0;i<n2;++i){
+        if(i&&b[i-1]!='\n')continue;
+        if(starts(b+i,"CONFIRMDEL="))pref_confirm_del=(uint8_t)(b[i+11]!='0');
+        if(starts(b+i,"CONFIRMCOPY="))pref_confirm_copy=(uint8_t)(b[i+12]!='0');
+        if(starts(b+i,"DCLICK=")&&b[i+7]>='1'&&b[i+7]<='3')pref_dclick=(uint8_t)(b[i+7]-'0');
+    }
+}
+/* Case-insensitive file-name match with * and ? (also used for the mask). */
+static int wild(const char *p,const char *n)
+{
+    for(;*p;++p,++n){
+        char a=*p,b=*n;
+        if(a=='*'){
+            while(p[1]=='*')++p;
+            if(!p[1])return 1;
+            for(;*n;++n)if(wild(p+1,n))return 1;
+            return 0;
+        }
+        if(!b)return 0;
+        if(a>='a'&&a<='z')a=(char)(a-32);
+        if(b>='a'&&b<='z')b=(char)(b-32);
+        if(a!='?'&&a!=b)return 0;
+    }
+    return !*n;
 }
 
 /* ---- window / IPC (same contract as SETTINGS) ------------------------------- */
@@ -237,9 +314,16 @@ static void do_rename(void)
 }
 static void do_delete(void)
 {
-    int32_t r=gui_call(ATOS_CALL_TRASH,0,0,arg,0);
-    if(r<0){say_rc(2,"DELETE FAILED rc=",r);dialog(title,0,"CLOSE",0);return;}
-    desktop_refresh();done("MOVED TO THE TRASH");
+    char p[64];unsigned pos=0,ok=0;int32_t r=0;
+    while(item_next(&pos,p,sizeof p)){
+        r=gui_call(ATOS_CALL_TRASH,0,0,p,0);
+        if(r<0){say(1,p,0);say_rc(2,"DELETE FAILED rc=",r);break;}
+        ++ok;
+    }
+    if(ok)desktop_refresh();
+    if(r<0){dialog(title,0,"CLOSE",0);return;}
+    if(item_count>1u){char v[12];unum(v,ok);say(1,v," ITEMS");}
+    done("MOVED TO THE TRASH");
 }
 /* recursive copy (folders included), depth-limited by the 64-byte paths */
 static int32_t copy_tree(const char *src,const char *dst,unsigned depth)
@@ -268,26 +352,31 @@ static int32_t copy_tree(const char *src,const char *dst,unsigned depth)
 }
 static void op_clip(int cut)
 {
-    char b[66];int32_t r;
+    static char b[1604];int32_t r;
     if(!arg[0]){say(0,"SELECT A FILE IN A FILE WINDOW FIRST",0);dialog(cut?"CUT":"COPY",0,"CLOSE",0);return;}
-    b[0]=cut?'M':'C';b[1]=0;scat(b,arg,sizeof b);
+    items_load();
+    b[0]=cut?'M':'C';b[1]=0;scat(b,items,sizeof b);
     r=gui_call(ATOS_CALL_SAVE,slen(b),0,(void *)"\\SYSTEM\\CLIP.TXT",b);
     if(r<0){say_rc(0,"CLIPBOARD FAILED rc=",r);dialog(cut?"CUT":"COPY",0,"CLOSE",0);return;}
-    say(0,cut?"READY TO MOVE:":"READY TO COPY:",0);say(1,arg,0);
+    say(0,cut?"READY TO MOVE:":"READY TO COPY:",0);
+    if(item_count>1u){char v[12];unum(v,item_count);say(1,v," ITEMS");}else say(1,arg,0);
     say(3,"OPEN THE TARGET FOLDER, THEN FILE > PASTE",0);
     dialog(cut?"CUT":"COPY",0,"CLOSE",0);
 }
-static char clip[66];
+static char clip[1604];
 static int paste_go;    /* PASTEGO: close by itself after a successful paste */
 static void do_paste(void)
 {
-    char dst[64];int32_t r;
-    join(dst,arg,base_of(clip+1),sizeof dst);
+    char dst[64],src[64];int32_t r=0;unsigned pos=0;
+    copytext(items,clip+1,sizeof items);
     say(3,clip[0]=='M'?"MOVING...":"COPYING...",0);paint();
-    if(clip[0]=='M')r=gui_call(ATOS_CALL_MOVE,0,0,clip+1,dst);
-    else r=copy_tree(clip+1,dst,0);
-    if(r==-3){say(3,"ALREADY EXISTS THERE: ",base_of(clip+1));dialog(title,0,"CLOSE",0);return;}
-    if(r<0){say_rc(3,"FAILED rc=",r);dialog(title,0,"CLOSE",0);return;}
+    while(item_next(&pos,src,sizeof src)){
+        join(dst,arg,base_of(src),sizeof dst);
+        if(clip[0]=='M')r=gui_call(ATOS_CALL_MOVE,0,0,src,dst);
+        else r=copy_tree(src,dst,0);
+        if(r==-3){say(3,"ALREADY EXISTS THERE: ",base_of(src));desktop_refresh();dialog(title,0,"CLOSE",0);return;}
+        if(r<0){say(1,src,0);say_rc(3,"FAILED rc=",r);desktop_refresh();dialog(title,0,"CLOSE",0);return;}
+    }
     if(clip[0]=='M')(void)gui_call(ATOS_CALL_SAVE,0,0,(void *)"\\SYSTEM\\CLIP.TXT",(void *)"");
     desktop_refresh();
     if(paste_go){quit=1;return;}
@@ -302,9 +391,13 @@ static void op_paste(void)
         if(fd>=0){r=gui_call(ATOS_CALL_READ,(uint32_t)fd,size,clip,0);(void)gui_call(ATOS_CALL_CLOSE,(uint32_t)fd,0,0,0);}
         clip[r>0?r:0]=0;
     }
+    copytext(items,clip[0]?clip+1:"",sizeof items);
     if(!clip[0]||(clip[0]!='C'&&clip[0]!='M')){say(0,"NOTHING TO PASTE - USE FILE > COPY",0);dialog("PASTE",0,"CLOSE",0);return;}
-    say(0,clip[0]=='M'?"MOVE:":"COPY:",0);say(1,clip+1,0);
+    say(0,clip[0]=='M'?"MOVE:":"COPY:",0);
+    {char p1[64];unsigned pos=0,cnt=0;while(item_next(&pos,p1,sizeof p1)){if(!cnt)say(1,p1,0);++cnt;}
+     if(cnt>1u){char v[12];unum(v,cnt);say(1,v," ITEMS");}}
     say(2,"INTO: ",arg);
+    if(!pref_confirm_copy&&cmd[5]!='G'){dialog("PASTE",0,0,0);do_paste();return;}
     if(cmd[5]=='G'){paste_go=1;dialog("PASTE",0,0,0);do_paste();return;}   /* PASTEGO: context menu, no question */
     dialog("PASTE",clip[0]=='M'?"MOVE":"COPY","CANCEL",do_paste);
 }
@@ -428,6 +521,9 @@ static const char cfg_val[CFG_N][13]={"FULLSCREEN=1","WRITE=1","MACHINE=STE","TT
 static const char cfg_txt[CFG_N][24]={"FULL SCREEN (ST MODE)","MAY WRITE TO ITS FOLDER","STE (NOT ST)","LOAD INTO FAST TT-RAM"};
 static char cfg_path[72],cfg_keep[200];
 static uint8_t cfg_on[CFG_N],cfg_mode;
+static void (*toggle_fn)(unsigned);      /* lines 1..toggle_n: click or key 1-n */
+static unsigned toggle_n,search_mode;
+static void search_page(void);
 static int cfg_starts(const char *l,const char *k){while(*k){if(*l!=*k)return 0;++l;++k;}return 1;}
 static void cfg_lines(void)
 {
@@ -441,7 +537,7 @@ static void do_cfg_save(void)
     sput(out,"; TOS.CFG - ATOS TOS SETTINGS\r\n",cfg_keep,sizeof out);
     for(i=0;i<CFG_N;++i)if(cfg_on[i]){scat(out,cfg_val[i],sizeof out);scat(out,"\r\n",sizeof out);}
     r=gui_call(ATOS_CALL_SAVE,slen(out),0,(void *)cfg_path,out);
-    cfg_mode=0;
+    cfg_mode=0;toggle_fn=0;
     done(r<0?"COULD NOT SAVE TOS.CFG":"SAVED - APPLIES AT THE NEXT START");
 }
 static void op_toscfg(void)
@@ -467,8 +563,180 @@ static void op_toscfg(void)
     }
     say(0,"FOLDER: ",dir);
     cfg_lines();
-    cfg_mode=1;
+    cfg_mode=1;toggle_fn=cfg_toggle;toggle_n=CFG_N;
     dialog("TOS SETTINGS","SAVE","CANCEL",do_cfg_save);
+}
+
+/* SET FILE MASK: which files the file window lists (folders always). */
+static void do_mask(void)
+{
+    char b[20];int32_t r;
+    upcase(input);
+    if(!input[0])copytext(input,"*.*",sizeof input);
+    sput(b,input,"\r\n",sizeof b);
+    r=gui_call(ATOS_CALL_SAVE,slen(b),0,(void *)"\\SYSTEM\\FILEMASK.CFG",b);
+    if(r<0){say_rc(2,"SAVE FAILED rc=",r);return;}
+    desktop_refresh();
+    done(input[0]=='*'&&input[1]=='.'&&input[2]=='*'&&!input[3]?"ALL FILES ARE SHOWN":"MASK SET");
+}
+static void op_mask(void)
+{
+    char b[20];unsigned k;
+    (void)read_file("\\SYSTEM\\FILEMASK.CFG",b,sizeof b);
+    for(k=0;b[k]&&b[k]!='\r'&&b[k]!='\n'&&k<12u;++k)input[k]=b[k];
+    input[k]=0;if(!k)copytext(input,"*.*",sizeof input);
+    input_len=slen(input);has_input=1;
+    say(0,"SHOW ONLY FILES MATCHING:",0);
+    say(1,"(* AND ? ALLOWED, *.* = ALL)",0);
+    dialog("SET FILE MASK","SET","CANCEL",do_mask);
+}
+
+/* SEARCH: names matching a pattern below a folder; OPEN shows the hit in the
+   desktop's file window (\SYSTEM\GOTO.TXT + message 'FGOT'). */
+#define FGOT 0x46474f54u
+#define HITS 24u
+static char hit[HITS][64];
+static unsigned hits,hit_page,hit_sel;
+static unsigned search_dirs;
+static void search_walk(const char *dir,unsigned depth)
+{
+    dent_t pg[8];uint32_t skip=0;int32_t r,k;
+    if(depth>7u||hits>=HITS)return;
+    ++search_dirs;
+    for(;;){
+        r=gui_call(ATOS_CALL_DIR_PAGE,skip,8u,(void *)dir,pg);
+        if(r<=0)break;
+        for(k=0;k<r&&hits<HITS;++k){
+            char p[64];
+            if(pg[k].name[0]=='.')continue;
+            join(p,dir,pg[k].name,sizeof p);
+            if(slen(p)>62u)continue;
+            if(wild(input,pg[k].name))copytext(hit[hits++],p,sizeof hit[0]);
+            if(pg[k].attributes&0x10u)search_walk(p,depth+1u);
+        }
+        skip+=(uint32_t)r;
+    }
+}
+static void search_show(void)
+{
+    unsigned i;char b[44],v[12];
+    unum(v,hits);sput(b,"FOUND: ",v,sizeof b);
+    if(hits>4u)scat(b,"   N = MORE",sizeof b);
+    say(0,b,0);
+    for(i=0;i<4u;++i){
+        unsigned h=hit_page*4u+i;
+        if(h<hits){sput(b,h==hit_sel?"> ":"  ",hit[h],sizeof b);say(i+1u,b,0);}
+        else line[i+1u][0]=0;
+    }
+    dirty=1;
+}
+static void search_pick(unsigned i){if(hit_page*4u+i<hits){hit_sel=hit_page*4u+i;search_show();}}
+static void search_page(void){if(hits>4u){hit_page=(hit_page+1u)*4u<hits?hit_page+1u:0u;search_show();}}
+static void do_open_hit(void)
+{
+    int32_t pid;
+    if(hit_sel>=hits)return;
+    (void)gui_call(ATOS_CALL_SAVE,slen(hit[hit_sel]),0,(void *)"\\SYSTEM\\GOTO.TXT",hit[hit_sel]);
+    pid=lookup("SYSTEM.DESK");
+    if(pid>0)(void)send((uint32_t)pid,FGOT,0,0,0);
+    quit=1;
+}
+static void do_search(void)
+{
+    char dir[64];
+    upcase(input);
+    if(!input[0])return;
+    copytext(dir,arg[0]?arg:"\\",sizeof dir);
+    hits=0;hit_page=0;hit_sel=0;search_dirs=0;has_input=0;
+    say(0,"SEARCHING...",0);say(1,dir,0);paint();
+    search_walk(dir,0);
+    if(!hits){say(1,"NOTHING FOUND IN ",dir);line[2][0]=0;done("NO FILE MATCHES");return;}
+    search_mode=1;toggle_fn=search_pick;toggle_n=4;
+    search_show();
+    dialog("SEARCH","OPEN","CLOSE",do_open_hit);
+}
+static void op_search(void)
+{
+    say(0,"FIND FILES NAMED (* AND ? ALLOWED):",0);
+    say(1,"IN: ",arg[0]?arg:"\\");
+    copytext(input,"*.PRG",sizeof input);input_len=slen(input);has_input=1;
+    dialog("SEARCH","FIND","CANCEL",do_search);
+}
+
+/* INSTALL APPLICATION: double-clicking a file of this type opens it with the
+   selected ATOS program (\SYSTEM\ASSOC.CFG "EXT=program", read by the kernel's
+   "open with").  "-EXT" removes the type. */
+static void do_instapp(void)
+{
+    static char b[600],out[640];
+    char ext[5];unsigned k,i,rm=0;int32_t r;
+    upcase(input);
+    i=0;if(input[0]=='-'){rm=1;i=1;}
+    for(k=0;input[i]&&input[i]!='.'&&k<3u;++i)ext[k++]=input[i];
+    ext[k]=0;
+    if(!k||input[i]){say(3,"TYPE: 1-3 LETTERS, E.G. TXT",0);return;}
+    (void)read_file("\\SYSTEM\\ASSOC.CFG",b,sizeof b);
+    out[0]=0;
+    for(i=0;b[i];){                       /* keep every other type */
+        char l[80];unsigned n2=0;
+        while(b[i]&&b[i]!='\n'&&b[i]!='\r'){if(n2<79u)l[n2++]=b[i];++i;}
+        while(b[i]=='\n'||b[i]=='\r')++i;
+        l[n2]=0;
+        if(!n2||(starts(l,ext)&&l[k]=='='))continue;
+        scat(out,l,sizeof out);scat(out,"\r\n",sizeof out);
+    }
+    if(!rm){scat(out,ext,sizeof out);scat(out,"=",sizeof out);scat(out,arg,sizeof out);scat(out,"\r\n",sizeof out);}
+    r=gui_call(ATOS_CALL_SAVE,slen(out),0,(void *)"\\SYSTEM\\ASSOC.CFG",out);
+    if(r<0){say_rc(3,"SAVE FAILED rc=",r);return;}
+    sput(b,rm?"REMOVED: *.":"INSTALLED: *.",ext,sizeof b);
+    done(b);
+}
+static void op_instapp(void)
+{
+    const char *b=base_of(arg);unsigned k=slen(b);
+    if(!arg[0]||k<5u||!starts(b+k-4u,".APP")){
+        say(0,"SELECT AN ATOS PROGRAM (.APP) FIRST",0);
+        say(1,"IT WILL OPEN FILES OF ONE TYPE",0);
+        dialog("INSTALL APPLICATION",0,"CLOSE",0);return;}
+    say(0,"PROGRAM: ",b);
+    say(1,"OPENS FILES OF TYPE (-TXT REMOVES):",0);
+    copytext(input,"TXT",sizeof input);input_len=slen(input);has_input=1;
+    dialog("INSTALL APPLICATION","INSTALL","CANCEL",do_instapp);
+}
+
+/* SET PREFERENCES */
+static void prefs_lines(void)
+{
+    static const char sp[3][8]={"SLOW","NORMAL","FAST"};
+    char b[44];
+    sput(b,pref_confirm_del?"[X] ":"[ ] ","CONFIRM DELETE",sizeof b);say(1,b,0);
+    sput(b,pref_confirm_copy?"[X] ":"[ ] ","CONFIRM COPY AND MOVE",sizeof b);say(2,b,0);
+    sput(b,"    DOUBLE-CLICK: ",sp[pref_dclick-1u],sizeof b);say(3,b,0);
+}
+static void prefs_toggle(unsigned i)
+{
+    if(i==0u)pref_confirm_del=(uint8_t)!pref_confirm_del;
+    else if(i==1u)pref_confirm_copy=(uint8_t)!pref_confirm_copy;
+    else if(i==2u)pref_dclick=(uint8_t)(pref_dclick%3u+1u);
+    prefs_lines();
+}
+static void do_prefs(void)
+{
+    char b[80];int32_t r;
+    sput(b,"CONFIRMDEL=",pref_confirm_del?"1\r\n":"0\r\n",sizeof b);
+    scat(b,"CONFIRMCOPY=",sizeof b);scat(b,pref_confirm_copy?"1\r\n":"0\r\n",sizeof b);
+    scat(b,"DCLICK=",sizeof b);{char d[2];d[0]=(char)('0'+pref_dclick);d[1]=0;scat(b,d,sizeof b);}scat(b,"\r\n",sizeof b);
+    r=gui_call(ATOS_CALL_SAVE,slen(b),0,(void *)"\\SYSTEM\\PREFS.CFG",b);
+    toggle_fn=0;
+    desktop_refresh();
+    done(r<0?"COULD NOT SAVE PREFS.CFG":"PREFERENCES SAVED");
+}
+static void op_prefs(void)
+{
+    say(0,"CLICK A LINE OR PRESS 1-3:",0);
+    prefs_lines();
+    toggle_fn=prefs_toggle;toggle_n=3;
+    dialog("PREFERENCES","SAVE","CANCEL",do_prefs);
 }
 
 /* ---- input -------------------------------------------------------------------- */
@@ -484,7 +752,8 @@ static void event(const gui_message_t *m)
         if((uint32_t)(hires()-t_start)<4915u)return;   /* the Enter that opened us */
         if(scan==1u){cancel();return;}
         if(scan==0x1cu||ch==13u){if(b_ok)press_ok();else quit=1;return;}
-        if(cfg_mode&&ch>='1'&&ch<'1'+CFG_N){cfg_toggle(ch-'1');return;}
+        if(toggle_fn&&ch>='1'&&ch<'1'+toggle_n){toggle_fn(ch-'1');return;}
+        if(search_mode&&(ch=='N'||ch=='n')){search_page();return;}
         if(has_input){
             if((scan==0x0eu||ch==8u)&&input_len){input[--input_len]=0;dirty=1;}
             else if(ch>32u&&ch<127u&&input_len<12u){input[input_len++]=(char)ch;input[input_len]=0;dirty=1;}
@@ -494,7 +763,7 @@ static void event(const gui_message_t *m)
     if(m->v[0]==KMOU){
         int x=(int16_t)(m->v[1]>>16)-wx,y=(int16_t)m->v[1]-wy-16;
         unsigned left=(m->v[2]>>24)&1u,press=left&&!prev_left;prev_left=left;
-        if(press&&cfg_mode&&y>=8+18&&y<8+18*(1+(int)CFG_N)){cfg_toggle((unsigned)(y-8-18)/18u);return;}
+        if(press&&toggle_fn&&y>=8+18&&y<8+18*(1+(int)toggle_n)){toggle_fn((unsigned)(y-8-18)/18u);return;}
         if(!press||y<BTN_Y||y>=BTN_Y+24)return;
         if(b_ok&&x>=OK_X&&x<OK_X+BTN_W)press_ok();
         else if(b_cancel&&x>=CAN_X&&x<CAN_X+BTN_W){if(b_ok)cancel();else quit=1;}
@@ -526,10 +795,15 @@ int app_main(void)
     if(g>0){wx=((int)((uint32_t)g>>16)-(int)WW)/2;wy=((int)(uint16_t)g-(int)WH-16)/3;if(wy<24)wy=24;}
     if(gfx(20,((uint32_t)(uint16_t)wx<<16)|(uint16_t)wy,(WW<<16)|(WH+16),0)<0)return 2;
     upcase(cmd);
+    prefs_load();
     if(cmd[0]=='S'&&cmd[1]=='H')op_power(0);              /* SHUTDOWN */
     else if(cmd[0]=='R'&&cmd[1]=='E'&&cmd[2]=='S')op_power(1);   /* RESTART (not RENAME) */
+    else if(cmd[0]=='I'&&cmd[2]=='S')op_instapp();          /* INSTAPP (not INFO) */
     else if(cmd[0]=='I')op_info();
     else if(cmd[0]=='T')op_toscfg();
+    else if(cmd[0]=='M')op_mask();
+    else if(cmd[0]=='Q')op_search();                        /* QUERY = SEARCH */
+    else if(cmd[0]=='P'&&cmd[1]=='R')op_prefs();
     else if(cmd[0]=='N'){
         say(0,"NEW FOLDER IN: ",arg[0]?arg:"\\");
         if(!arg[0])copytext(arg,"\\",sizeof arg);
@@ -545,7 +819,12 @@ int app_main(void)
     else if(cmd[0]=='P')op_paste();
     else if(cmd[0]=='D'){
         if(!arg[0]){say(0,"SELECT A FILE IN A FILE WINDOW FIRST",0);dialog("DELETE",0,"CLOSE",0);}
-        else{say(0,"MOVE TO THE TRASH?",0);say(1,arg,0);dialog("DELETE","DELETE","CANCEL",do_delete);}
+        else{
+            items_load();
+            say(0,"MOVE TO THE TRASH?",0);
+            if(item_count>1u){char v[12];unum(v,item_count);say(1,v," ITEMS");}else say(1,arg,0);
+            if(!pref_confirm_del){dialog("DELETE",0,0,0);do_delete();}
+            else dialog("DELETE","DELETE","CANCEL",do_delete);}
     }else if(cmd[0]=='F')op_format();
     else if(cmd[0]=='S'){selftest();return 0;}
     else op_about();

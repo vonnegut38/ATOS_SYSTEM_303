@@ -765,10 +765,25 @@ build/system/desktop_app.o: system/desktop_app.S
 # DESKTOP.APP is the batch-based desktop: it draws through opcode 18 so the
 # kernel compositor (CONFIG_WM=1) can place it in a window surface.  The old
 # direct-primitive assembly desktop remains as DESKTEST.APP (its mouse selftest).
+# DESKTOP.APP outgrew the 32 KB a -mpcrel 68000 program can address: it is
+# linked at 0 with absolute addressing and relocates itself like UNRAR.APP
+# (system/unpack/unrar_runtime.S, two link passes, tools/mk_reloc.py).
+DESKTOP_CFLAGS = $(CFLAGS) -ffunction-sections -fdata-sections -fno-jump-tables
 build/system/desktop_wm.o: system/desktop_wm.c include/gui_app.h include/gui_draw.h system/icons_ids.h include/system_report.h
-	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
-build/system/DESKTOP.APP: build/system/gui_app_runtime.o build/system/desktop_wm.o linker/app-sys.ld tools/patch_boot_checksum.py
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/desktop_wm.elf $(filter %.o,$^) -lgcc
+	$(CC) $(DESKTOP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/desktop/runtime.o: system/unpack/unrar_runtime.S
+	@mkdir -p build/system/desktop
+	$(CC) $(ASFLAGS) -DAPP_STACK=8192 -c $< -o $@
+DESKTOP_OBJS = build/system/desktop/runtime.o build/system/desktop_wm.o
+build/system/DESKTOP.APP: $(DESKTOP_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py
+	printf '    .section .reloc_table,"a"\n    .long 0\n' > build/system/desktop/reloc0.S
+	$(CC) $(ASFLAGS) -c build/system/desktop/reloc0.S -o build/system/desktop/reloc0.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/desktop1.elf $(DESKTOP_OBJS) build/system/desktop/reloc0.o -lgcc
+	python3 tools/mk_reloc.py build/system/desktop1.elf build/system/desktop/reloc.S
+	$(CC) $(ASFLAGS) -c build/system/desktop/reloc.S -o build/system/desktop/reloc.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/desktop_wm.elf $(DESKTOP_OBJS) build/system/desktop/reloc.o -lgcc
+	python3 tools/mk_reloc.py build/system/desktop_wm.elf build/system/desktop/reloc2.S
+	cmp build/system/desktop/reloc.S build/system/desktop/reloc2.S
 	$(OBJCOPY) -O binary build/system/desktop_wm.elf $@
 	python3 tools/patch_boot_checksum.py $@
 

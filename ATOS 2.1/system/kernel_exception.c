@@ -91,6 +91,32 @@ static int open_with(char *path,char *arguments)
             return 1;
         }
     }
+    /* Document types installed by the user (FILE > INSTALL APPLICATION...):
+       \SYSTEM\ASSOC.CFG, one "EXT=\PATH\PROGRAM.APP" per line. */
+    {
+        static char cfg[512];uint32_t got=0;unsigned l;
+        char e[4];
+        for(k=0;k<3u&&dot[k];++k)e[k]=(char)((dot[k]>='a'&&dot[k]<='z')?dot[k]-32:dot[k]);
+        if(dot[k])return 0;
+        e[k]=0;
+        if(k==3u&&e[0]=='A'&&e[1]=='P'&&e[2]=='P')return 0;   /* a program: no lookup per start */
+        if(!k||kfat_read_path_at("\\SYSTEM\\ASSOC.CFG",0,cfg,sizeof cfg-1u,&got)!=FAT_FILE_FOUND)return 0;
+        cfg[got]=0;
+        for(l=0;l<got;){
+            unsigned m=0,v,j;
+            while(m<k&&cfg[l+m]==e[m])++m;
+            v=l+m+1u;
+            for(j=l;j<got&&cfg[j]!='\n'&&cfg[j]!='\r';++j){}
+            if(m==k&&cfg[l+m]=='='&&j>v&&j-v<63u){
+                for(m=0;m<63u&&path[m];++m)arguments[m]=path[m];
+                arguments[m]=0;
+                for(m=0;v+m<j;++m)path[m]=cfg[v+m];
+                path[m]=0;
+                return 1;
+            }
+            l=j;while(l<got&&(cfg[l]=='\n'||cfg[l]=='\r'))++l;
+        }
+    }
     return 0;
 }
 #define USER_MEMORY_QUOTA (1024u*1024u)

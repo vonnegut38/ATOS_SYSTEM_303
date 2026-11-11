@@ -34,3 +34,10 @@ Zmiany 2026-11-11 (wieczor)
 - pulpit mono (ST bez TT-RAM albo tryb mono wybrany na TF536) wyglada jak
   EmuDesk: szare tlo z kropek, bialy pasek menu z czarna linia, separatory
   w menu; ikony zostaja ATOS-owe
+- menu jak w EmuDesku: FILE > SEARCH..., SELECT ALL ITEMS (oraz Shift+klik),
+  SET FILE MASK...; COPY / CUT / DELETE / PASTE dzialaja na wielu plikach;
+  VIEW > SORT BY SIZE, SIZE TO FIT; OPTIONS > INSTALL ICON...,
+  INSTALL APPLICATION... (typ pliku otwierany wybranym programem .APP),
+  SET PREFERENCES... (potwierdzanie kasowania/kopiowania, szybkosc
+  podwojnego klikniecia); TOS SETTINGS przeniesione do OPTIONS
+- DESKTOP.APP bez limitu 32 KB (relokowany przy starcie jak UNRAR.APP)
