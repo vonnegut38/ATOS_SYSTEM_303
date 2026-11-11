@@ -20,6 +20,18 @@ enum fat_health kfat_health(void);
 /* Naprawa znacznika czystosci (FAT[1]): sprawdza obie kopie FAT, potem ustawia
    bity 14+15.  Zwraca 0 albo ujemny FAT_WRITE_*.  Tylko na zadanie uzytkownika. */
 int kfat_volume_repair(void);
+/* Disk check at boot (after an unclean shutdown, or with the volume DIRTY):
+   walks every directory, follows every chain, counts lost clusters.  With
+   fix: FAT copy 1 is made equal to copy 0 (the one written first), chains
+   that run into a free or invalid cluster are cut there, lost clusters are
+   freed, and the volume is marked clean - unless chains are cross-linked or
+   the walk could not cover the whole tree (then nothing is freed and the
+   volume keeps its state). */
+typedef struct {
+    uint32_t files,dirs,used,lost,freed,crossed,bad,cut,size_mismatch,fat_copy_fixed;
+    uint8_t complete,clean_after,pad[2];
+} kfat_check_t;
+int kfat_check(int fix,kfat_check_t *r);
 /* Geometry of the active volume in TOS logical sectors; fails if no volume
    is mounted or its geometry cannot be represented by the nine BPB words. */
 int kfat_tos_bpb(uint16_t words[9]);

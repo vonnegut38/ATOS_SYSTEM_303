@@ -368,6 +368,65 @@ static const char *fat_fail_reason(enum fat_state st)
     if(st==FAT_UNSUPPORTED)return "UNSUPPORTED";
     return "NOT FAT16";
 }
+/* Disk check after an unclean shutdown.  \SYSTEM\SESSION.RUN exists while
+   ATOS runs: created here, deleted by SHUT DOWN / RESTART (ATOS_CALL_POWER).
+   Found at boot = the last session ended with a reset or the power switch;
+   a DIRTY volume (a write was interrupted) is checked as well.  Returns 1
+   when the check wrote to the disk. */
+kfat_check_t g_boot_disk_check;
+uint8_t g_boot_disk_checked;
+int32_t kdbg_session_del=0x7777;	/* diagnostics: result of the SESSION.RUN delete at SHUT DOWN */		/* 1 = checked at this boot (SYSINFO) */
+static void boot_fail(const char *name,const char *why);
+static void boot_loading(const char *label);
+static void boot_loaded(const char *label);
+static unsigned boot_completed;
+static unsigned boot_put_count(char *m,unsigned n,uint32_t v,const char *what)
+{
+    char d[12];int k=0;
+    if(!v||n>40u)return n;
+    if(n>12u){m[n++]=',';m[n++]=' ';}
+    while(v&&k<11){d[k++]=(char)('0'+v%10u);v/=10u;}
+    while(k&&n<70u)m[n++]=d[--k];
+    while(*what&&n<70u)m[n++]=*what++;
+    m[n]=0;return n;
+}
+/* ~2 s on the START line (68030 at 32-50 MHz: subq/bne ~7 cycles).  No
+   timer runs yet at this point of the boot - MFP Timer C polling hung. */
+static void boot_pause(void)
+{
+    uint32_t n=10000000UL;
+    __asm__ volatile("1: subq.l #1,%0\n\tbne.s 1b":"+d"(n));
+}
+static int boot_disk_check(void)
+{
+    static const char flag[]="\\SYSTEM\\SESSION.RUN";
+    uint32_t sz=0;uint8_t at=0;int had=0,wrote=0;kfat_check_t *r=&g_boot_disk_check;
+    had=kfat_stat_path(flag,&sz,&at)==FAT_FILE_FOUND;
+    if(had||kfat_health()==FAT_HEALTH_DIRTY){
+        boot_loading("DISK CHECK");
+        g_boot_disk_checked=1u;
+        if(kfat_check(1,r)!=0)boot_fail("DISK CHECK","I/O ERROR");
+        else{
+            static char m[72];unsigned n=0;const char *t="DISK CHECK: ";
+            wrote=r->freed||r->cut||r->fat_copy_fixed;
+            while(*t)m[n++]=*t++;
+            n=boot_put_count(m,n,r->freed," LOST CLUSTERS FREED");
+            n=boot_put_count(m,n,r->cut," CHAINS CUT");
+            n=boot_put_count(m,n,r->fat_copy_fixed," FAT SECTORS FIXED");
+            n=boot_put_count(m,n,r->crossed," CROSS-LINKED");
+            n=boot_put_count(m,n,r->size_mismatch," SIZE ERRORS");
+            if(n==12u){t="DISK OK";while(*t)m[n++]=*t++;m[n]=0;}
+            boot_loaded("DISK CHECK");
+            boot_show((uint16_t)(45u+boot_completed*35u/11u),m);
+            if(n>19u)boot_pause();               /* something was found: let it be read */
+            if(!r->clean_after)boot_fail("DISK CHECK","ERRORS LEFT - VOLUME READ-ONLY, RUN FIXDISK");
+        }
+    }
+    if(!had&&kfat_health()==FAT_HEALTH_CLEAN)
+        (void)kfat_save_path(flag,"ATOS RUNNING\r\n",14u);
+    return wrote;
+}
+
 static void boot_fail(const char *name,const char *why)
 {
     kconsole_status_row(-1);
@@ -380,7 +439,6 @@ static void boot_fail(const char *name,const char *why)
     kconsole_puts("LOADING COMPONENTS:");
 }
 
-static unsigned boot_completed;
 static void boot_loading(const char *label)
 {boot_show((uint16_t)(45u+boot_completed*35u/11u),label);}
 static void boot_loaded(const char *label)
@@ -412,24 +470,26 @@ void kernel_main(const boot_handoff_t *h)
        print a full line (the user's request). */
     {extern uint32_t kernel_st_ram_bytes;kernel_st_ram_bytes=h->st_ram_bytes;}
     /*
-     * The host table, the world image window and the kernel's TT pool live at
-     * FIXED addresses above 0x01000000 (see docs/TOSBOX-MAPA-PAMIECI-*).  A
-     * machine without TT-RAM therefore cannot run ATOS at all: touching those
-     * addresses is a bus fault in the first instructions.  Say so instead of
-     * dying with an exception - measured on a plain STE, where the very first
-     * write to 0x03F00404 raised LONG BUS FAULT.
+     * Without TT-RAM (a plain ST with a 68030 card and only ST-RAM) ATOS runs
+     * from ST-RAM alone: tt_layout profile 0 - no TOS world in a window, no
+     * exclusive ST mode, the kernel heap in ST-RAM.  Everything that lives at
+     * the FIXED TT addresses (host table, world window, TOS TPA) checks
+     * g_tt.profile first; before that check existed the first write to
+     * 0x03F00404 was a bus fault, hence the old "REQUIRES TT-RAM" stop.
      */
-    if(h->tt_ram_bytes<4u*1024u*1024u)
-    {
-        h->console_puts("ATOS REQUIRES TT-RAM (4-64 MB).\n");
-        h->console_puts("THIS MACHINE REPORTS NONE - CANNOT START.\n");
-        for(;;)__asm__ volatile("stop #0x2700");
-    }
     /* BIOS loaded from \AUTO (ATOSBOOT.PRG) runs from the first 256 KB of
        TT-RAM: its services (the handoff pointers) live there, keep them. */
     {extern uint32_t kmem_tt_reserved_low;
      if((uint32_t)(uintptr_t)h->start_kernel>=0x01000000UL&&(uint32_t)(uintptr_t)h->start_kernel<0x01040000UL)
          kmem_tt_reserved_low=0x00040000UL;}
+    /* kernel_entry moved the kernel's code to TT-RAM (linker/kernel-sys.ld):
+       that range is not heap.  The entry reads the handoff by fixed offsets. */
+    _Static_assert(__builtin_offsetof(boot_handoff_t,cpu_type)==9,"kernel_entry.S: cpu_type");
+    _Static_assert(__builtin_offsetof(boot_handoff_t,tt_ram_bytes)==26,"kernel_entry.S: tt_ram_bytes");
+    {extern uint32_t kmem_tt_reserved_low,kernel_text_delta,kernel_tt_text_hi;
+     if(kernel_text_delta){
+         uint32_t need=(kernel_tt_text_hi-0x01000000UL+0xFFFFUL)&~0xFFFFUL;
+         if(kmem_tt_reserved_low<need)kmem_tt_reserved_low=need;}}
     if(!kmem_init(h->st_ram_bytes,h->tt_ram_bytes,(uint32_t)(uintptr_t)&__image_memory_end)){h->console_puts("MEMORY MANAGER: FAILED\n");for(;;)__asm__ volatile("stop #0x2700");}
     /* TOS disables the blitter when an 030 is present, and the TF536 community
        removes the chip outright: an accelerator replaces the 68000, so the
@@ -511,7 +571,11 @@ void kernel_main(const boot_handoff_t *h)
          {unsigned s;for(s=1;s<SESSION_COUNT;s++){(void)kfat_select_session(s);
           if(kblock_select(kpart_boot_device()))(void)kfat_mount(kpart_boot_start(),kpart_boot_id());}
           (void)kfat_select_session(0);}
-         if(state==FAT_MOUNTED){fat_mounted=1;boot_loaded("FAT");}
+         if(state==FAT_MOUNTED){fat_mounted=1;boot_loaded("FAT");
+             if(boot_disk_check()){unsigned s;   /* the other consoles see the repaired volume */
+                 for(s=1;s<SESSION_COUNT;s++){(void)kfat_select_session(s);
+                     if(kblock_select(kpart_boot_device()))(void)kfat_mount(kpart_boot_start(),kpart_boot_id());}
+                 (void)kfat_select_session(0);(void)kblock_select(kpart_boot_device());}}
          else boot_fail("FAT",fat_fail_reason(state));}
     }else{
         {enum fat_state fst=kfat_mount(0u,"FDD");

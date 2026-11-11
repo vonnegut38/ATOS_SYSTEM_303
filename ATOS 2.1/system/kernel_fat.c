@@ -673,6 +673,133 @@ int kfat_volume_repair(void)
     volume_health=FAT_HEALTH_CLEAN;
     return 0;
 }
+
+/* ---- kfat_check: boot-time disk check (tools/fat_fsck.py in C) ---------- */
+static uint8_t *ck_map;           /* 1 bit per cluster: referenced */
+static uint8_t ck_buf[512];
+#define CK_STACK 256u
+static uint16_t ck_stack[CK_STACK];
+static int ck_test_set(uint16_t c)
+{
+    uint8_t m=(uint8_t)(1u<<(c&7u));
+    if(ck_map[c>>3]&m)return 0;
+    ck_map[c>>3]|=m;return 1;
+}
+/* Write one FAT entry in every copy, without a transaction (the check runs
+   before the volume is marked clean). */
+static int ck_set_fat(uint16_t c,uint16_t value)
+{
+    unsigned f;uint32_t lba;
+    for(f=0;f<fat_copies;f++){lba=fat_start+f*fat_sectors+c/256u;
+        if(!kblock_read(lba,1,io_data))return 0;
+        put16(io_data+(c%256u)*2u,value);
+        if(!kblock_write(lba,1,io_data)){write_failed=1;return 0;}}
+    fat_cache_lba=0xffffffffUL;
+    return 1;
+}
+/* Follow a chain, mark its clusters.  Returns the cluster count, or -1 on an
+   I/O error.  A chain that runs into a free/invalid/bad cluster is cut at its
+   last good cluster when fixing. */
+static int32_t ck_chain(uint16_t first,int fix,kfat_check_t *r)
+{
+    uint16_t c=first,next;int32_t n=0;
+    if(!valid_cluster(c)){++r->bad;return 0;}
+    for(;;){
+        if(!ck_test_set(c)){++r->crossed;return n;}
+        ++n;++r->used;
+        if((uint32_t)n>cluster_count){++r->bad;return n;}
+        if(!read_fat_entry(c,&next))return -1;
+        if(fat_is_eoc(next))return n;
+        if(!valid_cluster(next)||fat_is_bad(next)){
+            ++r->bad;
+            if(fix&&ck_set_fat(c,0xffffu))++r->cut;
+            return n;
+        }
+        {uint16_t probe;if(!read_fat_entry(next,&probe))return -1;
+         if(probe==0u){++r->bad;if(fix&&ck_set_fat(c,0xffffu))++r->cut;return n;}}
+        c=next;
+    }
+}
+/* One directory sector: account for its entries, push subdirectories. */
+static int ck_dir_sector(uint32_t lba,unsigned *sp,int fix,kfat_check_t *r,int *end)
+{
+    unsigned k;uint32_t cbytes=(uint32_t)cluster_physical_sectors*512u;
+    if(!kblock_read(lba,1u,ck_buf))return 0;
+    for(k=0;k<512u;k+=32u){
+        const uint8_t *e=ck_buf+k;uint8_t attr=e[11];uint16_t start;uint32_t size;int32_t n;
+        if(e[0]==0u){*end=1;return 1;}
+        if(e[0]==0xe5u||attr==0x0fu||(attr&0x08u)||e[0]=='.')continue;
+        start=le16(e+26);size=le32(e+28);
+        if(attr&0x10u){
+            ++r->dirs;
+            if(start<2u)continue;
+            if(ck_map[start>>3]&(1u<<(start&7u))){++r->crossed;continue;}
+            n=ck_chain(start,fix,r);if(n<0)return 0;
+            if(*sp<CK_STACK)ck_stack[(*sp)++]=start;else r->complete=0;
+        }else{
+            ++r->files;
+            if(start<2u){if(size)++r->size_mismatch;continue;}
+            n=ck_chain(start,fix,r);if(n<0)return 0;
+            if((uint32_t)n!=(size+cbytes-1u)/cbytes)++r->size_mismatch;
+        }
+    }
+    return 1;
+}
+int kfat_check(int fix,kfat_check_t *r)
+{
+    uint32_t i,bytes;unsigned sp=0;int end=0;uint16_t c,v;
+    if(!r)return -FAT_WRITE_INVALID;
+    {uint8_t *p=(uint8_t *)r;for(i=0;i<sizeof *r;++i)p[i]=0;}
+    if(!logical_sector_size||fat_bits!=16u)return -FAT_WRITE_READ_ONLY;
+    bytes=(cluster_count+2u+7u)/8u;
+    ck_map=(uint8_t *)kmem_alloc(bytes,16u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
+    if(!ck_map)return -FAT_WRITE_LIMIT;
+    for(i=0;i<bytes;++i)ck_map[i]=0;
+    ck_map[0]|=3u;                                     /* clusters 0, 1 */
+    r->complete=1;
+    /* 1. FAT copies: copy 0 is written first by every change */
+    if(fat_copies>1u){
+        for(i=0;i<fat_sectors;i++){
+            unsigned k;
+            if(!kblock_read(fat_start+i,1u,ck_buf)||!kblock_read(fat_start+fat_sectors+i,1u,io_data))goto io;
+            for(k=0;k<512u;k++)if(ck_buf[k]!=io_data[k])break;
+            if(k<512u){++r->fat_copy_fixed;
+                if(fix&&!kblock_write(fat_start+fat_sectors+i,1u,ck_buf)){write_failed=1;goto io;}}
+        }
+        fat_cache_lba=0xffffffffUL;
+    }
+    /* 2. the tree: root directory, then a stack of subdirectories */
+    for(i=0;i<root_physical_sectors&&!end;i++)
+        if(!ck_dir_sector(root_start+i,&sp,fix,r,&end))goto io;
+    while(sp){
+        uint16_t dir=ck_stack[--sp];uint32_t guard=0;
+        c=dir;
+        for(;;){
+            unsigned s;end=0;
+            for(s=0;s<cluster_physical_sectors&&!end;++s)
+                if(!ck_dir_sector(data_start+(uint32_t)(c-2u)*cluster_physical_sectors+s,&sp,fix,r,&end))goto io;
+            if(end||!read_fat_entry(c,&v)||fat_is_eoc(v)||!valid_cluster(v)||++guard>cluster_count)break;
+            c=v;
+        }
+    }
+    /* 3. lost clusters: allocated in the FAT, reachable from nowhere */
+    for(c=2u;(uint32_t)c<cluster_count+2u;++c){
+        if(ck_map[c>>3]&(1u<<(c&7u)))continue;
+        if(!read_fat_entry(c,&v))goto io;
+        if(v==0u||fat_is_bad(v))continue;
+        ++r->lost;
+        if(fix&&r->complete&&!r->crossed){if(!ck_set_fat(c,0u))goto io;++r->freed;}
+        if(c==0xffffu)break;
+    }
+    kmem_free(ck_map,KMEM_OWNER_KERNEL);ck_map=0;
+    if(fix&&r->complete&&!r->crossed&&volume_health!=FAT_HEALTH_CLEAN){
+        if(kfat_volume_repair()==0)r->clean_after=1;
+    }else if(volume_health==FAT_HEALTH_CLEAN)r->clean_after=1;
+    return 0;
+io: if(ck_map){kmem_free(ck_map,KMEM_OWNER_KERNEL);ck_map=0;}
+    return -FAT_WRITE_IO;
+}
+
 static int mutation_parent(const char *path,uint16_t *parent,char name[11])
 {
     uint16_t c=0;uint32_t size;uint8_t attr,depth=0;int part;enum fat_file_state r;

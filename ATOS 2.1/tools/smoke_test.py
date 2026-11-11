@@ -35,6 +35,9 @@ CONFIGS = {
     "tf536": dict(ttram=64, disk="ide", rom="BIOS_ROM_E00000.bin", boot=40),
     "pak3": dict(ttram=16, disk="acsi", rom="BIOS_ROM_E00000.bin", boot=40),
     "pak3-emutos": dict(ttram=16, disk="acsi", rom="ROM_EMUTOS_256K_UK.img", boot=70),
+    # Mega ST + PAK68/3 without FRAK: 4 MB ST-RAM only.  No TOS world, no ST
+    # mode, the desktop stays in mono (8 bpp needs TT-RAM for its buffers).
+    "st-only": dict(ttram=0, disk="acsi", rom="BIOS_ROM_E00000.bin", boot=45, st_only=True),
 }
 
 def run_config(name, cf):
@@ -50,7 +53,7 @@ def run_config(name, cf):
     fifo = "/tmp/smoke.fifo"; out = "/tmp/smoke-%s.out" % name
     if os.path.exists(fifo): os.unlink(fifo)
     args = ["-c", H + "/hatari.cfg", "--machine", "megast", "--cpulevel", "3", "--cpuclock", "32",
-            "--memsize", "4", "--ttram", str(cf["ttram"]), "--tf536", "on", "--graphics-card", "vofa",
+            "--memsize", "4", "--ttram", str(cf["ttram"]), "--tf536", "off" if cf.get("st_only") else "on", "--graphics-card", "vofa",
             "--gfx-chip", "et4000", "--monitor", "rgb", "--mmu", "on", "--cpu-exact", "off",
             "--compatible", "off", "--fast-forward", "off", "--tos", os.path.join(R, cf["rom"]),
             "--patch-tos", "false", "--statusbar", "false", "--borders", "false", "--sound", "off",
@@ -106,41 +109,57 @@ def run_config(name, cf):
     check("start do pulpitu", bool(pid), "desktop pid=%s" % pid)
     modes = re.findall(r"VOFA-MODE: w=(\d+) h=(\d+) stride=\d+ bpp=(\d+)", open(out, errors="replace").read())
     last = modes[-1] if modes else ("?", "?", "?")
-    check("pulpit w kolorze (DESKTOP.CFG RES)", last[2] == "8", "karta %sx%s %s bpp" % last)
-    # TOS program in the window: HWTEST ran to the end ('HWOK'), the agent
-    # reported it (done == seq) and the window closed again by itself.
-    host = 0x01BE0000 if cf["ttram"] == 16 else 0x03F00000
-    wseq, wdone, hw = mem_at(host + 0x604), mem_at(host + 0x608), mem_at(host + 0x700)
-    ended = mem("g_world_window_ended") if "g_world_window_ended" in sym else None
-    check("TOS w oknie: HWTEST", wseq == 1 and wdone == 1 and hw == 0x48574F4B and ended == 1,
-          "seq=%s done=%s r0=%s okno zamkniete=%s" % (wseq, wdone, "%x" % hw if hw is not None else "?", ended))
-    dbl(551, 118); time.sleep(3); shot("2-games")         # desktop icon GAMES (column 5, row 1)
-    dbl(300, 145); time.sleep(2); shot("3-faster-dir")    # FASTER folder
-    dbl(300, 163); time.sleep(22); shot("4-faster-gra")   # LEMANS.PRG -> exclusive ST mode
-    sr, pc, _ = regs()
-    # In exclusive ST mode the CPU runs the game/RAM-TOS, not the ATOS kernel image.
-    kend = sym.get("_end", 0x00100000)
-    inkernel = pc != "?" and 0x00080000 <= int(pc, 16) < kend
-    snap = ""
-    if "kdbg_excl_snap" in sym:   # resume snapshot diagnostics: params+0x60 (TT-RAM)
-        params = (0x01BE0000 if cf["ttram"] == 16 else 0x03F00000) + 0x8000
-        vals = [mem_at(params + 0x60 + 4 * k) for k in range(4)]
-        snap = " snap=%s" % ",".join("%x" % v if v is not None else "?" for v in vals)
-    check("FASTER w trybie ST", pc != "?" and not inkernel, "PC=%s%s" % (pc, snap))
-    # two ESC within the 35-frame window (0.7 s); the FIFO adds a frame or two each
-    c("hatari-event keypress 01", 0.05); time.sleep(0.12); c("hatari-event keypress 01", 0.05)
-    time.sleep(2); shot("5-exit-dialog")
-    c("hatari-event keypress 21", 0.3); time.sleep(8); shot("6-powrot")
-    pid2 = mem("kernel_desktop_pid")
-    check("ESC ESC, Y: powrot bez resetu", bool(pid2) and pid2 == pid, "pid przed=%s po=%s" % (pid, pid2))
+    if cf.get("st_only"):
+        check("pulpit mono (brak TT-RAM)", last[2] == "1", "karta %sx%s %s bpp" % last)
+        ktt = mem("kernel_text_delta") if "kernel_text_delta" in sym else None
+        check("jadro w ST-RAM", ktt == 0, "kernel_text_delta=%s" % ktt)
+    else:
+        check("pulpit w kolorze (DESKTOP.CFG RES)", last[2] == "8", "karta %sx%s %s bpp" % last)
+        ktt = mem("kernel_text_delta") if "kernel_text_delta" in sym else None
+        check("jadro w TT-RAM", bool(ktt), "kernel_text_delta=%s" % ("%x" % ktt if ktt else ktt))
+        # TOS program in the window: HWTEST ran to the end ('HWOK'), the agent
+        # reported it (done == seq) and the window closed again by itself.
+        host = 0x01BE0000 if cf["ttram"] == 16 else 0x03F00000
+        wseq, wdone, hw = mem_at(host + 0x604), mem_at(host + 0x608), mem_at(host + 0x700)
+        ended = mem("g_world_window_ended") if "g_world_window_ended" in sym else None
+        check("TOS w oknie: HWTEST", wseq == 1 and wdone == 1 and hw == 0x48574F4B and ended == 1,
+              "seq=%s done=%s r0=%s okno zamkniete=%s" % (wseq, wdone, "%x" % hw if hw is not None else "?", ended))
+        dbl(650, 118); time.sleep(3); shot("2-games")         # desktop icon GAMES (column 6, row 1)
+        dbl(300, 145); time.sleep(2); shot("3-faster-dir")    # FASTER folder
+        dbl(300, 163); time.sleep(22); shot("4-faster-gra")   # LEMANS.PRG -> exclusive ST mode
+        sr, pc, _ = regs()
+        # In exclusive ST mode the CPU runs the game/RAM-TOS, not the ATOS kernel image.
+        kend = sym.get("_end", 0x00100000)
+        inkernel = pc != "?" and (0x00080000 <= int(pc, 16) < kend or
+                                  (bool(ktt) and 0x01040000 <= int(pc, 16) < 0x010C0000))   # kernel code in TT-RAM
+        snap = ""
+        if "kdbg_excl_snap" in sym:   # resume snapshot diagnostics: params+0x60 (TT-RAM)
+            params = (0x01BE0000 if cf["ttram"] == 16 else 0x03F00000) + 0x8000
+            vals = [mem_at(params + 0x60 + 4 * k) for k in range(4)]
+            snap = " snap=%s" % ",".join("%x" % v if v is not None else "?" for v in vals)
+        check("FASTER w trybie ST", pc != "?" and not inkernel, "PC=%s%s" % (pc, snap))
+        # two ESC within the 35-frame window (0.7 s); the FIFO adds a frame or two each
+        c("hatari-event keypress 01", 0.05); time.sleep(0.12); c("hatari-event keypress 01", 0.05)
+        time.sleep(2); shot("5-exit-dialog")
+        c("hatari-event keypress 21", 0.3); time.sleep(8); shot("6-powrot")
+        pid2 = mem("kernel_desktop_pid")
+        check("ESC ESC, Y: powrot bez resetu", bool(pid2) and pid2 == pid, "pid przed=%s po=%s" % (pid, pid2))
     clk(16, 8); time.sleep(1.5); clk(40, 135); time.sleep(3); shot("7-shutdown-dialog")
     clk(432, 292); time.sleep(4); shot("8-shutdown")
     sr, pc, stp = regs()
     check("DESK > SHUT DOWN", sr.startswith("27") and stp == "1", "SR=%s STP=%s PC=%s" % (sr, stp, pc))
-    proc.kill(); proc.wait(); lo.close()
+    # Quit, not SIGKILL: Hatari writes the ACSI image through stdio buffers,
+    # and a kill lost the last sectors (the clean bit of FAT copy 2 after the
+    # SHUT DOWN commit looked like a disk error).
+    c("hatari-shortcut quit", 0.5)
+    try: proc.wait(timeout=15)
+    except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+    lo.close()
     shutil.copy(out, os.path.join(LOG, "smoke-%s.out" % name))
     fs = subprocess.run([sys.executable, os.path.join(ROOT, "tools/fat_fsck.py"), img, "--part", "1"], capture_output=True, text=True)
-    check("dysk po tescie (fsck)", fs.returncode < 2, fs.stdout.strip().splitlines()[-1])
+    fsl = fs.stdout.strip().splitlines()
+    notes = [l.strip() for l in fsl if l.strip().startswith(("UWAGA", "BLAD"))][:2]
+    check("dysk po tescie (fsck)", fs.returncode < 2, fsl[-1] + ("  [" + " | ".join(notes) + "]" if notes and fs.returncode else ""))
     os.unlink(img)
     return res
 

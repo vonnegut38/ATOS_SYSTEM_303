@@ -107,4 +107,34 @@ int main(void){unsigned r,n,total;uint32_t size;uint8_t attr;
  assert(kfat_select_session(1)==1);              /* recovers when it can be reached */
  assert(kblock_is_ready()&&kblock_device()==1);
 #endif
- puts("FAT writes: copy/mkdir/delete, both FATs, 512/1024-byte BPB, full disk, cycles, every write failure rollback, session transport contract PASS");return 0;}
+ /* kfat_check: the boot-time disk check after an unclean shutdown. */
+#ifndef FAT_TEST_CACHE
+ {kfat_check_t ck;uint16_t v;
+  assert(kfat_select_session(0)==1);selected_device=0;select_denied=0;
+  fixture(1);
+  assert(kfat_check(0,&ck)==0&&ck.files==1&&ck.used==3&&!ck.lost&&!ck.bad&&!ck.crossed&&ck.complete&&ck.clean_after);
+  /* a lost chain (allocated, referenced by nothing) is freed */
+  fixture(1);fat(40,41);fat(41,0xffff);
+  assert(kfat_check(1,&ck)==0&&ck.lost==2&&ck.freed==2&&ck.clean_after);
+  v=(uint16_t)(disk[2*512+40*2]|disk[2*512+40*2+1]<<8);assert(v==0);
+  v=(uint16_t)(disk[(2+64)*512+41*2]|disk[(2+64)*512+41*2+1]<<8);assert(v==0);   /* both copies */
+  /* a chain that runs into a free cluster is cut at its last good cluster */
+  fixture(1);fat(3,50);
+  assert(kfat_check(1,&ck)==0&&ck.bad==1&&ck.cut==1&&ck.size_mismatch==1);
+  v=(uint16_t)(disk[2*512+3*2]|disk[2*512+3*2+1]<<8);assert(v==0xffff);
+  /* cross-linked files: reported, nothing freed, the volume keeps its state */
+  fixture(1);memcpy(disk+root*512+32,"CROSS   TXT",11);disk[root*512+32+11]=32;w16(disk+root*512+32+26,3);w16(disk+root*512+32+28,1000);
+  fat(60,0xffff);
+  assert(kfat_check(1,&ck)==0&&ck.crossed==1&&ck.lost==1&&ck.freed==0);
+  v=(uint16_t)(disk[2*512+60*2]|disk[2*512+60*2+1]<<8);assert(v==0xffff);
+  /* DIRTY volume with FAT copies that differ: copy 1 follows copy 0, the
+     volume is clean afterwards and accepts writes again */
+  fixture(1);w16(disk+2*512+2,0x7fff);w16(disk+(2+64)*512+2,0x7fff);w16(disk+(2+64)*512+70*2,0xffff);
+  assert(kfat_mount(1,"BGM")==FAT_MOUNTED&&kfat_health()==FAT_HEALTH_DIRTY);
+  assert(kfat_create_path("/NOPE")==-FAT_WRITE_READ_ONLY);
+  assert(kfat_check(1,&ck)==0&&ck.fat_copy_fixed==1&&ck.clean_after&&kfat_health()==FAT_HEALTH_CLEAN);
+  assert(!memcmp(disk+2*512,disk+(2+64)*512,64*512));
+  assert(kfat_create_path("/YES")==0);
+ }
+#endif
+ puts("FAT writes: copy/mkdir/delete, both FATs, 512/1024-byte BPB, full disk, cycles, every write failure rollback, session transport contract, boot disk check PASS");return 0;}

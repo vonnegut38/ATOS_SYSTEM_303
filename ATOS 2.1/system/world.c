@@ -30,6 +30,7 @@
 #include "kernel_memory.h"
 #include "kernel_block.h"
 #include "tt_layout.h"
+#include "app_abi.h"
 
 
 /* Fixed addresses of the contract. */
@@ -594,7 +595,7 @@ extern volatile uint32_t kernel_timer_ticks;
 
 volatile uint32_t g_world_presents;	/* diagnostics: frames pushed to the window */
 volatile uint32_t g_world_present_rows;	/* rows expanded in total */
-static char world_title[13] = "TOS";	/* tytul okna = nazwa programu (dock, pasek) */
+static char world_title[32] = "TOS";	/* tytul okna = nazwa programu (dock, pasek) */
 static uint32_t world_present_at;
 static uint32_t world_kill_at;			/* when the user closed the window */
 #define WORLD_KILL_GIVEUP 1200u			/* ticks: then the window comes back */
@@ -1437,8 +1438,17 @@ static void world_kill_try(void)
     }
     if ((uint32_t)(kernel_timer_ticks - world_kill_at) > WORLD_KILL_GIVEUP) {
         /* A GEM program sleeping in evnt_multi never runs its own code, so
-           it cannot be stopped from outside safely.  Bring its window back:
-           the user quits it from its own menu, like on a real ST. */
+           it cannot be stopped from outside safely.  Bring its window back -
+           its title now says why - and the user quits it from its own menu,
+           like on a real ST. */
+        {
+            static const char nr[] = " - NOT RESPONDING";
+            uint32_t a = 0, b = 0;
+            while (world_title[a]) ++a;
+            if (a + sizeof nr <= sizeof world_title && !(a > 3 && world_title[a - 1] == 'G' && world_title[a - 2] == 'N'))
+                while (nr[b]) world_title[a++] = nr[b++];
+            world_title[a] = 0;
+        }
         world_kill_pending = 0;
         world_kill_request(0);
         ++g_world_kills_given_up;
@@ -1482,12 +1492,13 @@ static void world_kill_try(void)
 /* TOS.CFG next to a program asks for the exclusive (full-screen) ST mode:
    FULLSCREEN=1.  Games that program the ST chips themselves cannot run in
    the window; system/st_excl.c gives them the whole machine.
-   HOST_PROFILE=STARDUST sends RUNME.TOS to the Mac STE launcher. */
+   (The HOST_PROFILE=STARDUST hand-off of one title to an emulator on the
+   host was removed for 2.1-beta1.1: it served a single commercial game.) */
 static int world_cfg_ste;			/* last TOS.CFG read had MACHINE=STE */
+static int world_cfg_tt;			/* ... TTRAM=1: this program loads into TT-RAM */
 enum world_launch_mode {
     WORLD_LAUNCH_WINDOW,
-    WORLD_LAUNCH_FULLSCREEN,
-    WORLD_LAUNCH_STARDUST
+    WORLD_LAUNCH_FULLSCREEN
 };
 
 static enum world_launch_mode world_launch_config(const char *atos_path)
@@ -1496,6 +1507,7 @@ static enum world_launch_mode world_launch_config(const char *atos_path)
     uint32_t i, cut = 0, n = 0, size = 0, k;
     uint8_t attr = 0;
     static const char key[] = "FULLSCREEN=";
+    world_cfg_tt = 0;
     for (i = 0; atos_path[i]; ++i)
         if (atos_path[i] == '\\') cut = i;
     if (cut + 9u >= sizeof cfg) return 0;
@@ -1508,29 +1520,20 @@ static enum world_launch_mode world_launch_config(const char *atos_path)
     for (i = 0; i < n; ++i)
         if (buf[i] >= 'a' && buf[i] <= 'z') buf[i] = (char)(buf[i] - 32);
     world_cfg_ste = 0;
-    {
-        static const char program[] = "RUNME.TOS";
-        static const char profile[] = "HOST_PROFILE=STARDUST";
-        const char *name = atos_path + cut + 1u;
-        for (k = 0; program[k]; ++k) {
-            char c = name[k];
-            if (c >= 'a' && c <= 'z') c = (char)(c - 32);
-            if (c != program[k]) break;
-        }
-        if (!program[k] && !name[k]) {
-            for (i = 0; i + sizeof profile - 1u <= n; ++i) {
-                if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
-                for (k = 0; profile[k] && buf[i + k] == profile[k]; ++k) ;
-                if (!profile[k] && (!buf[i + k] || buf[i + k] == '\r' || buf[i + k] == '\n'))
-                    return WORLD_LAUNCH_STARDUST;
-            }
-        }
-    }
     for (i = 0; i + 11u < n; ++i) {
         static const char mkey[] = "MACHINE=STE";
         if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
         for (k = 0; mkey[k] && buf[i + k] == mkey[k]; ++k) ;
         if (!mkey[k]) world_cfg_ste = 1;
+    }
+    /* TTRAM=1: load the program (and its Mallocs) into the world's fast
+       TT-RAM - much faster, but only for programs that need no ST-RAM for
+       the screen, DMA or sound (\SYSTEM\WORLD.TT does it for every one). */
+    for (i = 0; i + 7u < n; ++i) {
+        static const char tkey[] = "TTRAM=";
+        if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
+        for (k = 0; tkey[k] && buf[i + k] == tkey[k]; ++k) ;
+        if (!tkey[k] && (buf[i + 6u] == '1' || buf[i + 6u] == 'Y')) world_cfg_tt = 1;
     }
     for (i = 0; i + 11u < n; ++i) {
         if (i && buf[i - 1] != '\n' && buf[i - 1] != '\r') continue;
@@ -1554,12 +1557,9 @@ int32_t world_request_run(const char *atos_path)
        sees the real disk, so a program elsewhere runs in the window. */
     if (atos_path && (atos_path[0] == 'C' || atos_path[0] == 'c') && atos_path[1] == ':' && atos_path[2] == '\\')
         atos_path += 2;
+    world_cfg_tt = 0;
     if (atos_path && atos_path[0] == '\\')
         launch = world_launch_config(atos_path);
-    if (launch == WORLD_LAUNCH_STARDUST) {
-        static const char request[] = "STARDUST\n";
-        return kfat_save_path("Z:\\STARDUST.RUN", request, sizeof request - 1u);
-    }
     if (launch == WORLD_LAUNCH_FULLSCREEN) {
         extern int32_t st_excl_start(uint32_t, const char *);
         char prg[120];
@@ -1571,6 +1571,8 @@ int32_t world_request_run(const char *atos_path)
 
     if (!g_world_enabled || !atos_path || !atos_path[0])
         return -1;
+    /* EmuTOS reads tt_policy at every Pexec (bdos/proc.c) */
+    ((world_host_t *)(uintptr_t)WORLD_TABLE_ADDR)->tt_policy = world_tt_policy() || world_cfg_tt;
     /* No launcher agent long after the world started: the world cannot run
        programs (see world_request_timeout); the caller uses the TOS persona. */
     if (mb->agent != WORLD_RUN_MAGIC &&
@@ -1610,6 +1612,8 @@ int32_t world_request_run(const char *atos_path)
     world_req_at = kernel_timer_ticks;
     ++mb->seq;
     ++g_world_runs;
+    if (mb->agent != WORLD_RUN_MAGIC)
+        return ATOS_TOS_RUN_QUEUED;		/* the desktop says "TOS IS STARTING" */
     if (world_surface) {			/* bring the TOS window forward */
         extern int kernel_wm_activate_pid(uint32_t pid);
         extern void kernel_gui_focus_set(uint32_t);

@@ -33,6 +33,7 @@ for s in st:
     elif s[0]=="clk": ev(s[1],s[2],0); time.sleep(0.3); ev(s[1],s[2],1); ev(s[1],s[2],0)
     elif s[0]=="key": c("hatari-event keypress %s"%s[1],0.3)
     elif s[0]=="sleep": time.sleep(s[1])
+    elif s[0]=="r": c("hatari-debug r",0.4)
     elif s[0]=="shot": c("hatari-debug screenshot /tmp/sis-%s.png"%s[1],0.8)
 p.kill(); p.wait(); os.unlink(img)
 for f in os.listdir("/tmp"):

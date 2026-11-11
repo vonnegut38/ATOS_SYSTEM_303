@@ -195,8 +195,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     int ste = (bootdrive & 0x200u) != 0;      /* TOS.CFG MACHINE=STE */
 
     kdbg_excl_stage = 1u;
-    if (!g_tt.profile || !path)
-        return fail(1u, -33);             /* < 16 MB TT-RAM: no exclusive mode */
+    if (!g_tt.profile)
+        return fail(1u, -0x3e9);          /* < 16 MB TT-RAM: no exclusive mode (ATOS_ERR_NEEDS_TT) */
+    if (!path)
+        return fail(1u, -33);
     if (kfat_stat_path(path, &size, &attr) != FAT_FILE_FOUND || size < 0x400u || size > 0x80000u)
         return fail(1u, -33);
     img = (uint8_t *)tt_alloc(size + 16u);

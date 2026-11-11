@@ -189,7 +189,9 @@ uint32_t kdbg_tos_load_stage;
    "not plausible" and silently never called. */
 static int tos_code_plausible(uint32_t a)
 {
-    return (a>=0x800u&&a<0x00c00000u)||(a>=TOS_TPA_BASE&&a<TOS_TPA_TOP);
+    extern uint32_t kernel_tt_text_lo,kernel_tt_text_hi;   /* kernel code in TT-RAM */
+    return (a>=0x800u&&a<0x00c00000u)||(a>=TOS_TPA_BASE&&a<TOS_TPA_TOP)||
+           (a>=kernel_tt_text_lo&&a<kernel_tt_text_hi);
 }
 /* Command tail inherited from Pexec (Pascal string: length byte + text).  The
    child's basepage must receive exactly these bytes, not the program path. */
@@ -3728,6 +3730,29 @@ static uint32_t tos_tpa_next;   /* 0 = TOS_TPA_BASE (set at run time) */
    (st_excl.c, 16 MB TT layout) */
 int tos_tpa_free(void){return !tos_tpa_next||tos_tpa_next==TOS_TPA_BASE;}
 static uint32_t tos_tpa_top(void){return TOS_TPA_TOP;}
+/* A machine without TT-RAM (tt_layout profile 0: ST + 68030 card, ST-RAM
+   only) has no fixed TPA.  The program area is then borrowed from the ST
+   heap for the run - everything but a reserve for the kernel and the
+   desktop - and given back once no TOS program is left in it. */
+#define TOS_ST_TPA_RESERVE (96u*1024u)
+static void *tos_st_tpa_block;
+static void tos_tpa_ensure(void)
+{
+    kmem_stats_t st;uint32_t size;uint8_t *b;
+    if(g_tt.profile||tos_st_tpa_block)return;
+    kmem_get_st_stats(&st);
+    if(st.largest<TOS_ST_TPA_RESERVE+128u*1024u)return;   /* too little: the load reports -6 */
+    size=(st.largest-TOS_ST_TPA_RESERVE)&~15u;
+    b=(uint8_t *)kmem_alloc(size,16u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,0);
+    if(!b)return;
+    tos_st_tpa_block=b;g_tt.tpa_lo=(uint32_t)(uintptr_t)b;g_tt.tpa_hi=g_tt.tpa_lo+size;tos_tpa_next=0u;
+}
+static void tos_tpa_release_st(void)
+{
+    if(g_tt.profile||!tos_st_tpa_block||!tos_tpa_free())return;
+    kmem_free(tos_st_tpa_block,KMEM_OWNER_KERNEL);
+    tos_st_tpa_block=0;g_tt.tpa_lo=g_tt.tpa_hi=0u;tos_tpa_next=0u;
+}
 static void *tos_tpa_alloc(uint32_t bytes)
 {
     uint32_t top=tos_tpa_top(),p;
@@ -3803,6 +3828,7 @@ uint32_t kdbg_tos_load_stage;
 static int32_t tos_run_program_impl(const char *path)
 {
     uint32_t size=0u,tlen,dlen,blen,slen,reloc,total,loaded=0u,i,tpa_mark;
+    int tpa_top_level;
     uint8_t attr=0;
     uint8_t *file,*mem,*text,*data,*bss,*env_block=0;
     void *entry;
@@ -3858,6 +3884,8 @@ static int32_t tos_run_program_impl(const char *path)
        addresses to the guest, which reads and writes them (LDW installs its
        mousevec at +$10).  They must therefore be guest-accessible, and they are
        reset for every run. */
+    tos_tpa_ensure();
+    tpa_top_level=tos_tpa_free();             /* no other TOS program in the TPA */
     {uint32_t need=(uint32_t)(sizeof(tos_kbdvecs_t)+3u*sizeof(tos_iorec_t)+3u*TOS_IOREC_BYTES);
      uint8_t *blk=(uint8_t *)tos_tpa_alloc((need+15u)&~15u);
      tos_kbdvecs=0;tos_iorec[0]=tos_iorec[1]=tos_iorec[2]=0;
@@ -4146,6 +4174,10 @@ static int32_t tos_run_program_impl(const char *path)
     tos_screen=0;tos_heap=0;
     tos_window_enabled=0u;                    /* one run, one decision */
     tos_tpa_next=tpa_mark;                    /* release the program block (LIFO) */
+    /* The outermost program also gives back its KBDVECS/IOREC block, which
+       sits below tpa_mark: before, every run moved the TPA start up by it. */
+    if(tpa_top_level)tos_tpa_next=0u;
+    tos_tpa_release_st();
     kblock_cache_clear();
     /* Only report the cache when it is actually enabled: an unconditional
        "DISK CACHE: OFF ..." after every program was pure noise. */

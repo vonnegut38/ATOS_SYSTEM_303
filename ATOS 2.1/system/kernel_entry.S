@@ -1,3 +1,4 @@
+    .equ KERNEL_TT_TEXT,0x01040000      /* kernel code in TT-RAM, above a BIOS loaded from \AUTO */
     .section .kernel_header,"a"
     .ascii  "ASYSKERN"
     .word   1
@@ -10,6 +11,67 @@
     .section .text.startup,"ax"
     .globl kernel_entry
 kernel_entry:
+    /* Kernel code to TT-RAM (linker/kernel-sys.ld).  Only with a 68020/030
+       (cache handling below) and at least 4 MB of TT-RAM - an ST with a 030
+       card and ST-RAM alone keeps running the code from ST-RAM.  Handoff:
+       cpu_type at +9, tt_ram_bytes at +26 (kernel_main.c checks both). */
+    move.l 4(%sp),%a0
+    move.b 9(%a0),%d0
+    cmpi.b #2,%d0
+    blo 9f
+    cmpi.b #3,%d0
+    bhi 9f
+    cmpi.l #0x00400000,26(%a0)
+    blo 9f
+    move.l #__kmove_start,%d3          /* lo  (values of these four are taken */
+    move.l #__kmove_end,%d4            /* hi   before the table patches the  */
+    move.l #KERNEL_TT_TEXT,%d5         /* dst  instructions that hold them)  */
+    move.l %d5,%d6
+    sub.l %d3,%d6                      /* delta */
+    move.l %d3,%a1
+    move.l %d5,%a2
+1:  cmp.l %d4,%a1                      /* copy lo..hi (16-byte aligned) */
+    bhs.s 2f
+    move.l (%a1)+,(%a2)+
+    move.l (%a1)+,(%a2)+
+    move.l (%a1)+,(%a2)+
+    move.l (%a1)+,(%a2)+
+    bra.s 1b
+2:  lea __kreloc_start,%a1
+    suba.l %a2,%a2                     /* site */
+3:  moveq #0,%d0
+    move.w (%a1)+,%d0
+    beq.s 6f
+    cmpi.w #0x7fff,%d0
+    bne.s 4f
+    move.w (%a1)+,%d0
+    swap %d0
+    move.w (%a1)+,%d0
+    move.l %d0,%a2
+    bra.s 5f
+4:  add.l %d0,%a2
+    add.l %d0,%a2
+5:  move.l %a2,%a3                     /* site inside the moved range: */
+    cmp.l %d3,%a3                      /* patch the copy, not the original */
+    blo.s 7f
+    cmp.l %d4,%a3
+    bhs.s 7f
+    adda.l %d6,%a3
+7:  move.l (%a3),%d0
+    cmp.l %d3,%d0
+    blo.s 3b
+    cmp.l %d4,%d0
+    bhi.s 3b
+    add.l %d6,(%a3)
+    bra.s 3b
+6:  move.l %d6,kernel_text_delta
+    move.l %d5,kernel_tt_text_lo
+    move.l %d4,%d0
+    add.l %d6,%d0
+    move.l %d0,kernel_tt_text_hi
+    moveq #9,%d0
+    .word 0x4e7b,0x0002                /* movec d0,cacr: I-cache on + clear it */
+9:
     lea __bss_start,%a0
     lea __bss_end,%a1
 0:  cmpa.l %a1,%a0
@@ -846,6 +908,12 @@ kernel_dispatch_active_user:
     moveq #0,%d0
     move.w (%a0),%d0
     rts
+
+    .section .data
+    .globl kernel_text_delta,kernel_tt_text_lo,kernel_tt_text_hi
+kernel_text_delta:  .long 0          /* != 0: kernel code runs from TT-RAM */
+kernel_tt_text_lo:  .long 0
+kernel_tt_text_hi:  .long 0
 
     .section .bss
     .align 2

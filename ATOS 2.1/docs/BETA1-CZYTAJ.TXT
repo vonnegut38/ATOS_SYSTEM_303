@@ -9,6 +9,9 @@ komputera karte/dysk z danymi. ATOS zapisuje na dysk C: (FAT16).
 Atari Mega ST z akceleratorem 68030 i karta ET4000 (VOFA):
   a) TF536 (64 MB TT-RAM) + dysk IDE/CF
   b) PAK68/3 + FRAK/1 (16 MB TT-RAM) + dysk ACSI lub ACSI2STM (karta SD)
+  c) PAK68/3 bez FRAK (tylko 4 MB ST-RAM) + dysk ACSI: system startuje,
+     ale pulpit jest monochromatyczny (256 kolorow wymaga TT-RAM), nie ma
+     programow TOS w oknie ani trybu ST (gry na pelny ekran)
 Monitor kolorowy na karcie ET4000 (800x600).
 
 2. Pliki

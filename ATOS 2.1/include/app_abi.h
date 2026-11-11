@@ -101,6 +101,8 @@ enum atos_app_syscall {
     ATOS_CALL_FLOPPY_DIR = 63,      /* d1=capacity a0=buffer */
     ATOS_CALL_FLOPPY_READ = 64,     /* d1=capacity a0=name a1=buffer */
     ATOS_CALL_TOS_RUN = 65,         /* a0=path; d1=0 blocking, 1 queue cooperative TOS */
+#define ATOS_TOS_RUN_QUEUED 0x51554555  /* TOS_RUN: accepted, the TOS world is still starting */
+#define ATOS_ERR_NEEDS_TT  (-0x3e9)      /* TOS_RUN: the program needs the ST mode (16 MB TT-RAM) */
     ATOS_CALL_ABI_VERSION = 66,
     ATOS_CALL_HIRES_CLOCK = 67,     /* -> monotonic Timer C counts (~81 us) */
     ATOS_CALL_APP_ACTIVATE = 74,    /* a0=path a1=uint32[2]{pid,status}: activate

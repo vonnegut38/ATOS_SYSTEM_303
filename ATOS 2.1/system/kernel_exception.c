@@ -2318,6 +2318,10 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
            write-through and each one is a closed transaction (FAT[1] clean bit
            set again on commit), so there is nothing to write back here: this
            only drops the read cache, silences the YM and reports the volume. */
+        if(argument0<=1u){
+            /* clean end of the session: no disk check at the next boot */
+            extern int32_t kdbg_session_del;
+            (void)kfat_select_session(0);kdbg_session_del=kfat_delete_path("\\SYSTEM\\SESSION.RUN");}
         if(argument0==0u){
             volatile uint8_t *ym=(volatile uint8_t *)0xffff8800UL;uint8_t r;
             kblock_cache_clear();
@@ -3025,6 +3029,12 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
             int32_t r;
             if(kvideo_guard_active()||kgame_owns_screen()){
                 user_syscall_result=-0x3e5;return 0;}
+            /* 8 bpp: every window keeps a full-screen chunky buffer (800x600 =
+               480000 B).  Without TT-RAM (ST + 030 card, 4 MB ST-RAM) two of
+               them fill the machine and windows open undecorated or not at
+               all - stay in the mono/16-colour modes there. */
+            if(bpp>=8u){kmem_stats_t tts;kmem_get_tt_stats(&tts);
+                if(tts.total<4u*1024u*1024u){user_syscall_result=-0x3e8;return 0;}}
             r=kgfx_video_reconfigure_format(rw,rh,bpp);
             if(r>=0&&(request->wh&ATOS_DISPLAY_PREVIEW))
                 /* Zegar z PRZERWANIA Timer-C, nie z pollingu: straznik musi

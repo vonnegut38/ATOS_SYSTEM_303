@@ -11,6 +11,7 @@
  *   PASTE <folder>        copy (or move, after CUT) the remembered item here
  *   DELETE <path>         move to the trash, after a confirmation
  *   FORMAT <A|B>          format a floppy (ATOS_CALL_FLOPPY_FORMAT)
+ *   TOSCFG <path>         switches of TOS.CFG in the program's folder
  *
  * After a change it asks the desktop (service SYSTEM.DESK, message 'FREF')
  * to re-read its file window.
@@ -416,6 +417,60 @@ static void selftest(void)
     quit=1;
 }
 
+/* TOS SETTINGS: the switches of TOS.CFG next to a TOS program (they apply to
+   every program in that folder).  Click a line or press 1-4 to toggle; SAVE
+   writes the file and keeps any other line that was in it. */
+#define CFG_N 4u
+/* char arrays, not pointer tables: an .APP is position independent and a
+   table of pointers would hold link-time addresses */
+static const char cfg_key[CFG_N][12]={"FULLSCREEN=","WRITE=","MACHINE=","TTRAM="};
+static const char cfg_val[CFG_N][13]={"FULLSCREEN=1","WRITE=1","MACHINE=STE","TTRAM=1"};
+static const char cfg_txt[CFG_N][24]={"FULL SCREEN (ST MODE)","MAY WRITE TO ITS FOLDER","STE (NOT ST)","LOAD INTO FAST TT-RAM"};
+static char cfg_path[72],cfg_keep[200];
+static uint8_t cfg_on[CFG_N],cfg_mode;
+static int cfg_starts(const char *l,const char *k){while(*k){if(*l!=*k)return 0;++l;++k;}return 1;}
+static void cfg_lines(void)
+{
+    unsigned i;char b[44];
+    for(i=0;i<CFG_N;++i){sput(b,cfg_on[i]?"[X] ":"[ ] ",cfg_txt[i],sizeof b);say(i+1u,b,0);}
+}
+static void cfg_toggle(unsigned i){if(i<CFG_N){cfg_on[i]=(uint8_t)!cfg_on[i];cfg_lines();}}
+static void do_cfg_save(void)
+{
+    char out[300];unsigned i;int32_t r;
+    sput(out,"; TOS.CFG - ATOS TOS SETTINGS\r\n",cfg_keep,sizeof out);
+    for(i=0;i<CFG_N;++i)if(cfg_on[i]){scat(out,cfg_val[i],sizeof out);scat(out,"\r\n",sizeof out);}
+    r=gui_call(ATOS_CALL_SAVE,slen(out),0,(void *)cfg_path,out);
+    cfg_mode=0;
+    done(r<0?"COULD NOT SAVE TOS.CFG":"SAVED - APPLIES AT THE NEXT START");
+}
+static void op_toscfg(void)
+{
+    uint32_t attr=0;char dir[64],buf[256];int32_t fd,got=0;unsigned i,k;
+    if(!arg[0]||stat_of(arg,0,&attr)<0){say(0,"SELECT A TOS PROGRAM FIRST",0);dialog("TOS SETTINGS",0,"CLOSE",0);return;}
+    if(attr&0x10u)copytext(dir,arg,sizeof dir);else parent_of(dir,arg,sizeof dir);
+    join(cfg_path,dir,"TOS.CFG",sizeof cfg_path);
+    cfg_keep[0]=0;
+    fd=gui_call(ATOS_CALL_OPEN,0,0,(void *)cfg_path,0);
+    if(fd>=0){got=gui_call(ATOS_CALL_READ,(uint32_t)fd,sizeof buf-1u,buf,0);(void)gui_call(ATOS_CALL_CLOSE,(uint32_t)fd,0,0,0);}
+    if(got<0)got=0;
+    buf[got]=0;
+    for(i=0;i<(unsigned)got;){                       /* line by line */
+        char l[64];unsigned n2=0,known=0;
+        while(i<(unsigned)got&&buf[i]!='\r'&&buf[i]!='\n'){if(n2<63u)l[n2++]=(char)((buf[i]>='a'&&buf[i]<='z')?buf[i]-32:buf[i]);++i;}
+        while(i<(unsigned)got&&(buf[i]=='\r'||buf[i]=='\n'))++i;
+        l[n2]=0;
+        if(!n2||l[0]==';')continue;
+        for(k=0;k<CFG_N;++k)if(cfg_starts(l,cfg_key[k])){known=1;
+            if(cfg_starts(l,cfg_val[k])||(k!=2u&&l[slen(cfg_key[k])]=='Y'))cfg_on[k]=1;}
+        if(!known){scat(cfg_keep,l,sizeof cfg_keep);scat(cfg_keep,"\r\n",sizeof cfg_keep);}
+    }
+    say(0,"FOLDER: ",dir);
+    cfg_lines();
+    cfg_mode=1;
+    dialog("TOS SETTINGS","SAVE","CANCEL",do_cfg_save);
+}
+
 /* ---- input -------------------------------------------------------------------- */
 static void cancel(void){quit=1;}
 static void press_ok(void){if(on_ok)on_ok();else quit=1;}
@@ -429,6 +484,7 @@ static void event(const gui_message_t *m)
         if((uint32_t)(hires()-t_start)<4915u)return;   /* the Enter that opened us */
         if(scan==1u){cancel();return;}
         if(scan==0x1cu||ch==13u){if(b_ok)press_ok();else quit=1;return;}
+        if(cfg_mode&&ch>='1'&&ch<'1'+CFG_N){cfg_toggle(ch-'1');return;}
         if(has_input){
             if((scan==0x0eu||ch==8u)&&input_len){input[--input_len]=0;dirty=1;}
             else if(ch>32u&&ch<127u&&input_len<12u){input[input_len++]=(char)ch;input[input_len]=0;dirty=1;}
@@ -438,6 +494,7 @@ static void event(const gui_message_t *m)
     if(m->v[0]==KMOU){
         int x=(int16_t)(m->v[1]>>16)-wx,y=(int16_t)m->v[1]-wy-16;
         unsigned left=(m->v[2]>>24)&1u,press=left&&!prev_left;prev_left=left;
+        if(press&&cfg_mode&&y>=8+18&&y<8+18*(1+(int)CFG_N)){cfg_toggle((unsigned)(y-8-18)/18u);return;}
         if(!press||y<BTN_Y||y>=BTN_Y+24)return;
         if(b_ok&&x>=OK_X&&x<OK_X+BTN_W)press_ok();
         else if(b_cancel&&x>=CAN_X&&x<CAN_X+BTN_W){if(b_ok)cancel();else quit=1;}
@@ -472,6 +529,7 @@ int app_main(void)
     if(cmd[0]=='S'&&cmd[1]=='H')op_power(0);              /* SHUTDOWN */
     else if(cmd[0]=='R'&&cmd[1]=='E'&&cmd[2]=='S')op_power(1);   /* RESTART (not RENAME) */
     else if(cmd[0]=='I')op_info();
+    else if(cmd[0]=='T')op_toscfg();
     else if(cmd[0]=='N'){
         say(0,"NEW FOLDER IN: ",arg[0]?arg:"\\");
         if(!arg[0])copytext(arg,"\\",sizeof arg);

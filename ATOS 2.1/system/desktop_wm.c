@@ -404,6 +404,7 @@ static void show_notice(const char *s)
     notice_tick=hires();
     paint();
 }
+static void tos_rc_notice(const char *path,int32_t rc);
 /* The RUN prompt.  paint() adds it on top of a full desktop pass; typing
    uses paint_run(), which submits ONLY the prompt: the batch bounds are then
    the 340x56 box, so the kernel composes and flushes that rectangle instead
@@ -666,15 +667,7 @@ static void spawn_run(void)
        is used as the path as-is (full or relative), not under \SYSTEM\APP. */
     if(tos_program_path(run_buf)){
         int32_t rc=gui_call(ATOS_CALL_TOS_RUN,1,0,(void *)(uintptr_t)run_buf,0);
-        if(rc<0){
-            /* Numeric code, as the audit asked: "RUN FAILED" alone cannot
-               tell a missing file from a refused TOS domain or a failed spawn. */
-            uint32_t n_=(uint32_t)(-rc);char t_[24];unsigned k_=0;
-            const char *pf_="RUN FAILED rc=-";
-            while(*pf_&&k_<14u)t_[k_++]=*pf_++;
-            if(!n_){t_[k_++]='0';}else{char rv_[12];unsigned j_=0;while(n_){rv_[j_++]=(char)('0'+n_%10u);n_/=10u;}while(j_)t_[k_++]=rv_[--j_];}
-            t_[k_]=0;show_notice(t_);
-        }else show_notice("STARTED");
+        tos_rc_notice(run_buf,rc);   /* in words; unknown codes as "NAME TOS RC -n" */
         paint();
         return;
     }
@@ -855,7 +848,7 @@ static void icons_build(void)
     icon_count=0;
     /* The builtins always exist; the two drives live inside "My Atari" now.
        LAUNCH.CFG adds only user programs. */
-    icon_add(0,5,"My Atari",0,0,-1);   /* computer: lists C:, D:, HDDs */
+    icon_add(0,5,"MY ATARI",0,0,-1);   /* computer: lists C:, D:, HDDs */
     icon_add(3,2,"TRASH",0,1,-1);      /* recycle-bin window */
     icon_add(1,1,"TERMINAL",0,2,-1);   /* shell console window */
     for(i=0;i<launch_count;++i)
@@ -1228,7 +1221,7 @@ static void fb_browser_open(void)
                                        odpowiada pozycji kolumny (np. \USERS) */
     if(ma_refresh())ma_count=0;
     fb_ww=(uint16_t)(420+SIDE_W);fb_wh=380;   /* kolumna + dotychczasowa lista */
-    fb_open_at("\\USERS","My Atari");
+    fb_open_at("\\USERS","MY ATARI");
     kdbg_mya_open=((uint32_t)fb_open)|((uint32_t)fb_ww<<8)|((uint32_t)fb_wh<<24);
 }
 /* Klik w kolumne boczna: 0..ma_count-1 = dyski, dalej 3 skroty uzytkownika. */
@@ -1242,10 +1235,10 @@ static int fb_side_click(int sx,int sy)
     if(idx<(int)ma_count){
         char path[8];
         ma_path(path,(unsigned)idx);
-        fb_open_at(path,"My Atari");
+        fb_open_at(path,"MY ATARI");
     }else{
         unsigned k=(unsigned)(idx-(int)ma_count);
-        if(k<3u)fb_open_at(user_short_paths[k],"My Atari");
+        if(k<3u)fb_open_at(user_short_paths[k],"MY ATARI");
         else return 0;
     }
     return 1;
@@ -1316,7 +1309,7 @@ static void fb_run(const char *name)
     sp.path[i]=0;
     if(tos_program_path(sp.path)){
         r=gui_call(ATOS_CALL_TOS_RUN,1,0,(void *)(uintptr_t)sp.path,0);
-        if(r<0){tos_rc_notice(sp.path,r);return;}   /* "NAME TOS RC -n": which failure */
+        tos_rc_notice(sp.path,r);return;            /* in words, or "NAME TOS RC -n" */
     }else r=gui_call(SYS_SPAWN_ASYNC,0,0,&sp,0);
     show_notice(r<0?"RUN FAILED":"STARTED");
 }
@@ -2156,13 +2149,13 @@ static int tos_program_path(const char *path)
 /* Komunikat o NIEUDANYM spawnie: "NAZWA SPAWN RC -NNN".  Ten sam styl co
    tos_rc_notice(), zeby dalo sie od razu odczytac przyczyne (audyt: test 2 -
    pulpit pokazywal "TOS STARTED" dla pliku .APP, ktory w ogole nie wstawal). */
-static void spawn_rc_notice(const char *path,int32_t rc)
+static void rc_notice(const char *path,const char *w,int32_t rc)
 {
     char msg[34];unsigned k=0,i=0;
     const char *base=path;
     for(i=0;path[i];++i)if(path[i]=='\\')base=path+i+1;
     for(i=0;base[i]&&k<10u;++i)msg[k++]=base[i];
-    {const char *w=" SPAWN RC ";for(i=0;w[i]&&k<sizeof(msg)-12u;++i)msg[k++]=w[i];}
+    for(i=0;w[i]&&k<sizeof(msg)-12u;++i)msg[k++]=w[i];
     {uint32_t a=(uint32_t)rc;char d[12];unsigned m=0u;
      if(rc<0)a=0u-a;
      do{d[m++]=(char)('0'+(a%10u));a/=10u;}while(a&&m<11u);
@@ -2170,22 +2163,18 @@ static void spawn_rc_notice(const char *path,int32_t rc)
      while(m&&k<sizeof(msg)-1u)msg[k++]=d[--m];}
     msg[k]=0;show_notice(msg);
 }
+#define spawn_rc_notice(p,rc) rc_notice((p)," SPAWN RC ",(rc))
+/* What a TOS launch did, in words where the user can act on it; any other
+   code stays "NAME TOS RC -n" for a bug report. */
 static void tos_rc_notice(const char *path,int32_t rc)
 {
-    char msg[32];unsigned k=0,i=0;
-    const char *base=path;
-    for(i=0;path[i];++i)if(path[i]=='\\')base=path+i+1;
-    for(i=0;base[i]&&k<10u;++i)msg[k++]=base[i];
-    msg[k++]=' ';
-    msg[k++]='T';msg[k++]='O';msg[k++]='S';msg[k++]=' ';
-    msg[k++]='R';msg[k++]='C';msg[k++]=' ';
-    {uint32_t a=(uint32_t)rc;char d[12];unsigned n=0u;
-     if(rc<0)a=0u-a;                     /* unsigned negation: safe for INT32_MIN */
-     do{d[n++]=(char)('0'+(a%10u));a/=10u;}while(a&&n<11u);
-     if(rc<0)msg[k++]='-';
-     while(n&&k<sizeof(msg)-1u)msg[k++]=d[--n];}
-    msg[k]=0;
-    show_notice(msg);
+    const char *why=rc==(int32_t)ATOS_TOS_RUN_QUEUED?"TOS IS STARTING, PLEASE WAIT":
+                    rc==-0x2b1?"ONE TOS PROGRAM AT A TIME":
+                    rc==ATOS_ERR_NEEDS_TT?"NEEDS 16 MB TT-RAM (ST MODE)":
+                    rc==-2?"TOS PROGRAM NOT FOUND":
+                    (rc==-3||rc==-6||rc==-7)?"NOT ENOUGH MEMORY FOR TOS":
+                    rc>=0?"TOS STARTED":0;
+    if(why)show_notice(why);else rc_notice(path," TOS RC ",rc);
 }
 static void launch_run(unsigned index)
 {
@@ -2203,8 +2192,7 @@ static void launch_run(unsigned index)
         int32_t rc;
         show_notice("TOS WINDOW");
         rc=gui_call(ATOS_CALL_TOS_RUN,1,0,(void *)(uintptr_t)launch[index].path,0);
-        if(rc<0)tos_rc_notice(launch[index].path,rc);
-        else show_notice("TOS STARTED");
+        tos_rc_notice(launch[index].path,rc);
         return;
     }
     /* One instance per desktop: if the application is already running, only
@@ -2250,8 +2238,7 @@ static void launch_run(unsigned index)
            KOD bledu spawnu, zeby przyczyna byla widoczna od razu. */
         if(tos_program_path(launch[index].path)){
             int32_t rc=gui_call(ATOS_CALL_TOS_RUN,1,0,(void *)(uintptr_t)launch[index].path,0);
-            if(rc<0)tos_rc_notice(launch[index].path,rc);
-            else show_notice("TOS STARTED");
+            tos_rc_notice(launch[index].path,rc);
         }else spawn_rc_notice(launch[index].path,r);
         return;
     }

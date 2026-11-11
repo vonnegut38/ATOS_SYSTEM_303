@@ -63,15 +63,10 @@ FRESH_TOS = {"HWTEST": ["HWTEST.TOS"]}
 # --- clean desktop configuration ---------------------------------------------
 LAUNCH_CFG = """; ATOS desktop launcher - one entry per line: LABEL=path
 ; path is a full application path, or *TERMINAL / *TRASH for builtins,
-; *D\\FOLDER opens a folder.
-COMMANDER=\\SYSTEM\\APP\\AC.APP
-TERMINAL=*TERMINAL
-SYSINFO=\\SYSTEM\\APP\\SYSINFO.APP
+; *D\\FOLDER opens a folder.  The applications of the dock (DOCK.CFG) are
+; not repeated here: the desktop keeps the computer, the folders and the trash.
 TRASH=*TRASH
-TASKMGR=\\SYSTEM\\APP\\TASKMGR.APP
-PLASMA=\\SYSTEM\\APP\\PLASMA.APP
 ARKANOID=\\SYSTEM\\APP\\ARKANOID.APP
-MODPLAY=\\SYSTEM\\APP\\MODPLAY.APP
 TOS=*D\\TOS
 GAMES=*D\\GAMES
 """
@@ -80,17 +75,12 @@ THEME=2
 WALL=5
 TOSTA=0
 TOSTT=0
-My Atari=6,0
-TOS=6,1
-TERMINAL=6,2
-SYSINFO=6,3
-COMMANDER=6,4
-TRASH=6,5
-MODPLAY=5,0
-GAMES=5,1
-TASKMGR=5,2
-PLASMA=5,3
-ARKANOID=5,4
+MY ATARI=6,0
+GAMES=6,1
+TOS=6,2
+ARKANOID=6,3
+TERMINAL=6,4
+TRASH=6,6
 """
 DOCK_CFG = """COMMANDER=\\SYSTEM\\APP\\AC.APP
 COMMAND=\\SYSTEM\\APP\\COMMAND.APP

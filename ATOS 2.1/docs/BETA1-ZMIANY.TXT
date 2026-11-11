@@ -14,3 +14,20 @@ Poprawki po beta1 (2026-11-11)
 - swiat TOS w oknie ok. 4x szybszy (kopiowanie strony 0, porownanie ekranu,
   priorytet dla okna z fokusem); kursor nadal plynny
 - test dymny: dodatkowy krok "TOS w oknie: HWTEST"
+
+Zmiany 2026-11-11 (wieczor)
+- start na ST bez TT-RAM (PAK68/3 bez FRAK, 4 MB): pulpit mono, programy TOS
+  przez osobowosc TOS w ST-RAM; tryb ST i okno TOS wymagaja TT-RAM (komunikat)
+- z TT-RAM (>= 4 MB, 68030) kod jadra jest przenoszony do TT-RAM przy starcie
+- kontrola dysku przy starcie po nieczystym zamknieciu (reset/wylacznik):
+  wolne zgubione klastry, ucinanie zerwanych lancuchow, zgodnosc kopii FAT;
+  wynik w wierszu START; SHUT DOWN i RESTART zamykaja sesje czysto
+- FILE > SHUT DOWN... (na dole menu) oraz FILE > TOS SETTINGS...: przelaczniki
+  TOS.CFG (pelny ekran, zapis do folderu, STE, ladowanie do TT-RAM)
+- swiat TOS: komunikaty "TOS IS STARTING", "ONE TOS PROGRAM AT A TIME",
+  "NEEDS 16 MB TT-RAM"; okno programu, ktorego nie da sie zamknac: tytul
+  "- NOT RESPONDING"
+- pulpit: tylko MY ATARI, GAMES, TOS, ARKANOID, TERMINAL i kosz (aplikacje
+  sa w docku)
+- usunieta obsluga HOST_PROFILE=STARDUST (sluzyla jednemu tytulowi komercyjnemu)
+- test dymny: 4 konfiguracje (dodana ST bez TT-RAM), 29 krokow
