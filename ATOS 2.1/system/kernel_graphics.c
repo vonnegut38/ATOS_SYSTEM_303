@@ -727,9 +727,12 @@ void kgfx_pattern_fill(int32_t x,int32_t y,int32_t width,int32_t height,unsigned
        16, schodzimy do petli bajtowej (poprawnosc ponad szybkosc). */
     uint8_t tile[16u*16u];
     if(!clip_rect(&x,&y,&width,&height))return;
-    if(pattern==0u){kgfx_fill_rect(x,y,width,height,base);return;}
     surface=active_surface();
-    if(!surface.chunky){kgfx_fill_rect(x,y,width,height,base);return;}
+    /* Mono: every wallpaper is the bare EmuDesk desktop (IP_4PATT dither).
+       A wallpaper image or a colour pattern has no mono form - it used to
+       fill with entry 2, i.e. a black screen. */
+    if(!surface.chunky){kgfx_emutos_background(x,y,width,height);return;}
+    if(pattern==0u){kgfx_fill_rect(x,y,width,height,base);return;}
     if(pattern==5u){                     /* tapeta-obraz (WALL.DAT) */
         static uint16_t xmap[2048];
         volatile uint8_t *px=(volatile uint8_t *)surface.words;

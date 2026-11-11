@@ -31,3 +31,6 @@ Zmiany 2026-11-11 (wieczor)
   sa w docku)
 - usunieta obsluga HOST_PROFILE=STARDUST (sluzyla jednemu tytulowi komercyjnemu)
 - test dymny: 4 konfiguracje (dodana ST bez TT-RAM), 29 krokow
+- pulpit mono (ST bez TT-RAM albo tryb mono wybrany na TF536) wyglada jak
+  EmuDesk: szare tlo z kropek, bialy pasek menu z czarna linia, separatory
+  w menu; ikony zostaja ATOS-owe

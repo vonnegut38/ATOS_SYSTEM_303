@@ -2001,7 +2001,16 @@ static void dock_draw(void)
         e=(wm_rect_t){(int16_t)(r.x+r.w-1),r.y,1,r.h};wm_fill_rect(&d,&e,3u);
         e=(wm_rect_t){(int16_t)(r.x+1),(int16_t)(r.y+1),(uint16_t)(r.w-2),1};
         wm_fill_rect(&d,&e,(uint8_t)kgfx_theme_ramp_base());
-    }else wm_fill_rect(&d,&r,(wm_bpp==8u)?DOCK_BG:WM_PAPER);
+    }else{
+        wm_fill_rect(&d,&r,(wm_bpp==8u)?DOCK_BG:WM_PAPER);
+        if(wm_bpp!=8u){                /* mono: a black frame, like an EmuDesk box */
+            wm_rect_t e;
+            e=(wm_rect_t){r.x,r.y,r.w,1};wm_fill_rect(&d,&e,WM_INK);
+            e=(wm_rect_t){r.x,(int16_t)(r.y+r.h-1),r.w,1};wm_fill_rect(&d,&e,WM_INK);
+            e=(wm_rect_t){r.x,r.y,1,r.h};wm_fill_rect(&d,&e,WM_INK);
+            e=(wm_rect_t){(int16_t)(r.x+r.w-1),r.y,1,r.h};wm_fill_rect(&d,&e,WM_INK);
+        }
+    }
     for(k=0;k<3;++k){
         c=(wm_rect_t){(int16_t)(r.x+(dock_big?9:5)),(int16_t)(r.y+(r.h-12)/2+k*5),12,2};
         wm_fill_rect(&d,&c,WM_INK);   /* czarne kreski na jasnym tle (i w mono) */

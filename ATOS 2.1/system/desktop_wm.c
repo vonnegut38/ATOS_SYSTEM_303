@@ -500,7 +500,7 @@ static void mn_add_list(void)
     for(i=0;i<items;++i){
         const char *lbl=mn[menu_which].item[i].label;
         int16_t y=(int16_t)(MENU_Y+(int)i*MENU_ROW);
-        if(lbl[0]=='-'){add(GUI_FILL,(int16_t)(bx+4),(int16_t)(y+MENU_ROW/2),(uint16_t)(bw-8),1,3,0);continue;}
+        if(lbl[0]=='-'){add(GUI_FILL,(int16_t)(bx+4),(int16_t)(y+MENU_ROW/2),(uint16_t)(bw-8),1,(uint16_t)(chunky?3u:0u),0);continue;}
         if(i==menu_sel){
             /* Inverse video: black bar, white glyphs (background 0). */
             add(GUI_FILL,(int16_t)(bx+2),(int16_t)(y+1),(uint16_t)(bw-4),(uint16_t)(MENU_ROW-2),0,0);
@@ -603,7 +603,8 @@ static void paint(void)
                   ((uint32_t)352u<<16)|(uint16_t)56u,run_mode?1u:0u);
     old_run=run_mode;
     paint_icons(!full_background);
-    if(theme_bar_gradient()){                                /* steel top bar */
+    if(!chunky)add(GUI_FILL,0,0,SCRW,16,1,0);           /* mono: plain white bar, as EmuDesk */
+    else if(theme_bar_gradient()){                           /* steel top bar */
         unsigned tb;int16_t by=0;
         for(tb=0;tb<4u;++tb){add(GUI_FILL,0,by,SCRW,4,(uint16_t)(theme_ramp+tb),0);by=(int16_t)(by+4);}
     }else{
