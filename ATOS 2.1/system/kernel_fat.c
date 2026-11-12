@@ -745,9 +745,33 @@ static int ck_dir_sector(uint32_t lba,unsigned *sp,int fix,kfat_check_t *r,int *
     }
     return 1;
 }
+void (*kfat_check_progress)(unsigned percent,unsigned phase);
+static unsigned ck_last_pct=0xffffu,ck_last_phase;
+static uint32_t ck_alloc;            /* allocated clusters (FAT copy 0) */
+static const kfat_check_t *ck_r;static int ck_fix;
+uint32_t kfat_check_fixed;           /* repairs written so far (boot screen) */
+/* Weights: FAT copies 0-15 %, the tree 15-85 % (clusters walked out of the
+   allocated ones), lost clusters 85-99 %, marking clean 100 %. */
+static void ck_progress(unsigned phase,uint32_t done,uint32_t total)
+{
+    static const uint8_t lo[5]={0,0,15,85,99},span[5]={0,15,70,14,1};
+    unsigned pct;
+    if(!kfat_check_progress)return;
+    kfat_check_fixed=(ck_fix&&ck_r)?ck_r->freed+ck_r->cut+ck_r->fat_copy_fixed:0u;
+    if(total==0u)total=1u;
+    if(done>total)done=total;
+    pct=lo[phase]+(unsigned)((uint32_t)span[phase]*done/total);   /* done <= 65538 */
+    if(pct>100u)pct=100u;
+    {static uint32_t last_fixed;
+     if(pct==ck_last_pct&&phase==ck_last_phase&&kfat_check_fixed==last_fixed)return;
+     last_fixed=kfat_check_fixed;}
+    ck_last_pct=pct;ck_last_phase=phase;
+    kfat_check_progress(pct,phase);
+}
 int kfat_check(int fix,kfat_check_t *r)
 {
     uint32_t i,bytes;unsigned sp=0;int end=0;uint16_t c,v;
+    ck_last_pct=0xffffu;ck_last_phase=0u;ck_alloc=0u;ck_r=r;ck_fix=fix;kfat_check_fixed=0u;
     if(!r)return -FAT_WRITE_INVALID;
     {uint8_t *p=(uint8_t *)r;for(i=0;i<sizeof *r;++i)p[i]=0;}
     if(!logical_sector_size||fat_bits!=16u)return -FAT_WRITE_READ_ONLY;
@@ -757,20 +781,32 @@ int kfat_check(int fix,kfat_check_t *r)
     for(i=0;i<bytes;++i)ck_map[i]=0;
     ck_map[0]|=3u;                                     /* clusters 0, 1 */
     r->complete=1;
-    /* 1. FAT copies: copy 0 is written first by every change */
-    if(fat_copies>1u){
-        for(i=0;i<fat_sectors;i++){
-            unsigned k;
-            if(!kblock_read(fat_start+i,1u,ck_buf)||!kblock_read(fat_start+fat_sectors+i,1u,io_data))goto io;
+    /* 1. FAT copies: copy 0 is written first by every change.  Copy 0 is
+       read in full anyway, so it also gives the allocated cluster count the
+       progress of step 2 is measured against. */
+    ck_progress(1u,0u,1u);
+    for(i=0;i<fat_sectors;i++){
+        unsigned k;
+        if(!kblock_read(fat_start+i,1u,ck_buf))goto io;
+        for(k=0;k<512u;k+=2u){
+            uint32_t cl=i*256u+k/2u;uint16_t e=le16(ck_buf+k);
+            if(cl>=2u&&cl<cluster_count+2u&&e!=0u&&e<0xfff0u)++ck_alloc;
+            else if(cl>=2u&&cl<cluster_count+2u&&e>=0xfff8u)++ck_alloc;
+        }
+        if(fat_copies>1u){
+            if(!kblock_read(fat_start+fat_sectors+i,1u,io_data))goto io;
             for(k=0;k<512u;k++)if(ck_buf[k]!=io_data[k])break;
             if(k<512u){++r->fat_copy_fixed;
                 if(fix&&!kblock_write(fat_start+fat_sectors+i,1u,ck_buf)){write_failed=1;goto io;}}
         }
-        fat_cache_lba=0xffffffffUL;
+        ck_progress(1u,i+1u,fat_sectors);
     }
+    fat_cache_lba=0xffffffffUL;
+    ck_progress(2u,0u,1u);
     /* 2. the tree: root directory, then a stack of subdirectories */
     for(i=0;i<root_physical_sectors&&!end;i++)
         if(!ck_dir_sector(root_start+i,&sp,fix,r,&end))goto io;
+    ck_progress(2u,r->used,ck_alloc);
     while(sp){
         uint16_t dir=ck_stack[--sp];uint32_t guard=0;
         c=dir;
@@ -781,9 +817,12 @@ int kfat_check(int fix,kfat_check_t *r)
             if(end||!read_fat_entry(c,&v)||fat_is_eoc(v)||!valid_cluster(v)||++guard>cluster_count)break;
             c=v;
         }
+        ck_progress(2u,r->used,ck_alloc);
     }
+    ck_progress(3u,0u,1u);
     /* 3. lost clusters: allocated in the FAT, reachable from nowhere */
     for(c=2u;(uint32_t)c<cluster_count+2u;++c){
+        if(!(c&255u))ck_progress(3u,c,cluster_count+2u);
         if(ck_map[c>>3]&(1u<<(c&7u)))continue;
         if(!read_fat_entry(c,&v))goto io;
         if(v==0u||fat_is_bad(v))continue;
@@ -791,6 +830,7 @@ int kfat_check(int fix,kfat_check_t *r)
         if(fix&&r->complete&&!r->crossed){if(!ck_set_fat(c,0u))goto io;++r->freed;}
         if(c==0xffffu)break;
     }
+    ck_progress(4u,1u,1u);
     kmem_free(ck_map,KMEM_OWNER_KERNEL);ck_map=0;
     if(fix&&r->complete&&!r->crossed&&volume_health!=FAT_HEALTH_CLEAN){
         if(kfat_volume_repair()==0)r->clean_after=1;

@@ -61,6 +61,10 @@ assert(kfat_mount(1,"BGM")==FAT_MOUNTED);
 #endif
 }
 static void verify_source(void){uint32_t got;unsigned i;assert(kfat_load_path("/SOURCE.TXT",buf,sizeof(buf),&got)==FAT_FILE_FOUND&&got==1500);for(i=0;i<1500;i++)assert(buf[i]==(uint8_t)(i*7));}
+#ifndef FAT_TEST_CACHE
+static unsigned pg_last,pg_calls,pg_phase,pg_bad;static uint32_t pg_fixed;
+static void pg_cb(unsigned pct,unsigned phase){if(pct<pg_last||phase<pg_phase||pct>100u)pg_bad=1;pg_last=pct;pg_phase=phase;++pg_calls;if(kfat_check_fixed>pg_fixed)pg_fixed=kfat_check_fixed;}
+#endif
 static void verify_fats(void){assert(!memcmp(disk+(1+ratio)*512,disk+(1+ratio+fs)*512,fs*512));}
 int main(void){unsigned r,n,total;uint32_t size;uint8_t attr;
  for(r=1;r<=2;r++){
@@ -115,7 +119,12 @@ int main(void){unsigned r,n,total;uint32_t size;uint8_t attr;
   assert(kfat_check(0,&ck)==0&&ck.files==1&&ck.used==3&&!ck.lost&&!ck.bad&&!ck.crossed&&ck.complete&&ck.clean_after);
   /* a lost chain (allocated, referenced by nothing) is freed */
   fixture(1);fat(40,41);fat(41,0xffff);
+  /* progress for the boot screen: monotonic, every phase, ends at 100 %,
+     and the repairs are counted while they are written */
+  kfat_check_progress=pg_cb;
   assert(kfat_check(1,&ck)==0&&ck.lost==2&&ck.freed==2&&ck.clean_after);
+  kfat_check_progress=0;
+  assert(!pg_bad&&pg_calls>=4u&&pg_last==100u&&pg_phase==4u&&pg_fixed==2u);
   v=(uint16_t)(disk[2*512+40*2]|disk[2*512+40*2+1]<<8);assert(v==0);
   v=(uint16_t)(disk[(2+64)*512+41*2]|disk[(2+64)*512+41*2+1]<<8);assert(v==0);   /* both copies */
   /* a chain that runs into a free cluster is cut at its last good cluster */

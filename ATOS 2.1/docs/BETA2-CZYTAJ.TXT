@@ -57,7 +57,10 @@ wyniku z prawdziwym sprzetem.
 Jesli poprzednia sesja nie zostala zamknieta przez SHUT DOWN albo RESTART
 (reset, wylacznik, zawieszenie), BIOS w wierszu START pokazuje DISK CHECK:
 sprawdza caly dysk C:, zwalnia zgubione klastry, ucina zerwane lancuchy
-i uzgadnia kopie FAT.  Wynik widac w tym samym wierszu przez ~2 s.
+i uzgadnia kopie FAT.  W trakcie wiersz START pokazuje etap, wlasny pasek
+i procent, np. "DISK FILES [######----------] 37%" (etapy: FAT, FILES,
+SPACE, DONE); gdy cos zostalo naprawione, zamiast etapu jest "FIX <liczba
+napraw>".  Wynik widac w tym samym wierszu przez ~2 s.
 Plikow z krzyzujacymi sie lancuchami system nie naprawia sam - zostaja
 tylko do odczytu, uzyj FIXDISK.
 

@@ -397,6 +397,30 @@ static void boot_pause(void)
     uint32_t n=10000000UL;
     __asm__ volatile("1: subq.l #1,%0\n\tbne.s 1b":"+d"(n));
 }
+/* Boot screen while the disk is checked: the START line carries the step,
+   its own bar and percentage, e.g. "DISK FILES [######----------] 37%";
+   once something was written the step becomes "FIX <repairs>".  The boot
+   bar keeps its level: the ROM's bar only grows. */
+static void boot_check_progress(unsigned pct,unsigned phase)
+{
+    static const char *const step[5]={"","FAT","FILES","SPACE","DONE"};
+    static char m[40];unsigned n=0,k,fill;char d[12];uint32_t v;const char *t;
+    t="DISK ";while(*t)m[n++]=*t++;
+    if(kfat_check_fixed){
+        t="FIX ";while(*t)m[n++]=*t++;
+        v=kfat_check_fixed;k=0;while(v&&k<6u){d[k++]=(char)('0'+v%10u);v/=10u;}
+        while(k)m[n++]=d[--k];
+    }else{t=step[phase<5u?phase:0u];while(*t)m[n++]=*t++;}
+    m[n++]=' ';m[n++]='[';
+    fill=pct>100u?16u:pct*16u/100u;
+    for(k=0;k<16u;++k)m[n++]=k<fill?'#':'-';
+    m[n++]=']';m[n++]=' ';
+    if(pct>=100u)m[n++]='1';
+    if(pct>=10u)m[n++]=(char)('0'+(pct/10u)%10u);
+    m[n++]=(char)('0'+pct%10u);m[n++]='%';
+    m[n]=0;
+    boot_show((uint16_t)(45u+boot_completed*35u/11u),m);
+}
 static int boot_disk_check(void)
 {
     static const char flag[]="\\SYSTEM\\SESSION.RUN";
@@ -405,9 +429,11 @@ static int boot_disk_check(void)
     if(had||kfat_health()==FAT_HEALTH_DIRTY){
         boot_loading("DISK CHECK");
         g_boot_disk_checked=1u;
-        if(kfat_check(1,r)!=0)boot_fail("DISK CHECK","I/O ERROR");
+        kfat_check_progress=boot_check_progress;
+        if(kfat_check(1,r)!=0){kfat_check_progress=0;boot_fail("DISK CHECK","I/O ERROR");}
         else{
             static char m[72];unsigned n=0;const char *t="DISK CHECK: ";
+            kfat_check_progress=0;
             wrote=r->freed||r->cut||r->fat_copy_fixed;
             while(*t)m[n++]=*t++;
             n=boot_put_count(m,n,r->freed," LOST CLUSTERS FREED");

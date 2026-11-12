@@ -66,3 +66,6 @@ Zmiany 2026-11-11 (wieczor)
   strzalki, Spacja - strona w dol, Help - strona w gore, ClrHome - poczatek
 - poprawka: rozwiniete menu nad oknem programu - klikniecie trafia do menu,
   a nie do okna pod nim
+- kontrola dysku: postep w wierszu START (etap, pasek, procent, liczba napraw)
+- poprawka: kernel panic (blad magistrali w page0_copy) przy starcie programu
+  TOS w oknie - wskazniki kopiowania strony 0 gubione przez wywolanie funkcji

@@ -32,6 +32,11 @@ typedef struct {
     uint8_t complete,clean_after,pad[2];
 } kfat_check_t;
 int kfat_check(int fix,kfat_check_t *r);
+/* Progress of kfat_check for the boot screen: called with 0..100 and the
+   phase (1 FAT copies, 2 files and folders, 3 lost clusters, 4 marking the
+   volume clean) whenever the percentage or the phase changes.  0 = none. */
+extern void (*kfat_check_progress)(unsigned percent,unsigned phase);
+extern uint32_t kfat_check_fixed;    /* repairs written so far, for the label */
 /* Geometry of the active volume in TOS logical sectors; fails if no volume
    is mounted or its geometry cannot be represented by the nine BPB words. */
 int kfat_tos_bpb(uint16_t words[9]);
