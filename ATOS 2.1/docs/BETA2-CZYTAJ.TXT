@@ -76,8 +76,15 @@ OPTIONS INSTALL ICON, INSTALL APPLICATION (typ pliku -> program .APP),
         TOS SETTINGS (pelny ekran, zapis do folderu, STE, TT-RAM),
         SET PREFERENCES, CACHE (cache 68030), SETTINGS, THEMES,
         OPEN TERMINAL, SAVE DESKTOP
-Podglad tekstu: OPTIONS > INSTALL APPLICATION na \SYSTEM\APP\AC.APP z typem
-TXT - wtedy dwuklik na pliku .TXT pokazuje go w Atari Commanderze.
+Podglad tekstu: dwuklik na pliku .TXT otwiera go w Atari Commanderze
+(skojarzenie mozna zmienic: OPTIONS > INSTALL APPLICATION).
+Prawy przycisk myszy:
+  na pulpicie   NEW FOLDER (folder na pulpicie = \USERS\DESKTOP), PASTE,
+                REFRESH, ARRANGE ICONS, SAVE DESKTOP
+  na pliku      OPEN, INFO, COPY, CUT, PASTE (INTO), RENAME, DELETE,
+                ICON CHANGE
+  w oknie       NEW FOLDER, PASTE, SELECT ALL, REFRESH
+  na folderze z pulpitu  COPY, PASTE INTO, RENAME, DELETE
 Shift+klik w oknie plikow = zaznacz wiele plikow (COPY/CUT/DELETE na calosci).
 DESK > SHUT DOWN...   bezpieczne zamkniecie ("IT IS NOW SAFE TO SWITCH OFF")
 DESK > RESTART...     restart

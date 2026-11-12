@@ -297,8 +297,9 @@ static uint32_t dbl_tick;
 static int hover_icon=-1;      /* icon under the mouse (colour hover state) */
 
 /* ---- right-click context menu -------------------------------------------- */
-#define CTX_MAX 8u
-enum{CA_REFRESH,CA_ARRANGE,CA_SAVE,CA_PASTE,CA_OPEN,CA_INFO,CA_DELETE,CA_ICON,CA_COPY,CA_UNPT,CA_UNPH,CA_NEWDIR};
+#define CTX_MAX 12u
+enum{CA_REFRESH,CA_ARRANGE,CA_SAVE,CA_PASTE,CA_OPEN,CA_INFO,CA_DELETE,CA_ICON,CA_COPY,CA_UNPT,CA_UNPH,CA_NEWDIR,
+     CA_CUT,CA_RENAME,CA_NEWDESK,CA_SELALL};
 #define CTX_W 168
 #define CTX_ROW 18
 static uint8_t ctx_open;
@@ -1687,33 +1688,102 @@ static const dir_ent_t *ctx_entry(void)
     return &fb_all[fb_page*FB_ROWS+(unsigned)(ctx_file_row-1)];
 }
 
-/* COPY puts "C<path>" into \SYSTEM\CLIP.TXT - the same clipboard as
-   FILE > COPY - and PASTE lets FILEOPS.APP copy it (folders recursively)
-   into the folder that was right-clicked, or the window's own folder. */
-static void ctx_copy(void)
+/* COPY / CUT put "C<paths>" / "M<paths>" into \SYSTEM\CLIP.TXT - the same
+   clipboard as FILE > COPY / CUT - and PASTE lets FILEOPS.APP copy or move
+   it (folders recursively) into the folder that was right-clicked, the
+   window's own folder, or the desktop (\USERS\DESKTOP, shown as icons).
+   A right click on a MARKED row takes every marked item, like the menu. */
+static void ctx_clip(int cut)
 {
+    char *l=cfg_buffer();unsigned o=1,k,d,e;
+    if(!l)return;
+    l[0]=cut?'M':'C';
     if(ctx_what==2u){
-        char b[66];unsigned l=1;fb_full_path(b+1,ctx_file_row);b[0]='C';
-        while(b[l])++l;
-        if(gui_call(60,l,0,(void *)"\\SYSTEM\\CLIP.TXT",b)>=0)clip_set=1;
-    }
+        const dir_ent_t *ce=&fb_all[fb_page*FB_ROWS+(unsigned)(ctx_file_row-1)];
+        if(fb_marks&&ce->padding[0]){
+            for(k=0;k<fb_total&&o+70u<2000u;++k){
+                if(!fb_all[k].padding[0])continue;
+                for(d=0;fb_path[d]&&d<60u;++d)l[o++]=fb_path[d];
+                if(d&&fb_path[d-1]!='\\')l[o++]='\\';
+                for(e=0;e<12u&&fb_all[k].name[e];++e)l[o++]=fb_all[k].name[e];
+                l[o++]='\r';l[o++]='\n';
+            }
+        }else{fb_full_path(l+1,ctx_file_row);while(l[o])++o;}
+    }else if(ctx_what==1u&&ctx_icon>=0&&icons[ctx_icon].li>=0&&launch[icons[ctx_icon].li].path[0]){
+        const char *p=launch[icons[ctx_icon].li].path;   /* folder icon: its folder */
+        while(*p&&o<66u)l[o++]=*p++;
+    }else return;
+    l[o]=0;
+    if(gui_call(ATOS_CALL_SAVE,o,0,(void *)"\\SYSTEM\\CLIP.TXT",l)>=0){
+        clip_set=1;show_notice(cut?"CUT - PASTE MOVES IT":"COPIED - PASTE IT INTO A FOLDER");}
 }
 static void fileops(const char *cmd,const char *path);
 static void ctx_paste(void)
 {
     char p[64];const dir_ent_t *e=ctx_entry();
-    if(e&&(e->attributes&FB_ATTR_DIR))fb_full_path(p,ctx_file_row);
+    if(ctx_what==1u&&ctx_icon>=0&&icons[ctx_icon].li>=0&&launch[icons[ctx_icon].li].builtin==3u)
+        copytext(p,launch[icons[ctx_icon].li].path,sizeof p);       /* folder icon */
+    else if(ctx_what==0u||ctx_what==1u)copytext(p,"\\USERS\\DESKTOP",sizeof p);
+    else if(e&&(e->attributes&FB_ATTR_DIR))fb_full_path(p,ctx_file_row);
     else copytext(p,fb_open?fb_path:"\\USERS\\DESKTOP",sizeof p);
     fileops("PASTEGO",p);
+}
+static void launch_load(void);
+static void load_dyn_icons(void);
+static uint32_t cfg_len(const char *s);
+/* LAUNCH.CFG changed (a folder made or pasted on the desktop, an icon
+   removed): reload the launcher and rebuild the icons.  Icons that already
+   existed keep their place, a new one goes to the first free cell. */
+static void desk_reload(void)
+{
+    static struct {char label[13];int8_t gx,gy;} old[ICON_MAX];
+    unsigned i,j,n=icon_count;
+    for(i=0;i<n&&i<ICON_MAX;++i){copytext(old[i].label,icons[i].label,sizeof old[i].label);old[i].gx=icons[i].gx;old[i].gy=icons[i].gy;}
+    launch_load();
+    icons_build();
+    load_dyn_icons();                 /* app icons follow launcher indices */
+    for(i=0;i<icon_count;++i){
+        int found=0;
+        for(j=0;j<n;++j)if(text_eq(icons[i].label,old[j].label)){icons[i].gx=old[j].gx;icons[i].gy=old[j].gy;found=1;break;}
+        if(!found){icons[i].gx=0;icons[i].gy=0;}          /* collides -> first free cell */
+    }
+    icons_clamp();
+    bg_dirty=1;
+}
+/* Drop the LAUNCH.CFG line "label=..." (in place: the output never runs
+   ahead of the input). */
+static void launch_cfg_drop(const char *label)
+{
+    char *b=read_all("\\SYSTEM\\LAUNCH.CFG");uint32_t n,i=0,o=0;
+    if(!b)return;
+    n=cfg_len(b);
+    while(i<n){
+        uint32_t st=i,k=0;int hit=1;
+        while(i<n&&b[i]!='\n')++i;
+        if(i<n)++i;
+        while(label[k]){if(st+k>=i||b[st+k]!=label[k]){hit=0;break;}++k;}
+        if(hit){uint32_t q=st+k;while(q<i&&(b[q]==' '||b[q]=='\t'))++q;hit=(q<i&&b[q]=='=');}
+        if(hit)continue;
+        while(st<i)b[o++]=b[st++];
+    }
+    (void)gui_call(ATOS_CALL_SAVE,o,0,(void *)"\\SYSTEM\\LAUNCH.CFG",b);
 }
 static void ctx_delete(void)
 {
     if(ctx_what==1u){
-        /* Desktop program shortcut: drop it from the launcher list. */
+        /* A desktop icon: a folder made on the desktop goes to the trash,
+           any other shortcut only loses its icon (the program stays). */
         if(ctx_icon>=0&&icons[ctx_icon].li>=0){
-            launch[icons[ctx_icon].li].builtin=0;   /* mark removable? no-op: keep simple */
-        }
-        copytext(status,"DELETE (DESKTOP)",sizeof(status));
+            const launch_t *L=&launch[icons[ctx_icon].li];char label[13];
+            int own=L->builtin==3u&&L->path[0]=='\\';
+            const char *d="\\USERS\\DESKTOP\\";unsigned k;
+            for(k=0;d[k];++k)if(!own||L->path[k]!=d[k]){own=0;break;}
+            if(own&&gui_call(SYS_TRASH,0,0,(void *)L->path,0)<0){show_notice("DELETE FAILED");return;}
+            copytext(label,L->label,sizeof label);
+            launch_cfg_drop(label);
+            desk_reload();
+            show_notice(own?"MOVED TO TRASH":"ICON REMOVED");
+        }else show_notice("THIS ICON CANNOT BE DELETED");
     }else if(ctx_what==2u){
         char p[64];fb_full_path(p,ctx_file_row);
         {int32_t r=gui_call(SYS_TRASH,0,0,(void *)p,0);
@@ -1746,6 +1816,10 @@ static void ctx_activate(void)
     uint8_t act;
     ctx_open=0;bg_dirty=1;
     (void)gfx(GFX_OVERLAY,0,0,0);
+    /* wipe the popup's own pixels first: the action may open a window or
+       hand over to FILEOPS before the next full repaint gets here */
+    n=0;add_bg(ctx_x,ctx_y,CTX_W,(uint16_t)(ctx_items*CTX_ROW+4));
+    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
     if(ctx_sel<0||ctx_sel>=ctx_items){paint();return;}
     act=ctx_act[ctx_sel];
     switch(act){
@@ -1757,7 +1831,14 @@ static void ctx_activate(void)
     case CA_INFO:ctx_info();break;
     case CA_DELETE:ctx_delete();break;
     case CA_ICON:if(ctx_what==1u)icp_open_it(ctx_icon,-1);else icp_open_it(-1,ctx_file_row);break;
-    case CA_COPY:ctx_copy();break;
+    case CA_COPY:ctx_clip(0);break;
+    case CA_CUT:ctx_clip(1);break;
+    case CA_RENAME:{char p[64];
+        if(ctx_what==1u&&ctx_icon>=0&&icons[ctx_icon].li>=0)copytext(p,launch[icons[ctx_icon].li].path,sizeof p);
+        else fb_full_path(p,ctx_file_row);
+        fileops("RENAME",p);}break;
+    case CA_NEWDESK:fileops("NEWDIR","\\USERS\\DESKTOP");break;
+    case CA_SELALL:mn_builtin('A');break;
     case CA_UNPT:case CA_UNPH:{char p[64];fb_full_path(p,ctx_file_row);fileops(act==CA_UNPT?"/T":"/H",p);}break;
     case CA_NEWDIR:fileops("NEWDIR",fb_path);break;
     }
@@ -1787,18 +1868,27 @@ static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
     unsigned k;
     ctx_what=what;ctx_icon=icon;ctx_file_row=file_row;ctx_k=0;
     if(what==0u){
+        ctx_item("NEW FOLDER",CA_NEWDESK);
+        ctx_item("PASTE",CA_PASTE);
         ctx_item("REFRESH",CA_REFRESH);
         ctx_item("ARRANGE ICONS",CA_ARRANGE);
         ctx_item("SAVE DESKTOP",CA_SAVE);
-        if(clip_set)ctx_item("PASTE",CA_PASTE);
     }else if(what==1u){
         ctx_item("OPEN",CA_OPEN);
         ctx_item("INFO",CA_INFO);
+        if(icon>=0&&icons[icon].li>=0&&launch[icons[icon].li].builtin==3u){
+            ctx_item("COPY",CA_COPY);
+            ctx_item("PASTE INTO",CA_PASTE);
+            {const char *d="\\USERS\\DESKTOP\\",*q=launch[icons[icon].li].path;unsigned k=0;
+             while(d[k]&&q[k]==d[k])++k;
+             if(!d[k])ctx_item("RENAME",CA_RENAME);}      /* a folder made on the desktop */
+        }
         ctx_item("DELETE",CA_DELETE);
         ctx_item("ICON CHANGE",CA_ICON);
     }else if(what==3u){
-        ctx_item("PASTE",CA_PASTE);
         ctx_item("NEW FOLDER",CA_NEWDIR);
+        ctx_item("PASTE",CA_PASTE);
+        ctx_item("SELECT ALL",CA_SELALL);
         ctx_item("REFRESH",CA_REFRESH);
     }else{
         const dir_ent_t *e=ctx_entry();
@@ -1813,7 +1903,9 @@ static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
         }
         ctx_item("INFO",CA_INFO);
         ctx_item("COPY",CA_COPY);
-        if(e&&(e->attributes&FB_ATTR_DIR))ctx_item("PASTE",CA_PASTE);
+        ctx_item("CUT",CA_CUT);
+        ctx_item(e&&(e->attributes&FB_ATTR_DIR)?"PASTE INTO":"PASTE",CA_PASTE);
+        ctx_item("RENAME",CA_RENAME);
         ctx_item("DELETE",CA_DELETE);
         ctx_item("ICON CHANGE",CA_ICON);
     }
@@ -2987,7 +3079,8 @@ int app_main(void)
         if(!m.v[0])continue;
         /* FILEOPS (rename, copy, delete ...) asks for a fresh file window. */
         if(m.v[0]==0x46524546u){prefs_load();if(fb_open){(void)fb_load(fb_path);fb_paint();}continue;}
-        if(m.v[0]==0x46474f54u){fb_goto();continue;}        /* 'FGOT': SEARCH opened a hit */
+        if(m.v[0]==0x46474f54u){fb_goto();continue;}
+        if(m.v[0]==0x4644534bu){desk_reload();paint();continue;}   /* 'FDSK': LAUNCH.CFG changed */        /* 'FGOT': SEARCH opened a hit */
         if(m.sender!=0u&&m.sender!=(uint32_t)gui_pid)continue;
         if(m.v[0]==KKEY){
             uint32_t type=(m.v[1]>>24)&0xffu,scan=m.v[1]&0x7fu,ch=m.v[2];

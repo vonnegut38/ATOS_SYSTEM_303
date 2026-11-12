@@ -33,6 +33,8 @@ time.sleep(38)
 for s in st:
     if s[0]=="dbl": ev(s[1],s[2],0); time.sleep(0.3); ev(s[1],s[2],1); ev(s[1],s[2],0); ev(s[1],s[2],1); ev(s[1],s[2],0)
     elif s[0]=="clk": ev(s[1],s[2],0); time.sleep(0.3); ev(s[1],s[2],1); ev(s[1],s[2],0)
+    elif s[0]=="rclk": ev(s[1],s[2],0); time.sleep(0.4); ev(s[1],s[2],2); time.sleep(0.3); ev(s[1],s[2],0)
+    elif s[0]=="mv": ev(s[1],s[2],0)
     elif s[0]=="sclk": ev(s[1],s[2],0); time.sleep(0.5); ev(s[1],s[2],1); time.sleep(0.4); ev(s[1],s[2],0)
     elif s[0]=="key": c("hatari-event keypress %s"%s[1],0.3)
     elif s[0]=="kd": c("hatari-event keydown %s"%s[1],0.3)

@@ -69,3 +69,15 @@ Zmiany 2026-11-11 (wieczor)
 - kontrola dysku: postep w wierszu START (etap, pasek, procent, liczba napraw)
 - poprawka: kernel panic (blad magistrali w page0_copy) przy starcie programu
   TOS w oknie - wskazniki kopiowania strony 0 gubione przez wywolanie funkcji
+- menu pod prawym przyciskiem myszy:
+  pulpit: NEW FOLDER (folder w \USERS\DESKTOP, od razu jako ikona), PASTE
+  (wklejone pliki i foldery tez staja sie ikonami), REFRESH, ARRANGE ICONS,
+  SAVE DESKTOP;
+  plik/folder w oknie: OPEN, INFO, COPY, CUT, PASTE / PASTE INTO, RENAME,
+  DELETE, ICON CHANGE (COPY/CUT na zaznaczonym wierszu biora wszystkie
+  zaznaczone);
+  tlo okna: NEW FOLDER, PASTE, SELECT ALL, REFRESH;
+  ikona folderu na pulpicie: COPY, PASTE INTO, RENAME (folder zalozony na
+  pulpicie), DELETE (folder z pulpitu idzie do kosza, inna ikona jest tylko
+  usuwana z pulpitu)
+

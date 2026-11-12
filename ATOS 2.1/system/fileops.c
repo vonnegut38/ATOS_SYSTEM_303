@@ -101,6 +101,76 @@ static void desktop_refresh(void)
     int32_t pid=lookup("SYSTEM.DESK");
     if(pid>0)(void)send((uint32_t)pid,FREF,0,0,0);
 }
+static unsigned read_file(const char *path,char *buf,unsigned cap);
+/* The desktop shows \USERS\DESKTOP as icons: an item made or pasted there
+   gets a LAUNCH.CFG line ("NAME=*D\USERS\DESKTOP\NAME" for a folder, the
+   file's own path otherwise), then 'FDSK' makes the desktop reload it. */
+static int is_desk(const char *dir)
+{
+    const char *d="\\USERS\\DESKTOP";unsigned k;
+    for(k=0;d[k];++k){char c=dir[k];if(c>='a'&&c<='z')c=(char)(c-32);if(c!=d[k])return 0;}
+    return dir[k]==0||(dir[k]=='\\'&&dir[k+1]==0);
+}
+static int desk_added;
+static void desk_add(const char *path,const char *name)
+{
+    static char b[2048];unsigned n,k,i;uint32_t attr=0;uint32_t st[2];
+    if(gui_call(ATOS_CALL_STAT,0,0,(void *)path,st)>=0)attr=st[1];
+    n=read_file("\\SYSTEM\\LAUNCH.CFG",b,sizeof b-80u);
+    if(!n){const char *dflt="COMMANDER=\\SYSTEM\\APP\\AC.APP\r\nTERMINAL=*TERMINAL\r\nSYSINFO=\\SYSTEM\\APP\\SYSINFO.APP\r\nTRASH=*TRASH\r\n";
+        while(dflt[n])b[n]=dflt[n],++n;}
+    /* already there (same label)? */
+    for(i=0;i<n;){
+        unsigned st0=i;k=0;
+        while(name[k]&&st0+k<n&&b[st0+k]==name[k])++k;
+        if(!name[k]&&st0+k<n&&b[st0+k]=='=')return;
+        while(i<n&&b[i]!='\n')++i;
+        if(i<n)++i;
+    }
+    if(n&&b[n-1]!='\n'){b[n++]='\r';b[n++]='\n';}
+    for(k=0;name[k]&&k<12u;++k)b[n++]=name[k];
+    b[n++]='=';
+    if(attr&0x10u){b[n++]='*';b[n++]='D';}
+    for(k=0;path[k]&&k<63u;++k)b[n++]=path[k];
+    b[n++]='\r';b[n++]='\n';b[n]=0;
+    if(gui_call(ATOS_CALL_SAVE,n,0,(void *)"\\SYSTEM\\LAUNCH.CFG",b)>=0)desk_added=1;
+}
+/* The item at path left the desktop (deleted, moved, renamed): drop its
+   LAUNCH.CFG line - the one whose value is path or "*D"+path. */
+static void desk_drop(const char *path)
+{
+    static char b[2048];unsigned n,i=0,o=0,k;
+    char dir[64];
+    parent_of(dir,path,sizeof dir);
+    if(!is_desk(dir))return;
+    n=read_file("\\SYSTEM\\LAUNCH.CFG",b,sizeof b);
+    if(!n)return;
+    while(i<n){
+        unsigned st=i,v;int hit=1;
+        while(i<n&&b[i]!='\n')++i;
+        if(i<n)++i;
+        v=st;while(v<i&&b[v]!='=')++v;
+        if(v<i)++v;
+        if(v+1u<i&&b[v]=='*'&&(b[v+1]=='D'||b[v+1]=='d'))v+=2u;
+        for(k=0;path[k];++k){char a=b[v+k],c=path[k];
+            if(v+k>=i){hit=0;break;}
+            if(a>='a'&&a<='z')a=(char)(a-32);
+            if(c>='a'&&c<='z')c=(char)(c-32);
+            if(a!=c){hit=0;break;}}
+        if(hit&&v+k<i&&b[v+k]!='\r'&&b[v+k]!='\n')hit=0;
+        if(hit){desk_added=1;continue;}
+        while(st<i)b[o++]=b[st++];
+    }
+    if(desk_added)(void)gui_call(ATOS_CALL_SAVE,o,0,(void *)"\\SYSTEM\\LAUNCH.CFG",b);
+}
+static void desk_notify(void)
+{
+    int32_t pid;
+    if(!desk_added)return;
+    pid=lookup("SYSTEM.DESK");
+    if(pid>0)(void)send((uint32_t)pid,0x4644534bu,0,0,0);   /* 'FDSK' */
+    desk_added=0;
+}
 /* Whole small file into buf (NUL-terminated); returns the length, 0 if none. */
 static unsigned read_file(const char *path,char *buf,unsigned cap)
 {
@@ -303,6 +373,7 @@ static void do_newdir(void)
     join(p,arg,input,sizeof p);
     r=gui_call(ATOS_CALL_MKDIR,0,0,p,0);
     if(r<0){say_rc(2,"CREATE FAILED rc=",r);return;}
+    if(is_desk(arg)){desk_add(p,input);desk_notify();}
     desktop_refresh();done("FOLDER CREATED");
 }
 static void do_rename(void)
@@ -313,6 +384,7 @@ static void do_rename(void)
     parent_of(dir,arg,sizeof dir);join(p,dir,input,sizeof p);
     r=gui_call(ATOS_CALL_MOVE,0,0,arg,p);
     if(r<0){say_rc(2,"RENAME FAILED rc=",r);return;}
+    if(is_desk(dir)){desk_drop(arg);desk_add(p,input);desk_notify();}
     desktop_refresh();done("RENAMED");
 }
 static void do_delete(void)
@@ -321,8 +393,10 @@ static void do_delete(void)
     while(item_next(&pos,p,sizeof p)){
         r=gui_call(ATOS_CALL_TRASH,0,0,p,0);
         if(r<0){say(1,p,0);say_rc(2,"DELETE FAILED rc=",r);break;}
+        desk_drop(p);
         ++ok;
     }
+    desk_notify();
     if(ok)desktop_refresh();
     if(r<0){dialog(title,0,"CLOSE",0);return;}
     if(item_count>1u){char v[12];unum(v,ok);say(1,v," ITEMS");}
@@ -375,11 +449,13 @@ static void do_paste(void)
     say(3,clip[0]=='M'?"MOVING...":"COPYING...",0);paint();
     while(item_next(&pos,src,sizeof src)){
         join(dst,arg,base_of(src),sizeof dst);
-        if(clip[0]=='M')r=gui_call(ATOS_CALL_MOVE,0,0,src,dst);
+        if(clip[0]=='M'){r=gui_call(ATOS_CALL_MOVE,0,0,src,dst);if(r>=0)desk_drop(src);}
         else r=copy_tree(src,dst,0);
         if(r==-3){say(3,"ALREADY EXISTS THERE: ",base_of(src));desktop_refresh();dialog(title,0,"CLOSE",0);return;}
-        if(r<0){say(1,src,0);say_rc(3,"FAILED rc=",r);desktop_refresh();dialog(title,0,"CLOSE",0);return;}
+        if(r<0){say(1,src,0);say_rc(3,"FAILED rc=",r);desk_notify();desktop_refresh();dialog(title,0,"CLOSE",0);return;}
+        if(is_desk(arg))desk_add(dst,base_of(src));
     }
+    desk_notify();
     if(clip[0]=='M')(void)gui_call(ATOS_CALL_SAVE,0,0,(void *)"\\SYSTEM\\CLIP.TXT",(void *)"");
     desktop_refresh();
     if(paste_go){quit=1;return;}
@@ -849,7 +925,8 @@ int app_main(void)
     else if(cmd[0]=='C'&&cmd[1]=='A')op_cache();
     else if(cmd[0]=='E'&&cmd[1]=='J')op_eject();
     else if(cmd[0]=='N'){
-        say(0,"NEW FOLDER IN: ",arg[0]?arg:"\\");
+        if(is_desk(arg))say(0,"NEW FOLDER ON THE DESKTOP",0);
+        else say(0,"NEW FOLDER IN: ",arg[0]?arg:"\\");
         if(!arg[0])copytext(arg,"\\",sizeof arg);
         say(1,"NAME:",0);has_input=1;copytext(input,"NEWFOLD",sizeof input);input_len=slen(input);
         dialog("NEW FOLDER","CREATE","CANCEL",do_newdir);
