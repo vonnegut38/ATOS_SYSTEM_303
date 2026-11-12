@@ -80,4 +80,8 @@ Zmiany 2026-11-11 (wieczor)
   ikona folderu na pulpicie: COPY, PASTE INTO, RENAME (folder zalozony na
   pulpicie), DELETE (folder z pulpitu idzie do kosza, inna ikona jest tylko
   usuwana z pulpitu)
+- poprawka: przy wielu ikonach na pulpicie znikaly z paska menu VIEW i
+  OPTIONS (lista rysowania sie przepelniala i gubila ostatnie elementy)
+- napis STARTED / COPIED znika sam po ~2 s (zostawal do nastepnego
+  odswiezenia)
 

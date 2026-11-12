@@ -1,28 +1,34 @@
-import subprocess, os, time, shutil, json
+import subprocess, os, time, shutil, json, re
 D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; R=D+"/OBRAZY_ATOS_2.1-beta2"; P=D+"/ATOS 2.1"; W=P+"/work"
 st=json.load(open(W+"/.sisteps.json"))
 img="/tmp/si.img"
 if os.path.exists(img): os.unlink(img)
-subprocess.run(["cp","-c",A+"/ATOS.img",img],check=True)
-print(subprocess.run(["python3",P+"/tools/install_boot_sys.py",img,P+"/build/system/KERNEL.SYS"],capture_output=True,text=True).stdout)
-print(subprocess.run(["python3",W+"/mklost.py",img,"40"],capture_output=True,text=True).stdout)
-print(subprocess.run(["python3",P+"/tools/install_boot_sys.py",img,W+"/SESSION.RUN","--data"],capture_output=True,text=True))
+ak=json.load(open(W+"/.akopts.json")) if os.path.exists(W+"/.akopts.json") else {}
+subprocess.run(["cp","-c",ak.get("img",A+"/ATOS.img"),img],check=True)
+if ak.get("apps"):
+    import tempfile; td=tempfile.mkdtemp()
+    for a in ak["apps"]: shutil.copy(P+"/build/system/"+a,td)
+    print(subprocess.run(["python3",P+"/tools/install_tree.py",img,"\\SYSTEM\\APP",td],capture_output=True,text=True).stdout)
+kp=ak.get("kernel",1)
+if kp: print(subprocess.run(["python3",P+"/tools/install_boot_sys.py",img,kp if isinstance(kp,str) else P+"/build/system/KERNEL.SYS"],capture_output=True,text=True).stdout)
+pass
+pass
 if False:
     print(subprocess.run(["python3",P+"/tools/install_tree.py",img,"\\SYSTEM",W+"/siextra"],capture_output=True,text=True).stdout)
 sym={}
-for l in subprocess.run(["/usr/local/bin/m68k-elf-nm",P+"/build/system/kernel.elf"],capture_output=True,text=True).stdout.splitlines():
+for l in subprocess.run(["/usr/local/bin/m68k-elf-nm",ak.get("elf",P+"/build/system/kernel.elf")],capture_output=True,text=True).stdout.splitlines():
     p=l.split()
     if len(p)==3: sym[p[2]]=int(p[0],16)
 args=["-c",A+"/hatari.cfg","--memsize","4","--machine","megast","--cpulevel","3","--cpuclock","32","--tf536","on","--ttram","64",
  "--graphics-card","vofa","--gfx-chip","et4000","--monitor","rgb","--mmu","off","--cpu-exact","off","--compatible","off","--fast-forward","off",
- "--tos",A+"/BIOS.bin","--mono","--patch-tos","false","--statusbar","false","--borders","false","--sound","off","--natfeats","on",
+ "--tos",ak.get("bios",A+"/BIOS.bin"),"--mono","--patch-tos","false","--statusbar","false","--borders","false","--sound","off","--natfeats","on",
  "--confirm-quit","false","--ide-master",img]+sum([["--acsi","%d=none"%i] for i in range(8)],[])
 fifo="/tmp/si.fifo"
 if os.path.exists(fifo): os.unlink(fifo)
 env=dict(os.environ,SDL_VIDEODRIVER="dummy",SDL_AUDIODRIVER="dummy")
 out=W+"/sishots"; os.makedirs(out,exist_ok=True)
 for f in os.listdir(out): os.unlink(os.path.join(out,f))
-p=subprocess.Popen([A+"/hatari"]+args+["--cmd-fifo",fifo],stdout=open(out+"/hatari.out","w"),stderr=subprocess.STDOUT,env=env)
+p=subprocess.Popen([A+"/hatari"]+args+ak.get("extra",[])+["--cmd-fifo",fifo],stdout=open(out+"/hatari.out","w"),stderr=subprocess.STDOUT,env=env)
 for _ in range(100):
     if os.path.exists(fifo): break
     time.sleep(0.05)
@@ -40,6 +46,7 @@ for s in st:
     elif s[0]=="key": c("hatari-event keypress %s"%s[1],0.3)
     elif s[0]=="kd": c("hatari-event keydown %s"%s[1],0.3)
     elif s[0]=="ku": c("hatari-event keyup %s"%s[1],0.3)
+    elif s[0]=="dbg": c("hatari-debug "+re.sub(r"\{(\w+)\}",lambda m:"$%x"%sym[m.group(1)],s[1]),0.5)
     elif s[0]=="sleep": time.sleep(s[1])
     elif s[0]=="r": c("hatari-debug r",0.4)
     elif s[0]=="shot": c("hatari-debug screenshot /tmp/sis-%s.png"%s[1],0.8)

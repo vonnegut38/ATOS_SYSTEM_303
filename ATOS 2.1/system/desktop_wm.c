@@ -231,7 +231,10 @@ static int32_t gui(uint32_t op){return call_wait(gui_pid,op,0,0,0);}
 static void add(uint16_t kind,int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t color,const char *text)
 {
     gui_draw_t *d;uint8_t *p;unsigned i;
-    if(n>=LIST_MAX)return;
+    /* A full list is drawn and emptied instead of dropping the item: with
+       many desktop icons a full repaint used to lose its LAST items - the
+       VIEW and OPTIONS titles of the menu bar - until a smaller repaint. */
+    if(n>=LIST_MAX){(void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);n=0;}
     d=&list[n++];p=(uint8_t *)d;
     for(i=0;i<sizeof(*d);i++)p[i]=0;
     d->kind=kind;d->x=x;d->y=y;d->w=w;d->h=h;d->color=color;d->background=1;
@@ -3068,6 +3071,9 @@ int app_main(void)
          }}
 #endif
             if(launch_poll())paint();
+            /* An expired notice ("STARTED", "COPIED ...") is cleared by the
+               idle tick: it used to stay until some other repaint came. */
+            else if(notice[0]&&(uint32_t)(hires()-notice_tick)>=NOTICE_TICKS){notice[0]=0;paint();}
             /* SETTINGS -> DESKTOP zmienia kolor tla w palecie; powierzchnia
                pulpitu ma stare piksele, wiec trzeba ja PRZEMALOWAC, inaczej
                zmiana bylaby widoczna tylko pod oknami.  Jeden odczyt na tick. */

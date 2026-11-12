@@ -1,4 +1,4 @@
-import subprocess, os, time, shutil, json
+import subprocess, os, time, shutil, json, re
 D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; R=D+"/OBRAZY_ATOS_2.1-beta2"; P=D+"/ATOS 2.1"; W=P+"/work"
 st=json.load(open(W+"/.sisteps.json"))
 img="/tmp/si.img"
@@ -39,6 +39,7 @@ for s in st:
     elif s[0]=="key": c("hatari-event keypress %s"%s[1],0.3)
     elif s[0]=="kd": c("hatari-event keydown %s"%s[1],0.3)
     elif s[0]=="ku": c("hatari-event keyup %s"%s[1],0.3)
+    elif s[0]=="dbg": c("hatari-debug "+re.sub(r"\{(\w+)\}",lambda m:"$%x"%sym[m.group(1)],s[1]),0.5)
     elif s[0]=="sleep": time.sleep(s[1])
     elif s[0]=="r": c("hatari-debug r",0.4)
     elif s[0]=="shot": c("hatari-debug screenshot /tmp/sis-%s.png"%s[1],0.8)
