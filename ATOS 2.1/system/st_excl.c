@@ -281,6 +281,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     if (ste) {
         vbr[0x48] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_TIMERB);   /* MFP 8: Timer B */
         vbr[0x45] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_TIMERC);   /* MFP 5: Timer C */
+        vbr[9] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_TRACE);       /* trace: trapped pages */
     }
     kdbg_excl_blob = (uint32_t)(uintptr_t)blob;
     kdbg_excl_state = (uint32_t)(uintptr_t)m;
@@ -376,16 +377,27 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                    early everywhere else. */
                 for (i = 0; i < 128u; ++i) {
                     uint32_t a = 0x00ff8000u + (i << 8);
-                    if (a == STE_PAGE_VIDEO)
-                        lc[i] = (uint32_t)(uintptr_t)shp | 1u;
-                    else if (a == STE_PAGE_DMA)
-                        lc[i] = (uint32_t)(uintptr_t)(shp + 0x100u) | 1u;
+                    if (a == STE_PAGE_VIDEO) {
+                        m->lc_valid[0] = (uint32_t)(uintptr_t)shp | 1u;
+                        m->lc_slot[0] = (uint8_t)i;
+                        /* not trapped: a MOVEM to the palette that faults
+                           sends Hatari's 68030 MMU into an endless rerun, and
+                           the palette page is the busiest one (the video
+                           counter stays the last VBL's value) */
+                        lc[i] = m->lc_valid[0];
+                    } else if (a == STE_PAGE_DMA) {
+                        m->lc_valid[1] = (uint32_t)(uintptr_t)(shp + 0x100u) | 1u;
+                        m->lc_slot[1] = (uint8_t)i;
+                        lc[i] = 0u;             /* trapped: microwire shift */
+                    }
                     else if (a == STE_PAGE_JOY)
                         lc[i] = (uint32_t)(uintptr_t)(shp + 0x200u) | 1u;
                     else
                         lc[i] = a | 0x41u;
                 }
                 lb[511] = (uint32_t)(uintptr_t)lc | 2u;
+                m->lc = lc;
+                m->trap_on = 1u;
             }
             p[16] = 0x7fff0002u;                    /* +0x40 CRP: limit 7FFF, short table */
             p[17] = (uint32_t)(uintptr_t)la;        /* +0x44 */

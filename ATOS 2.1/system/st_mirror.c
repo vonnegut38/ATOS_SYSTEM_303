@@ -1183,6 +1183,44 @@ static uint32_t size_mask(unsigned size)
     return size == 0u ? 0xffu : (size == 1u ? 0xffffu : 0xffffffffu);
 }
 
+static void pflusha(void)
+{
+    __asm__ __volatile__(".long 0xf0002400" ::: "memory");    /* pflusha (68030) */
+}
+/* A data access to a trapped STE page (see st_mirror_state_t.lc): give the
+   register its side effect, map the shadow page and rerun the access with
+   the trace bit set; mirror_trace() takes the page away again. */
+static int mirror_trap(st_mirror_state_t *m, unsigned idx, uint32_t addr, uint16_t ssw, uint16_t *frame)
+{
+    unsigned r = addr & 0xffu;
+    int rd = (ssw & 0x0040u) != 0;
+    if (idx == 0u) {
+        if (rd && r >= 0x05u && r <= 0x09u) {      /* video counter: the real one, now */
+            m->vpage[0x05u] = HW8(0xFF8205u);
+            m->vpage[0x07u] = HW8(0xFF8207u);
+            m->vpage[0x09u] = HW8(0xFF8209u);
+        }
+    } else if (rd && r >= 0x22u && r <= 0x25u)
+        mirror_mw_step(m);                         /* microwire: shift on */
+    ++m->trap_n[idx];
+    m->lc[m->lc_slot[idx]] = m->lc_valid[idx];
+    pflusha();
+    frame[0] |= 0x8000u;                           /* T1: trace after this instruction */
+    m->trap_pend = (uint8_t)(idx + 1u);
+    return 1;                                      /* DF stays set: the cycle is rerun */
+}
+int mirror_trace(uint16_t *frame)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->trap_pend)
+        return 0;
+    m->lc[m->lc_slot[m->trap_pend - 1u]] = 0u;     /* invalid again */
+    pflusha();
+    m->trap_pend = 0;
+    frame[0] &= (uint16_t)~0xc000u;
+    return 1;
+}
+
 int mirror_buserr(uint32_t *regs, uint16_t *frame)
 {
     st_mirror_state_t *m = mstate_ptr;
@@ -1201,6 +1239,11 @@ int mirror_buserr(uint32_t *regs, uint16_t *frame)
     ssw = frame[5];
     addr = ((uint32_t)frame[8] << 16) | frame[9];
     m->be_ssw = ssw; m->be_addr = addr; m->be_pc = pc;
+    if (m->trap_on && (ssw & 0x0100u) && !m->trap_pend && m->lc[m->lc_slot[(addr & 0x00ffff00u) == STE_PAGE_DMA ? 1u : 0u]] == 0u) {
+        uint32_t pg = addr & 0x00ffff00u;
+        if (pg == STE_PAGE_VIDEO) return mirror_trap(m, 0u, addr, ssw, frame);
+        if (pg == STE_PAGE_DMA) return mirror_trap(m, 1u, addr, ssw, frame);
+    }
     /* DF = 1 (data fault), RW = 1 (read) */
     if (!(ssw & 0x0100u) || !(ssw & 0x0040u))
         return 0;

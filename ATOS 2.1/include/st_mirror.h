@@ -31,6 +31,7 @@
  *   +36 st_resume_t *     (filled by ATOS)
  *   +40 parameters        (filled by ATOS: g_tt.params)
  *   +44 bra timerc_entry  (STE: microwire shift, MFP vector 0x114)
+ *   +48 bra trace_entry   (STE: end of a trapped register access, vector 9)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -52,6 +53,7 @@
 #define ST_MIRROR_OFF_RBLK   36u          /* st_resume_t *, filled by ATOS (0 = no resume) */
 #define ST_MIRROR_OFF_PARAMS 40u          /* exclusive-mode parameters (g_tt.params), filled by ATOS */
 #define ST_MIRROR_OFF_TIMERC 44u          /* MFP Timer C (vector 0x114), STE: microwire shift */
+#define ST_MIRROR_OFF_TRACE  48u          /* trace (vector 9): re-arm a trapped STE page */
 #define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
 
 /* Exit without a reboot: launch saves the kernel's CPU context and copies
@@ -186,6 +188,17 @@ typedef struct st_mirror_state {
     uint32_t esc_frame;                    /* ESC ESC: frame of the first ESC */
     volatile uint8_t *params;              /* exclusive-mode parameters (TT layout) */
     uint8_t  esc_seen, esc_pad[3];
+    /* STE registers with side effects: the DMA page is invalid in the
+       PMMU; an access faults into the blob, which updates the shadow page
+       (microwire shift), maps the page for that one instruction (rerun,
+       trace bit) and invalidates it again in the trace exception - so code
+       polling the microwire with every interrupt off still sees it move.
+       idx 0 = 0xFF8200 (prepared, kept mapped: see st_excl.c), 1 = 0xFF8900. */
+    volatile uint32_t *lc;                 /* PMMU level C (256-byte pages of 0xFF8000) */
+    uint32_t lc_valid[2];                  /* descriptor that maps the shadow page */
+    uint8_t  lc_slot[2];                   /* index of the page in lc */
+    uint8_t  trap_on, trap_pend;           /* trap_pend = idx + 1 while mapped */
+    uint32_t trap_n[2];                    /* diagnostics: accesses seen */
 } st_mirror_state_t;
 
 #endif

@@ -26,6 +26,7 @@ mresume_ptr:
 mparams_ptr:
     .long   0                       /* +40 exclusive-mode parameters (TT layout, ATOS) */
     bra.w   timerc_entry            /* +44 STE: microwire shift (MFP vector 0x114) */
+    bra.w   trace_entry             /* +48 STE: re-arm a trapped register page (vector 9) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -239,6 +240,21 @@ timerc_post:
     bsr.l   mirror_tc_post
     movem.l (%sp)+,%d0-%d1/%a0-%a1
     rte
+
+/* Trace (vector 9): the instruction that touched a trapped STE page has
+   completed; mirror_trace() invalidates the page again.  Any other trace
+   goes to the program's own handler. */
+trace_entry:
+    movem.l %d0-%d1/%a0-%a1,-(%sp)
+    pea     16(%sp)                 /* exception frame */
+    bsr.l   mirror_trace
+    addq.l  #4,%sp
+    tst.l   %d0
+    movem.l (%sp)+,%d0-%d1/%a0-%a1  /* MOVEM leaves the CCR alone */
+    bne.s   1f
+    move.l  0x24.w,-(%sp)
+    rts
+1:  rte
 
 /* Back to ATOS without a reboot (ESC ESC / Alt+F4 -> Y, or the program
    ended): copy the snapshot back over ST-RAM and the RAM-TOS window, restore

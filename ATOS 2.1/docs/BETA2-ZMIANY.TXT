@@ -90,4 +90,8 @@ Zmiany 2026-11-11 (wieczor)
 - tryb STE: transmisja microwire (glosnosc LMC1992) jak na STE - rejestr
   maski obraca sie i wraca (VBL i Timer C), programy czekajace na to nie
   stoja
+- tryb STE: strona DMA dzwieku/microwire ($FF8900) dziala przez pulapke MMU
+  (dostep -> obsluga w lustrze -> powtorzenie instrukcji), wiec microwire
+  przesuwa sie takze przy wylaczonych przerwaniach (Sea of Colour mija
+  ten punkt i staje dalej, na synchronizacji z licznikiem obrazu)
 
