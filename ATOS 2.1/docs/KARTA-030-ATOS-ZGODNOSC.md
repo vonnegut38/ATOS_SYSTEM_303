@@ -83,6 +83,9 @@ Dźwięk DMA:
 
 ### W4. Podgląd zapisów palety i licznika obrazu
 
+Sygnały VSYNC/HSYNC/DE: przewodami z GLUE Mega ST (piny 38/37/39) do złącza
+`J_VID` karty — instrukcja montażu w projekcie karty, rozdział 4.3.
+
 - FIFO zapisów do `$FF8240–$FF825F` ze znacznikiem linii obrazu
   (sygnały HSYNC/VSYNC, najlepiej DE, z płyty).
 - Odczyt licznika linii przez ATOS.
@@ -91,6 +94,9 @@ Po co: lustro odtworzy rastry (zmiana palety co linię) na karcie grafiki
 (tryb 256 kolorów już to umie dla pasm). Nie odtworzy zmian w środku linii.
 
 ### W5. Przełączenie na oryginalny 68000 (tryb 8 MHz)
+
+**Odrzucone 14.11.2026:** karta nie będzie miała 68000. Programy liczone co
+do cyklu pozostają poza zasięgiem; `MODE=68000` nie powstanie.
 
 - Programowe oddanie szyny procesorowi na płycie (z resetem), powrót do 030
   przez reset/NMI.
