@@ -55,6 +55,15 @@
 #define ST_MIRROR_OFF_TIMERC 44u          /* MFP Timer C (vector 0x114), STE: microwire shift */
 #define ST_MIRROR_OFF_TRACE  48u          /* trace (vector 9): re-arm a trapped STE page */
 #define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
+#define ST_SLV_MAX           8u            /* code patches per program (SLV) */
+#define ST_ASND_PCM          12288u        /* PCM of one ATOS Sound chunk (3 VBLs at 50 kHz stereo) */
+#define ST_ASND_VBLS         3u            /* VBLs per chunk */
+#define ST_SLV_BYTES         16u           /* bytes per pattern */
+/* Facts of the last exclusive run, for a learned SLV (kernel side) */
+typedef struct {
+    uint32_t valid, ste, frames, dma_vbls, mw_reads, dma_traps, asnd_sent, slv_hits, quit;
+    uint32_t slv_n, slv_at[ST_SLV_MAX];    /* where each patch was found */
+} st_excl_learned_t;
 
 /* Exit without a reboot: launch saves the kernel's CPU context and copies
    the memory the game and the RAM-TOS may overwrite (ST-RAM, the RAM-TOS
@@ -211,10 +220,24 @@ typedef struct st_mirror_state {
     uint8_t  asnd_state, asnd_ri, asnd_pad[2];    /* state: 0 new, 1 ready, 2 failed */
     uint32_t asnd_frames, asnd_src_rate, asnd_ch; /* the chunk being collected */
     uint32_t asnd_sent, asnd_err, asnd_late;      /* diagnostics */
-    uint32_t asnd_crc[256];
+    uint32_t asnd_crc[4][256];             /* CRC-32, slicing by 4 */
+    uint32_t asnd_x2n[32];                 /* x^(2^n) mod p: CRC combine */
+    uint16_t asnd_gl[256], asnd_gr[256];   /* signed 8 -> S16 LE (byte-swapped) with gain */
+    uint32_t asnd_gkey, asnd_vbls;         /* gain the tables hold; VBLs in the chunk */
+    uint32_t asnd_pre, asnd_pre_crc;       /* next packet ends with this many PCM bytes of known CRC */
     uint8_t  asnd_req[32u + 4096u];
     uint8_t  asnd_rep[256];
-    uint8_t  asnd_pcm[4084];
+    uint8_t  asnd_pcm[ST_ASND_PCM] __attribute__((aligned(4)));
+    /* SLV (program.SLV next to the program, see system/world.c): code
+       patches, applied once the program has unpacked itself - at its first
+       access to a trapped STE page or 2 s after it started - by a search of
+       ST-RAM; plus what was learned for a first-run SLV. */
+    uint8_t  slv_n, slv_done, slv_len[ST_SLV_MAX], slv_mask;   /* mask: patches applied */
+    uint8_t  slv_find[ST_SLV_MAX][ST_SLV_BYTES], slv_rep[ST_SLV_MAX][ST_SLV_BYTES];
+    uint32_t slv_hits;                     /* patches applied (all places) */
+    uint32_t slv_at[ST_SLV_MAX];           /* in: known address (0 = search); out: first hit */
+    uint32_t prog_frames;                  /* VBLs since the program started */
+    uint32_t mw_reads, dma_vbls;           /* learned: microwire polls, VBLs with DMA on */
 } st_mirror_state_t;
 
 #endif

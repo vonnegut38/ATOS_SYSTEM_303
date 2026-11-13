@@ -182,6 +182,24 @@ static int32_t st_excl_resume(void)
 /* bootdrive: 0 = A:, 2 = C: ...; prg: optional program for the RAM-TOS to
    run instead of its desktop ("C:\\GAMES\\X\\X.PRG"); when it ends the
    RAM-TOS reboots into ATOS.  Returns only on failure (< 0). */
+/* SLV (system/world.c): patches for the next start, facts of the last run */
+static struct {
+    uint8_t n, len[ST_SLV_MAX];
+    uint32_t at[ST_SLV_MAX];
+    uint8_t find[ST_SLV_MAX][ST_SLV_BYTES], rep[ST_SLV_MAX][ST_SLV_BYTES];
+} slv_next;
+st_excl_learned_t g_excl_learned;
+void st_excl_slv_clear(void) { slv_next.n = 0; }
+int st_excl_slv_add(const uint8_t *find, const uint8_t *rep, unsigned len, uint32_t at)
+{
+    unsigned i;
+    if (slv_next.n >= ST_SLV_MAX || len < 2u || len > ST_SLV_BYTES) return -1;
+    slv_next.at[slv_next.n] = at;
+    for (i = 0; i < len; ++i) { slv_next.find[slv_next.n][i] = find[i]; slv_next.rep[slv_next.n][i] = rep[i]; }
+    slv_next.len[slv_next.n++] = (uint8_t)len;
+    return 0;
+}
+
 int32_t st_excl_start(uint32_t bootdrive, const char *prg)
 {
     const char *path = g_tt.sttos_img;   /* STTOS.IMG / STTOS16.IMG (TT layout) */
@@ -265,6 +283,16 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     }
     m->params = (volatile uint8_t *)(uintptr_t)g_tt.params;
     *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_PARAMS) = g_tt.params;
+    {   unsigned k, b;
+        m->slv_n = slv_next.n;
+        for (k = 0; k < slv_next.n; ++k) {
+            m->slv_len[k] = slv_next.len[k];
+            m->slv_at[k] = slv_next.at[k];
+            for (b = 0; b < ST_SLV_BYTES; ++b) { m->slv_find[k][b] = slv_next.find[k][b]; m->slv_rep[k][b] = slv_next.rep[k][b]; }
+        }
+        slv_next.n = 0;
+        g_excl_learned.valid = 0;
+    }
     m->magic = ST_MIRROR_MAGIC;
     *(st_mirror_state_t **)(void *)(blob + ST_MIRROR_OFF_STATE) = m;
     *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_STACK) = mstack_top;
@@ -487,7 +515,22 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
 
     kdbg_excl_stage = 8u;
     if (((launch_t)(void *)(blob + ST_MIRROR_OFF_LAUNCH))(img, (void *)(uintptr_t)beg, size, entry,
-                                                         (uint32_t)(uintptr_t)vbr) == 1)
+                                                         (uint32_t)(uintptr_t)vbr) == 1) {
+        /* what the run showed, before st_excl_resume frees the state */
+        g_excl_learned.valid = 1u;
+        g_excl_learned.ste = m->ste;
+        g_excl_learned.frames = m->prog_frames;
+        g_excl_learned.dma_vbls = m->dma_vbls;
+        g_excl_learned.mw_reads = m->mw_reads;
+        g_excl_learned.dma_traps = m->trap_n[1];
+        g_excl_learned.asnd_sent = m->asnd_sent;
+        g_excl_learned.slv_hits = m->slv_hits;
+        g_excl_learned.quit = m->quit_req || m->kb_dialogs;   /* ended by ESC ESC / Alt+F4 */
+        {   unsigned k;
+            g_excl_learned.slv_n = m->slv_n;
+            for (k = 0; k < ST_SLV_MAX; ++k) g_excl_learned.slv_at[k] = m->slv_at[k];
+        }
         return st_excl_resume();                /* the program ended or ESC ESC -> Y */
+    }
     return fail(9u, -1);                        /* not reached */
 }

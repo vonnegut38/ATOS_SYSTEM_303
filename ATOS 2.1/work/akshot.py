@@ -54,7 +54,13 @@ for s in st:
     elif s[0]=="sleep": time.sleep(s[1])
     elif s[0]=="r": c("hatari-debug r",0.4)
     elif s[0]=="shot": c("hatari-debug screenshot /tmp/sis-%s.png"%s[1],0.8)
-p.kill(); p.wait(); os.unlink(img)
+if ak.get("keepimg"):
+    c("hatari-shortcut quit",0.5)
+    try: p.wait(timeout=15)
+    except Exception: pass
+p.kill(); p.wait()
+if ak.get("keepimg"): subprocess.run(["cp","-c",img,W+"/si_last.img"])
+os.unlink(img)
 for f in os.listdir("/tmp"):
     if f.startswith("sis-"): shutil.move("/tmp/"+f,out+"/"+f[4:])
 print(sorted(os.listdir(out)))

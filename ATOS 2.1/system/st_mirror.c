@@ -215,6 +215,7 @@ static void nf_sound(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_
 /* Once a VBL: the DMA position advances by what it plays in one frame; with
    the NatFeat (Hatari) those bytes are handed over to be heard.  Loop mode
    reloads start/end at the end of the buffer, as the STE does. */
+static void slv_apply(st_mirror_state_t *m, int scan);
 static void asnd_clock(st_mirror_state_t *m);
 static void asnd_push(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_t rate, int stereo);
 static void asnd_flush(st_mirror_state_t *m);
@@ -276,7 +277,8 @@ static void dma_tick(st_mirror_state_t *m)
     d[0x09u] = (uint8_t)(m->dma_cur >> 16);
     d[0x0bu] = (uint8_t)(m->dma_cur >> 8);
     d[0x0du] = (uint8_t)m->dma_cur;
-    if (m->asnd_id && m->asnd_frames) {
+    if (m->asnd_id && m->asnd_frames && ++m->asnd_vbls >= ST_ASND_VBLS) {
+        m->asnd_vbls = 0;
         if (m->asnd_state == 1u && !m->asnd_t_lo && !m->asnd_t_hi)
             asnd_clock(m);                       /* a new stream after a stop */
         asnd_flush(m);
@@ -296,8 +298,32 @@ static uint32_t asnd_get32(const uint8_t *p)
 { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
 static uint32_t asnd_crc(st_mirror_state_t *m, uint32_t c, const uint8_t *p, uint32_t n)
 {
-    while (n--) c = (c >> 8) ^ m->asnd_crc[(c ^ *p++) & 255u];
+    const uint32_t (*t)[256] = (const uint32_t (*)[256])m->asnd_crc;
+    while (n && ((uintptr_t)p & 3u)) { c = (c >> 8) ^ t[0][(c ^ *p++) & 255u]; --n; }
+    while (n >= 4u) {                      /* little-endian stream, big-endian CPU: by bytes */
+        c ^= (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+        c = t[3][c & 255u] ^ t[2][(c >> 8) & 255u] ^ t[1][(c >> 16) & 255u] ^ t[0][c >> 24];
+        p += 4; n -= 4u;
+    }
+    while (n--) c = (c >> 8) ^ t[0][(c ^ *p++) & 255u];
     return c;
+}
+/* CRC combine (zlib 1.2.12 method): crc(A|B) from crc(A), crc(B), len(B). */
+static uint32_t asnd_mulp(uint32_t a, uint32_t b)
+{
+    uint32_t m = 1u << 31, p = 0;
+    for (;;) {
+        if (a & m) { p ^= b; if ((a & (m - 1u)) == 0) break; }
+        m >>= 1;
+        b = (b & 1u) ? (b >> 1) ^ 0xedb88320u : b >> 1;
+    }
+    return p;
+}
+static uint32_t asnd_combine(st_mirror_state_t *m, uint32_t c1, uint32_t c2, uint32_t len2)
+{
+    uint32_t p = 1u << 31, k = 3u;
+    while (len2) { if (len2 & 1u) p = asnd_mulp(m->asnd_x2n[k & 31u], p); len2 >>= 1; ++k; }
+    return asnd_mulp(p, c1) ^ c2;
 }
 /* Transport: NF_ATOS_SOUND sub 1 (request, length, reply, capacity) -> reply
    length.  A real-hardware link (the coprocessor on the card / NetUSBee)
@@ -326,8 +352,13 @@ static int asnd_cmd(st_mirror_state_t *m, uint32_t op, uint32_t n)
     asnd_put32(q + 12, m->asnd_seq);
     asnd_put32(q + 16, op == 1u ? 0u : m->asnd_session);
     asnd_put32(q + 20, n);
-    crc = asnd_crc(m, 0xffffffffu, q, 32u + n);
-    asnd_put32(q + 28, ~crc);
+    if (m->asnd_pre) {                     /* PCM CRC known: header part + combine */
+        crc = ~asnd_crc(m, 0xffffffffu, q, 32u + n - m->asnd_pre);
+        crc = asnd_combine(m, crc, m->asnd_pre_crc, m->asnd_pre);
+        m->asnd_pre = 0;
+    } else
+        crc = ~asnd_crc(m, 0xffffffffu, q, 32u + n);
+    asnd_put32(q + 28, crc);
     got = asnd_exchange(m, 32u + n);
     if (got < 36u || got > sizeof m->asnd_rep || r[0] != 'A' || r[1] != 'S' || r[2] != 'N' || r[3] != 'D' ||
         ((uint32_t)r[8] | ((uint32_t)r[9] << 8)) != op) {
@@ -358,8 +389,14 @@ static int asnd_start(st_mirror_state_t *m)
     for (i = 0; i < 256u; ++i) {
         c = i;
         for (k = 0; k < 8u; ++k) c = (c >> 1) ^ ((0u - (c & 1u)) & 0xedb88320u);
-        m->asnd_crc[i] = c;
+        m->asnd_crc[0][i] = c;
     }
+    for (i = 0; i < 256u; ++i)
+        for (k = 1; k < 4u; ++k)
+            m->asnd_crc[k][i] = (m->asnd_crc[k - 1u][i] >> 8) ^ m->asnd_crc[0][m->asnd_crc[k - 1u][i] & 255u];
+    m->asnd_x2n[0] = 1u << 30;
+    for (i = 1; i < 32u; ++i) m->asnd_x2n[i] = asnd_mulp(m->asnd_x2n[i - 1u], m->asnd_x2n[i - 1u]);
+    m->asnd_gkey = 0xffffffffu;
     m->asnd_state = 2u;
     m->asnd_seq = 1u;
     if (m->params) ((volatile uint32_t *)(void *)(m->params + 0x50u))[3] = 2u;   /* failed until ready */
@@ -387,35 +424,62 @@ static uint32_t asnd_gain(unsigned master, unsigned side)
     unsigned steps = (40u - (master > 40u ? 40u : master)) + (20u - (side > 20u ? 20u : side));
     return steps > 40u ? 0u : asnd_db2[steps];
 }
-/* Append DMA bytes (signed 8-bit, L/R interleaved when stereo) to the chunk. */
-static void asnd_push(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_t rate, int stereo)
+/* Append DMA bytes (signed 8-bit, L/R interleaved when stereo) to the chunk.
+   Two 256-entry tables give the S16 little-endian value with the gain, one
+   word store per sample. */
+static void asnd_tables(st_mirror_state_t *m)
 {
-    const int8_t *s = (const int8_t *)(uintptr_t)src;
-    uint32_t ch = stereo ? 2u : 1u, dbl = rate < 8000u ? 2u : 1u, i, k;
-    uint32_t gl = asnd_gain(m->mw_master, m->mw_left), gr = asnd_gain(m->mw_master, m->mw_right);
-    uint8_t *o;
-    if (m->asnd_frames && (m->asnd_ch != ch || m->asnd_src_rate != rate * dbl)) return;
-    m->asnd_ch = ch; m->asnd_src_rate = rate * dbl;
-    o = m->asnd_pcm + m->asnd_frames * ch * 2u;
-    for (i = 0; i + ch <= bytes; i += ch) {
-        for (k = 0; k < dbl; ++k) {
-            if ((m->asnd_frames + 1u) * ch * 2u > sizeof m->asnd_pcm) return;
-            {   int32_t l = ((int32_t)s[i] * 256 * (int32_t)gl) >> 15;
-                asnd_put16(o, (uint32_t)l); o += 2;
-                if (ch == 2u) {
-                    int32_t r = ((int32_t)s[i + 1u] * 256 * (int32_t)gr) >> 15;
-                    asnd_put16(o, (uint32_t)r); o += 2;
-                }
-            }
-            ++m->asnd_frames;
-        }
+    uint32_t key = ((uint32_t)m->mw_master << 16) | ((uint32_t)m->mw_left << 8) | m->mw_right, i;
+    uint32_t gl, gr;
+    if (key == m->asnd_gkey) return;
+    m->asnd_gkey = key;
+    gl = asnd_gain(m->mw_master, m->mw_left); gr = asnd_gain(m->mw_master, m->mw_right);
+    for (i = 0; i < 256u; ++i) {
+        int32_t s8 = (int32_t)(int8_t)(uint8_t)i;
+        uint16_t l = (uint16_t)((s8 * 256 * (int32_t)gl) >> 15), r = (uint16_t)((s8 * 256 * (int32_t)gr) >> 15);
+        m->asnd_gl[i] = (uint16_t)((l << 8) | (l >> 8));
+        m->asnd_gr[i] = (uint16_t)((r << 8) | (r >> 8));
     }
 }
-/* End of the VBL: the collected bytes become one scheduled sample. */
+static void asnd_push(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_t rate, int stereo)
+{
+    const uint8_t *s = (const uint8_t *)(uintptr_t)src;
+    uint32_t ch = stereo ? 2u : 1u, dbl = rate < 8000u ? 2u : 1u, i, room;
+    uint16_t *o;
+    if (m->asnd_frames && (m->asnd_ch != ch || m->asnd_src_rate != rate * dbl)) return;
+    m->asnd_ch = ch; m->asnd_src_rate = rate * dbl;
+    asnd_tables(m);
+    o = (uint16_t *)(void *)(m->asnd_pcm + m->asnd_frames * ch * 2u);
+    room = (uint32_t)(sizeof m->asnd_pcm) / (ch * 2u) - m->asnd_frames;
+    if (ch == 2u) {
+        uint32_t f = bytes / 2u;
+        if (dbl == 2u) f *= 2u;
+        if (f > room) f = room;
+        if (dbl == 1u)
+            for (i = 0; i < f; ++i) { o[0] = m->asnd_gl[s[0]]; o[1] = m->asnd_gr[s[1]]; o += 2; s += 2; }
+        else
+            for (i = 0; i + 1u < f; i += 2u) {
+                uint16_t l = m->asnd_gl[s[0]], r = m->asnd_gr[s[1]];
+                o[0] = l; o[1] = r; o[2] = l; o[3] = r; o += 4; s += 2;
+            }
+        m->asnd_frames += f & ~(dbl - 1u);
+    } else {
+        uint32_t f = bytes * dbl;
+        if (f > room) f = room;
+        if (dbl == 1u)
+            for (i = 0; i < f; ++i) *o++ = m->asnd_gl[*s++];
+        else
+            for (i = 0; i + 1u < f; i += 2u) { uint16_t v = m->asnd_gl[*s++]; o[0] = v; o[1] = v; o += 2; }
+        m->asnd_frames += f & ~(dbl - 1u);
+    }
+}
+/* Every ST_ASND_VBLS VBLs: the collected bytes become one scheduled sample
+   (BEGIN, DATA pieces of up to 4080 bytes, COMMIT).  Each PCM byte goes
+   through the CRC once: the packet CRCs and the COMMIT CRC are combined. */
 static void asnd_flush(st_mirror_state_t *m)
 {
     uint8_t *p = m->asnd_req + 32;
-    uint32_t bytes = m->asnd_frames * m->asnd_ch * 2u, id, i, crc, adv;
+    uint32_t bytes = m->asnd_frames * m->asnd_ch * 2u, id, i, crc = 0, adv, off;
     int st;
     if (!m->asnd_frames) return;
     m->asnd_frames = 0;
@@ -426,10 +490,18 @@ static void asnd_flush(st_mirror_state_t *m)
     asnd_put32(p + 16, bytes);
     if (asnd_cmd(m, 3u, 24u) != 0) return;
     id = asnd_get32(m->asnd_rep + 36);
-    asnd_put32(p, 1u); asnd_put32(p + 4, id); asnd_put32(p + 8, 0);   /* DATA */
-    for (i = 0; i < bytes; ++i) p[12u + i] = m->asnd_pcm[i];
-    if (asnd_cmd(m, 3u, 12u + bytes) != 0) return;
-    crc = ~asnd_crc(m, 0xffffffffu, m->asnd_pcm, bytes);
+    for (off = 0; off < bytes; ) {                    /* DATA */
+        uint32_t n = bytes - off > 4080u ? 4080u : bytes - off, pc;
+        const uint32_t *src = (const uint32_t *)(const void *)(m->asnd_pcm + off);
+        uint32_t *dst = (uint32_t *)(void *)(p + 12);
+        asnd_put32(p, 1u); asnd_put32(p + 4, id); asnd_put32(p + 8, off);
+        for (i = 0; i < n / 4u; ++i) dst[i] = src[i];
+        pc = ~asnd_crc(m, 0xffffffffu, m->asnd_pcm + off, n);
+        crc = off ? asnd_combine(m, crc, pc, n) : pc;
+        m->asnd_pre = n; m->asnd_pre_crc = pc;
+        if (asnd_cmd(m, 3u, 12u + n) != 0) return;
+        off += n;
+    }
     asnd_put32(p, 2u); asnd_put32(p + 4, id); asnd_put32(p + 8, crc);  /* COMMIT */
     if (asnd_cmd(m, 3u, 12u) != 0) return;
     for (i = 0; i < 32u; ++i) p[i] = 0;               /* PLAY at the next free frame */
@@ -457,7 +529,8 @@ static void asnd_flush(st_mirror_state_t *m)
     m->asnd_ri = (uint8_t)((m->asnd_ri + 1u) & 7u);
     if (m->params) {                       /* diagnostics: params +0x50 (debugger) */
         volatile uint32_t *dg = (volatile uint32_t *)(void *)(m->params + 0x50u);
-        dg[0] = m->asnd_sent; dg[1] = m->asnd_err; dg[2] = m->asnd_late; dg[3] = m->asnd_state;
+        dg[0] = m->asnd_sent; dg[1] = m->asnd_err; dg[2] = m->asnd_late;
+        dg[3] = m->asnd_state | (m->slv_hits << 8) | ((uint32_t)m->slv_done << 24);
     }
 }
 
@@ -1118,6 +1191,10 @@ static void mirror_frame_body(void)
         m->hw_base_prev = ((uint32_t)m->hw_hi << 16) | ((uint32_t)m->hw_mid << 8);
         ste_sync(m);
     }
+    if (m->params && m->params[5]) {           /* the program runs */
+        if (++m->prog_frames == 100u) slv_apply(m, 1);   /* search: the mirror runs at IPL 3 */
+        if (m->dma_on) ++m->dma_vbls;
+    }
     if (m->hold_on) {
         /* EmuTOS boots behind ATOS's "Starting ..." screen; the picture comes
            when it starts the program (flag at params+5, port/emutos bios.c)
@@ -1380,6 +1457,52 @@ static uint32_t size_mask(unsigned size)
     return size == 0u ? 0xffu : (size == 1u ? 0xffffu : 0xffffffffu);
 }
 
+/* SLV patches: every place in ST-RAM (word aligned, from 0x800 to phystop)
+   where a pattern occurs gets its replacement.  Runs once, with the program
+   unpacked; the instruction cache is flushed afterwards. */
+static void slv_apply(st_mirror_state_t *m, int scan)
+{
+    uint32_t top = m->params ? ((volatile uint32_t *)(void *)m->params)[6] : 0x400000u, a, k, n;
+    unsigned i;
+    if (m->slv_done || !m->slv_n) return;
+    if (scan) m->slv_done = 1u;
+    if (top > 0x00e00000u || top < 0x10000u) top = 0x400000u;
+    for (i = 0; i < m->slv_n; ++i) {
+        const uint8_t *f = m->slv_find[i], *r = m->slv_rep[i];
+        uint16_t w0 = (uint16_t)((f[0] << 8) | f[1]);
+        n = m->slv_len[i];
+        if (n < 2u) continue;
+        if (m->slv_mask & (1u << i)) continue;     /* done */
+        if (m->slv_at[i] >= 0x800u && m->slv_at[i] + n <= top) {   /* known place: no search */
+            volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)m->slv_at[i];
+            for (k = 0; k < n && p[k] == f[k]; ++k) ;
+            if (k == n) {
+                for (k = 0; k < n; ++k) p[k] = r[k];
+                ++m->slv_hits;
+                m->slv_mask |= (uint8_t)(1u << i);
+                continue;
+            }
+            m->slv_at[i] = 0;                      /* moved: search */
+        }
+        if (!scan || (m->slv_mask & (1u << i))) continue;
+        m->slv_mask |= (uint8_t)(1u << i);
+        /* one long read covers two candidate words: half the bus cycles */
+        for (a = 0x800u; a + 4u + n <= top; a += 4u) {
+            uint32_t l = *(volatile uint32_t *)(uintptr_t)a, off;
+            for (off = 0; off < 4u; off += 2u) {
+                volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)(a + off);
+                if ((uint16_t)(off ? l : l >> 16) != w0) continue;
+                for (k = 2u; k < n && p[k] == f[k]; ++k) ;
+                if (k < n) continue;
+                for (k = 0; k < n; ++k) p[k] = r[k];
+                ++m->slv_hits;
+                if (!m->slv_at[i]) m->slv_at[i] = a + off;
+            }
+        }
+    }
+    __asm__ __volatile__("movec %%cacr,%%d0\n\tor.w #0x0808,%%d0\n\tmovec %%d0,%%cacr" ::: "d0", "memory");
+}
+
 static void pflusha(void)
 {
     __asm__ __volatile__(".long 0xf0002400" ::: "memory");    /* pflusha (68030) */
@@ -1397,14 +1520,19 @@ static int mirror_trap(st_mirror_state_t *m, unsigned idx, uint32_t addr, uint16
             m->vpage[0x07u] = HW8(0xFF8207u);
             m->vpage[0x09u] = HW8(0xFF8209u);
         }
-    } else if (rd && r >= 0x22u && r <= 0x25u)
+    } else if (rd && r >= 0x22u && r <= 0x25u) {
         mirror_mw_step(m);                         /* microwire: shift on */
+        ++m->mw_reads;
+    }
     else if (!rd && (r == 0x22u || r == 0x23u) && (m->dpage[0x22u] || m->dpage[0x23u])) {
         /* a new command over one nobody waited for: finish the old one */
         if (!m->mw_busy) mirror_mw_step(m);
         mirror_mw_step(m);
     }
     ++m->trap_n[idx];
+    if (!m->slv_done && m->slv_n && m->params && m->params[5])
+        slv_apply(m, 0);       /* known places only: a search here (IPL of the program, often
+                                  7) would starve the keyboard ACIA for seconds */
     m->lc[m->lc_slot[idx]] = m->lc_valid[idx];
     pflusha();
     frame[0] |= 0x8000u;                           /* T1: trace after this instruction */

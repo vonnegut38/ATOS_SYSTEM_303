@@ -114,6 +114,17 @@ przejrzeniu jego kodu:
     plynny przesuw) albo gdy kodu nie da sie przeczytac (spakowany);
     jako ST, gdy uzywa tylko ukladow ST
 Gdy trybu ST nie ma (komputer bez TT-RAM), program idzie do okna.
+Plik SLV (na wzor WHDLoad): PROGRAM.SLV obok PROGRAM.PRG.
+  MODE=ST | STE | WINDOW
+  PATCH=<hex>:<hex>[@adres]   lata kodu (do 16 bajtow, ta sama dlugosc),
+                              nakladana po rozpakowaniu sie programu
+  ; komentarz
+Pierwsze uruchomienie bez TOS.CFG i bez SLV w trybie ST zapisuje SLV samo
+(wybrany tryb i co pokazal program: dzwiek DMA, microwire, liczba klatek).
+Lata bez @adresu jest szukana w ST-RAM 2 s po starcie programu (na 68030
+po szynie ST to chwila); ATOS dopisuje do niej @adres, pod ktorym ja
+znalazl, i od nastepnego razu naklada ja od razu, bez szukania.
+Kolejnosc: TOS.CFG, potem SLV, potem automat.
 Dzwiek STE (DMA) w trybie STE gra przez ATOS Sound (ESP32): Mega ST nie ma
 ukladu dzwieku DMA, wiec system odczytuje bufor programu co ramke i wysyla
 go do koprocesora; glosnosc z microwire (LMC1992) jest uwzgledniana.

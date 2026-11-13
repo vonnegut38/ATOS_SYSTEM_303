@@ -100,4 +100,9 @@ Zmiany 2026-11-11 (wieczor)
   glosnosc z LMC1992 (microwire); w Hatari przez NF_ATOS_SOUND, na sprzecie
   przez lacze koprocesora (do podlaczenia w asnd_exchange)
 - program testowy STESND.PRG (build/system: ton 25 kHz stereo + microwire)
+- pliki SLV (na wzor WHDLoad): PROGRAM.SLV z trybem i latami kodu; pierwsze
+  uruchomienie bez TOS.CFG/SLV zapisuje SLV samo, lata znaleziona w pamieci
+  dostaje @adres i nastepnym razem jest nakladana od razu
+- ATOS Sound w trybie STE: probka co 3 klatki, CRC raz na bajt (laczenie
+  CRC), tablice glosnosci - mniej pracy w VBL (ESC ESC dziala przy dzwieku)
 

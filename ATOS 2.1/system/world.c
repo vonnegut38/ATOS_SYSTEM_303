@@ -32,6 +32,7 @@
 #include "tt_layout.h"
 #include "app_abi.h"
 #include "prg_scan.h"
+#include "st_mirror.h"
 
 
 /* Fixed addresses of the contract. */
@@ -1503,6 +1504,10 @@ static void world_kill_try(void)
 static int world_cfg_ste;			/* last TOS.CFG read had MACHINE=STE */
 static int world_cfg_tt;			/* ... TTRAM=1: this program loads into TT-RAM */
 static int world_cfg_auto;			/* no TOS.CFG: the profile came from the code */
+static int world_cfg_learn;			/* ... and no SLV either: write one after the run */
+static char world_slv_path[96];
+static uint8_t world_slv_noat[ST_SLV_MAX], world_slv_np;	/* patches read, which had no @address */
+static int world_slv_had;				/* the program has an SLV (update it) */
 /* Diagnostics of the last automatic profile: 0 window, 1 ST, 2 STE, then
    trap2/aes+vdi/super/hw/ste counts (SYSINFO, tests). */
 volatile uint32_t g_world_auto[6];
@@ -1566,6 +1571,141 @@ static enum world_launch_mode world_launch_auto(const char *atos_path)
     return WORLD_LAUNCH_FULLSCREEN;
 }
 
+/* SLV: PROGRAM.SLV next to PROGRAM.PRG - a WHDLoad-like per-program file.
+     MODE=ST | STE | WINDOW
+     PATCH=<hex>:<hex>     code patch (up to 16 bytes, equal lengths), applied
+                           in ST-RAM after the program has unpacked itself
+     ; comment
+   ATOS writes one after the first exclusive run of a program that had
+   neither TOS.CFG nor SLV (the mode it chose and what the run showed); the
+   next start reads it instead of scanning the code.  TOS.CFG still comes
+   first. */
+static int world_slv_name(const char *atos_path)
+{
+    uint32_t i, dot = 0, n = 0;
+    for (i = 0; atos_path[i] && i + 5u < sizeof world_slv_path; ++i) {
+        world_slv_path[i] = atos_path[i];
+        if (atos_path[i] == '.') dot = i;
+        else if (atos_path[i] == '\\') dot = 0;
+    }
+    n = dot ? dot : i;
+    if (n + 5u >= sizeof world_slv_path) return 0;
+    world_slv_path[n] = '.'; world_slv_path[n + 1] = 'S'; world_slv_path[n + 2] = 'L';
+    world_slv_path[n + 3] = 'V'; world_slv_path[n + 4] = 0;
+    return 1;
+}
+static int world_hex(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+/* 1 = read (mode in *full, world_cfg_ste), 0 = no SLV */
+static int world_slv_read(enum world_launch_mode *mode)
+{
+    static char buf[1024];
+    uint32_t size = 0, n = 0, i = 0;
+    uint8_t attr = 0;
+    extern void st_excl_slv_clear(void);
+    extern int st_excl_slv_add(const uint8_t *, const uint8_t *, unsigned, uint32_t);
+    if (kfat_stat_path(world_slv_path, &size, &attr) != FAT_FILE_FOUND || size == 0) return 0;
+    if (kfat_read_path_at(world_slv_path, 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND) return 0;
+    buf[n] = 0;
+    for (i = 0; i < n; ++i) if (buf[i] >= 'a' && buf[i] <= 'z') buf[i] = (char)(buf[i] - 32);
+    st_excl_slv_clear();
+    world_slv_np = 0;
+    world_slv_had = 1;
+    *mode = WORLD_LAUNCH_FULLSCREEN; world_cfg_ste = 1;
+    for (i = 0; i < n; ) {
+        uint32_t e = i;
+        while (e < n && buf[e] != '\n' && buf[e] != '\r') ++e;
+        if (e - i >= 7u && buf[i] == 'M' && buf[i + 1] == 'O' && buf[i + 4] == '=') {
+            const char *v = buf + i + 5;
+            if (v[0] == 'W') *mode = WORLD_LAUNCH_WINDOW;
+            else { *mode = WORLD_LAUNCH_FULLSCREEN; world_cfg_ste = v[2] == 'E'; }
+        } else if (e - i >= 9u && buf[i] == 'P' && buf[i + 1] == 'A' && buf[i + 5] == '=') {
+            uint8_t f[ST_SLV_BYTES], r[ST_SLV_BYTES];
+            unsigned nf = 0, nr = 0, half = 0; uint32_t k = i + 6;
+            int h, l;
+            while (k + 1 < e && (h = world_hex(buf[k])) >= 0 && (l = world_hex(buf[k + 1])) >= 0 && nf < ST_SLV_BYTES)
+                { f[nf++] = (uint8_t)(h * 16 + l); k += 2; }
+            if (k < e && buf[k] == ':') { ++k; half = 1; }
+            while (half && k + 1 < e && (h = world_hex(buf[k])) >= 0 && (l = world_hex(buf[k + 1])) >= 0 && nr < ST_SLV_BYTES)
+                { r[nr++] = (uint8_t)(h * 16 + l); k += 2; }
+            {   uint32_t at = 0;
+                if (k < e && buf[k] == '@') {                  /* @address: found there before */
+                    ++k;
+                    while (k < e && world_hex(buf[k]) >= 0) at = at * 16u + (uint32_t)world_hex(buf[k++]);
+                }
+                if (half && nf == nr && nf >= 2u && st_excl_slv_add(f, r, nf, at) == 0)
+                    world_slv_noat[world_slv_np++] = at == 0;
+            }
+        }
+        i = e;
+        while (i < n && (buf[i] == '\n' || buf[i] == '\r')) ++i;
+    }
+    return 1;
+}
+/* After a run with an SLV: a patch that had no @address gets the place it
+   was found at, so the next start patches there instead of searching
+   ST-RAM (seconds on a 68030 over the ST bus). */
+static void world_slv_update(void)
+{
+    extern st_excl_learned_t g_excl_learned;
+    static char in[1024], out[1200];
+    uint32_t size = 0, n = 0, i = 0, o = 0, j = 0, need = 0;
+    uint8_t attr = 0;
+    const st_excl_learned_t *L = &g_excl_learned;
+    for (i = 0; i < world_slv_np; ++i) if (world_slv_noat[i] && L->slv_at[i]) need = 1;
+    if (!L->valid || !need) return;
+    if (kfat_stat_path(world_slv_path, &size, &attr) != FAT_FILE_FOUND || !size) return;
+    if (kfat_read_path_at(world_slv_path, 0, in, sizeof in - 1, &n) != FAT_FILE_FOUND) return;
+    for (i = 0; i < n && o + 16u < sizeof out; ) {
+        uint32_t e = i, k, at_here = 0;
+        while (e < n && in[e] != '\n' && in[e] != '\r') ++e;
+        if (e - i >= 9u && (in[i] | 32) == 'p' && (in[i + 1] | 32) == 'a' && in[i + 5] == '=') {
+            for (k = i; k < e; ++k) if (in[k] == '@') at_here = 1;
+            for (k = i; k < e && o < sizeof out - 12u; ++k) out[o++] = in[k];
+            if (j < world_slv_np) {
+                if (!at_here && world_slv_noat[j] && L->slv_at[j]) {
+                    uint32_t v = L->slv_at[j]; int b;
+                    out[o++] = '@';
+                    for (b = 28; b >= 0; b -= 4) out[o++] = "0123456789ABCDEF"[(v >> b) & 15u];
+                }
+                ++j;
+            }
+        } else
+            for (k = i; k < e && o < sizeof out - 2u; ++k) out[o++] = in[k];
+        i = e;
+        while (i < n && (in[i] == '\n' || in[i] == '\r') && o < sizeof out - 1u) out[o++] = in[i++];
+    }
+    (void)kfat_save_path(world_slv_path, out, o);
+}
+/* After the first exclusive run: write what was chosen and seen. */
+static void world_slv_write(void)
+{
+    extern st_excl_learned_t g_excl_learned;
+    static char t[512];
+    uint32_t n = 0;
+    const st_excl_learned_t *L = &g_excl_learned;
+    #define PUTS(s) do { const char *q_ = (s); while (*q_ && n < sizeof t - 1u) t[n++] = *q_++; } while (0)
+    #define PUTN(v) do { char d_[11]; uint32_t v_ = (v); int k_ = 0; \
+        do { d_[k_++] = (char)('0' + v_ % 10u); v_ /= 10u; } while (v_ && k_ < 10); \
+        while (k_ && n < sizeof t - 1u) t[n++] = d_[--k_]; } while (0)
+    if (!L->valid || L->frames < 50u) return;		/* did not really run: learn nothing */
+    PUTS("; ATOS SLV 1 - written by ATOS after the first run (edit freely)\r\n");
+    PUTS("; MODE=ST | STE | WINDOW, PATCH=<hex>:<hex> (code patch, up to 16 bytes)\r\n");
+    PUTS(L->ste ? "MODE=STE\r\n" : "MODE=ST\r\n");
+    PUTS("; learned: frames="); PUTN(L->frames);
+    PUTS(" dma_sound_frames="); PUTN(L->dma_vbls);
+    PUTS(" microwire_polls="); PUTN(L->mw_reads);
+    PUTS(" sound_chunks="); PUTN(L->asnd_sent);
+    PUTS(L->quit ? " ended=ESC/Alt+F4\r\n" : " ended=itself\r\n");
+    #undef PUTS
+    #undef PUTN
+    (void)kfat_save_path(world_slv_path, t, n);
+}
+
 static enum world_launch_mode world_launch_config(const char *atos_path)
 {
     char cfg[96], buf[256];
@@ -1580,8 +1720,17 @@ static enum world_launch_mode world_launch_config(const char *atos_path)
     for (k = 0; "\\TOS.CFG"[k]; ++k) cfg[i++] = "\\TOS.CFG"[k];
     cfg[i] = 0;
     world_cfg_auto = 0;
-    if (kfat_stat_path(cfg, &size, &attr) != FAT_FILE_FOUND || size == 0)
-        return world_launch_auto(atos_path);
+    world_cfg_learn = 0;
+    world_slv_had = 0;
+    if (kfat_stat_path(cfg, &size, &attr) != FAT_FILE_FOUND || size == 0) {
+        enum world_launch_mode slv = WORLD_LAUNCH_WINDOW, mode;
+        if (world_slv_name(atos_path) && world_slv_read(&slv))
+            return slv;					/* the program's SLV decides */
+        mode = world_launch_auto(atos_path);
+        world_cfg_learn = mode == WORLD_LAUNCH_FULLSCREEN && world_slv_path[0];
+        world_slv_had = 0;
+        return mode;
+    }
     if (kfat_read_path_at(cfg, 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND) return 0;
     buf[n] = 0;
     for (i = 0; i < n; ++i)
@@ -1633,9 +1782,15 @@ int32_t world_request_run(const char *atos_path)
         prg[0] = 'C'; prg[1] = ':';
         for (i = 0; atos_path[i] && i < sizeof prg - 3u; ++i) prg[2 + i] = atos_path[i];
         prg[2 + i] = 0;
-        {   int32_t rc = st_excl_start(2u | (world_cfg_ste ? 0x200u : 0u), prg);	/* returns only on failure */
-            /* An automatic choice falls back to the window (e.g. no TT-RAM for
-               the exclusive mode); FULLSCREEN=1 in TOS.CFG reports the error. */
+        {   int32_t rc = st_excl_start(2u | (world_cfg_ste ? 0x200u : 0u), prg);
+            /* back from the program (0): a first run writes its SLV.  A failure
+               of an automatic choice falls back to the window (e.g. no TT-RAM
+               for the exclusive mode); FULLSCREEN=1 in TOS.CFG reports it. */
+            if (rc >= 0) {
+                if (world_cfg_learn) world_slv_write();
+                else if (world_slv_had) world_slv_update();
+                return rc;
+            }
             if (!world_cfg_auto) return rc;
         }
     }
