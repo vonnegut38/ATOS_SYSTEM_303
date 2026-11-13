@@ -121,8 +121,11 @@ STE — ale demo ST pójdzie jak na ST.
 
 ## 3. Rejestry karty (propozycja)
 
-Poza przestrzenią 24-bitową ST, żeby programy ST ich nie dotknęły, np.
-blok 256 B pod `$FE000000`:
+Poza przestrzenią 24-bitową ST, żeby programy ST ich nie dotknęły. Uwaga
+(14.11): w projekcie P3 `0xFE00_0000–0xFECF_FFFF` to okno pamięci ISA, więc
+blok musi leżeć w oknie rejestrów karty `0xF000_00xx` (FC=5, tylko
+supervisor). Offsety poniżej są względne; plan wdrożenia na płytce:
+`outputs/ATOS030-cpld-2x288/doc/KAMIENIE_MILOWE.md` w projekcie karty.
 
 | Offset | Nazwa | Opis |
 |---|---|---|
