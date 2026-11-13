@@ -114,6 +114,9 @@ przejrzeniu jego kodu:
     plynny przesuw) albo gdy kodu nie da sie przeczytac (spakowany);
     jako ST, gdy uzywa tylko ukladow ST
 Gdy trybu ST nie ma (komputer bez TT-RAM), program idzie do okna.
+Dzwiek STE (DMA) w trybie STE gra przez ATOS Sound (ESP32): Mega ST nie ma
+ukladu dzwieku DMA, wiec system odczytuje bufor programu co ramke i wysyla
+go do koprocesora; glosnosc z microwire (LMC1992) jest uwzgledniana.
 Plik TOS.CFG (OPTIONS > TOS SETTINGS) dalej decyduje, jesli jest:
 FULLSCREEN=1, MACHINE=STE, WRITE=1, TTRAM=1.
 Granice: tryb STE na Mega ST + 68030 to rejestry STE w pamieci, nie

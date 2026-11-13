@@ -94,4 +94,10 @@ Zmiany 2026-11-11 (wieczor)
   (dostep -> obsluga w lustrze -> powtorzenie instrukcji), wiec microwire
   przesuwa sie takze przy wylaczonych przerwaniach (Sea of Colour mija
   ten punkt i staje dalej, na synchronizacji z licznikiem obrazu)
+- tryb STE: dzwiek DMA idzie do ATOS Sound (protokol ASND v1, koprocesor
+  ESP32): co VBL bajty odegrane przez DMA staja sie jedna probka PCM
+  zaplanowana zaraz po poprzedniej na zegarze urzadzenia (~100 ms opoznienia),
+  glosnosc z LMC1992 (microwire); w Hatari przez NF_ATOS_SOUND, na sprzecie
+  przez lacze koprocesora (do podlaczenia w asnd_exchange)
+- program testowy STESND.PRG (build/system: ton 25 kHz stereo + microwire)
 

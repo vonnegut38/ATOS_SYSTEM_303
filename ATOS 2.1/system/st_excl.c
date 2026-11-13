@@ -257,7 +257,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         }
         id = 0;
         if (ksnd_nf_probe("NF_ATOS_DMASND", &id) == 1 && id)
-            m->nf_snd = id;             /* STE DMA sound to the emulated accelerator */
+            m->nf_snd = id;             /* fallback: Hatari's own DMA sound mixer */
+        id = 0;
+        if (ksnd_nf_probe("NF_ATOS_SOUND", &id) == 1 && id)
+            m->asnd_id = id;            /* STE DMA sound -> ATOS Sound (ESP32 protocol) */
         m->mw_master = 40u; m->mw_left = 20u; m->mw_right = 20u;   /* LMC1992 0 dB */
     }
     m->params = (volatile uint8_t *)(uintptr_t)g_tt.params;

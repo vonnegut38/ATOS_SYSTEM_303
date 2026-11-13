@@ -199,6 +199,22 @@ typedef struct st_mirror_state {
     uint8_t  lc_slot[2];                   /* index of the page in lc */
     uint8_t  trap_on, trap_pend;           /* trap_pend = idx + 1 while mapped */
     uint32_t trap_n[2];                    /* diagnostics: accesses seen */
+    /* STE DMA sound -> ATOS Sound (ASND v1, the ESP32 sound coprocessor):
+       every VBL the bytes the DMA played become one PCM sample, scheduled
+       right after the previous one on the device's render clock.  Transport:
+       NF_ATOS_SOUND in Hatari (asnd_id); on the real machine the coprocessor
+       link plugs in at asnd_exchange() in st_mirror.c. */
+    uint32_t asnd_id;                      /* NF_ATOS_SOUND (0 = no ATOS Sound) */
+    uint32_t asnd_session, asnd_seq, asnd_rate;   /* asnd_rate: device output rate */
+    uint32_t asnd_t_lo, asnd_t_hi, asnd_t_rem;    /* next start frame on the device */
+    uint32_t asnd_ring[8];                 /* samples still loaded (unloaded later) */
+    uint8_t  asnd_state, asnd_ri, asnd_pad[2];    /* state: 0 new, 1 ready, 2 failed */
+    uint32_t asnd_frames, asnd_src_rate, asnd_ch; /* the chunk being collected */
+    uint32_t asnd_sent, asnd_err, asnd_late;      /* diagnostics */
+    uint32_t asnd_crc[256];
+    uint8_t  asnd_req[32u + 4096u];
+    uint8_t  asnd_rep[256];
+    uint8_t  asnd_pcm[4084];
 } st_mirror_state_t;
 
 #endif
