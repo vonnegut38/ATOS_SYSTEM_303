@@ -25,6 +25,7 @@ mresume_ptr:
     .globl  mparams_ptr
 mparams_ptr:
     .long   0                       /* +40 exclusive-mode parameters (TT layout, ATOS) */
+    bra.w   timerc_entry            /* +44 STE: microwire shift (MFP vector 0x114) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -219,6 +220,23 @@ timerb_entry:
 timerb_post:
     movem.l %d0-%d1/%a0-%a1,-(%sp)
     bsr.l   mirror_tb_post
+    movem.l (%sp)+,%d0-%d1/%a0-%a1
+    rte
+
+/* MFP Timer C (vector 0x114, 200 Hz), STE mode: the program's handler first,
+   then mirror_tc_post() moves a microwire transfer on (mirror_mw_step).  It
+   is the only regular interrupt above IPL 4: code that writes the LMC1992
+   with the VBL masked and waits for the mask register to rotate and come
+   back (Sea of Colour does) hung, the VBL never came. */
+timerc_entry:
+    move.w  #0x0114,-(%sp)          /* format 0, vector offset 0x114 */
+    pea     timerc_post(%pc)
+    move.w  %sr,-(%sp)
+    move.l  0x114.w,-(%sp)
+    rts
+timerc_post:
+    movem.l %d0-%d1/%a0-%a1,-(%sp)
+    bsr.l   mirror_tc_post
     movem.l (%sp)+,%d0-%d1/%a0-%a1
     rte
 

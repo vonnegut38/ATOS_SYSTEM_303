@@ -1105,8 +1105,13 @@ build/%.o: %.S
 # Text/session/storage host tests.  They used to exist as standalone targets but
 # were never run by "check", so regressions (session menu, TYPE, FAT writes)
 # slipped through.  Keep this list limited to fast deterministic host tests.
-check: check-tosbox-math check-settings check-arkanoid-render check-gui-frame check-hires-clock check-game check-st-raster check-tos-ext check-machine check-lang check-config check-exception check-irq check-video-driver check-video-backends check-video check-cpu-ops check-desktop-module check-mod-clock check-app-abi check-sessions check-terminal check-console check-mono-font check-gui-damage check-trash check-fat-write check-block-cache check-graphics check-wm-core check-wm-blit check-gui-apps check-psg check-audio check-mod
+check: check-prg-scan check-tosbox-math check-settings check-arkanoid-render check-gui-frame check-hires-clock check-game check-st-raster check-tos-ext check-machine check-lang check-config check-exception check-irq check-video-driver check-video-backends check-video check-cpu-ops check-desktop-module check-mod-clock check-app-abi check-sessions check-terminal check-console check-mono-font check-gui-damage check-trash check-fat-write check-block-cache check-graphics check-wm-core check-wm-blit check-gui-apps check-psg check-audio check-mod
 	python3 -m unittest discover -s tests -v
+
+check-prg-scan:
+	@mkdir -p build/tests
+	cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude tests/test_prg_scan.c -o build/tests/test_prg_scan
+	build/tests/test_prg_scan
 
 # TOS-box math helpers: EmuTOS (built with -mshort) calls ___mulsi3/___divsi3,
 # which stock m68k-elf libgcc does not export.  Their first version truncated

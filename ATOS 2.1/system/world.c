@@ -31,6 +31,7 @@
 #include "kernel_block.h"
 #include "tt_layout.h"
 #include "app_abi.h"
+#include "prg_scan.h"
 
 
 /* Fixed addresses of the contract. */
@@ -1501,10 +1502,69 @@ static void world_kill_try(void)
    host was removed for 2.1-beta1.1: it served a single commercial game.) */
 static int world_cfg_ste;			/* last TOS.CFG read had MACHINE=STE */
 static int world_cfg_tt;			/* ... TTRAM=1: this program loads into TT-RAM */
+static int world_cfg_auto;			/* no TOS.CFG: the profile came from the code */
+/* Diagnostics of the last automatic profile: 0 window, 1 ST, 2 STE, then
+   trap2/aes+vdi/super/hw/ste counts (SYSINFO, tests). */
+volatile uint32_t g_world_auto[6];
 enum world_launch_mode {
     WORLD_LAUNCH_WINDOW,
     WORLD_LAUNCH_FULLSCREEN
 };
+
+/* No TOS.CFG next to the program: decide from its code (include/prg_scan.h).
+   Reads the PRG header and TEXT+DATA in 4 KB chunks: all of it up to
+   384 KB, else the first and the last 192 KB (a big GEM program keeps its
+   AES/VDI bindings in a library at one end; scanning a 1.4 MB word processor
+   whole cost a second on every click). */
+#define WORLD_SCAN_PART 0x30000u
+static void world_scan_range(const char *atos_path, prg_scan_t *sc, uint32_t off, uint32_t end,
+                             uint8_t *chunk, uint32_t cap, fat_cursor_t *cur)
+{
+    uint32_t got;
+    while (off < end) {
+        uint32_t want = end - off > cap ? cap : end - off;
+        got = 0;
+        if (kfat_read_cursor(atos_path, off, chunk, want, &got, cur) != FAT_FILE_FOUND || !got) break;
+        prg_scan_feed(sc, chunk, got);
+        off += got;
+        if (got < want) break;
+    }
+}
+static enum world_launch_mode world_launch_auto(const char *atos_path)
+{
+    static uint8_t chunk[4096];
+    static fat_cursor_t cur;
+    prg_scan_t sc;
+    uint32_t got = 0, len, end, i, dot = 0;
+    int tool, prof;
+    world_cfg_ste = 0;
+    if (kfat_read_path_at(atos_path, 0, chunk, 28u, &got) != FAT_FILE_FOUND || got < 28u ||
+        chunk[0] != 0x60u || chunk[1] != 0x1au)
+        return WORLD_LAUNCH_WINDOW;			/* not a GEMDOS program: as before */
+    len = ((uint32_t)chunk[2] << 24 | (uint32_t)chunk[3] << 16 | (uint32_t)chunk[4] << 8 | chunk[5]) +
+          ((uint32_t)chunk[6] << 24 | (uint32_t)chunk[7] << 16 | (uint32_t)chunk[8] << 8 | chunk[9]);
+    end = 28u + len;
+    prg_scan_init(&sc);
+    {uint8_t *p = (uint8_t *)&cur; for (i = 0; i < sizeof cur; ++i) p[i] = 0;}
+    if (len <= 2u * WORLD_SCAN_PART)
+        world_scan_range(atos_path, &sc, 28u, end, chunk, sizeof chunk, &cur);
+    else {
+        world_scan_range(atos_path, &sc, 28u, 28u + WORLD_SCAN_PART, chunk, sizeof chunk, &cur);
+        sc.have = 0; sc.odd = 0;				/* no pattern across the gap */
+        world_scan_range(atos_path, &sc, (end - WORLD_SCAN_PART) & ~1u, end, chunk, sizeof chunk, &cur);
+    }
+    for (i = 0; atos_path[i]; ++i) if (atos_path[i] == '.') dot = i;
+    tool = dot && (atos_path[dot + 1] | 32) == 't' &&
+           (((atos_path[dot + 2] | 32) == 'o' && (atos_path[dot + 3] | 32) == 's') ||
+            ((atos_path[dot + 2] | 32) == 't' && (atos_path[dot + 3] | 32) == 'p'));
+    prof = prg_scan_profile(&sc, tool);
+    g_world_auto[0] = (uint32_t)prof; g_world_auto[1] = sc.trap2; g_world_auto[2] = sc.aes + sc.vdi;
+    g_world_auto[3] = sc.super_calls; g_world_auto[4] = sc.hw; g_world_auto[5] = sc.ste;
+    if (prof == PRG_PROFILE_WINDOW) return WORLD_LAUNCH_WINDOW;
+    world_cfg_auto = 1;
+    world_cfg_ste = prof == PRG_PROFILE_STE;
+    return WORLD_LAUNCH_FULLSCREEN;
+}
 
 static enum world_launch_mode world_launch_config(const char *atos_path)
 {
@@ -1519,7 +1579,9 @@ static enum world_launch_mode world_launch_config(const char *atos_path)
     for (i = 0; i < cut; ++i) cfg[i] = atos_path[i];
     for (k = 0; "\\TOS.CFG"[k]; ++k) cfg[i++] = "\\TOS.CFG"[k];
     cfg[i] = 0;
-    if (kfat_stat_path(cfg, &size, &attr) != FAT_FILE_FOUND || size == 0) return 0;
+    world_cfg_auto = 0;
+    if (kfat_stat_path(cfg, &size, &attr) != FAT_FILE_FOUND || size == 0)
+        return world_launch_auto(atos_path);
     if (kfat_read_path_at(cfg, 0, buf, sizeof buf - 1, &n) != FAT_FILE_FOUND) return 0;
     buf[n] = 0;
     for (i = 0; i < n; ++i)
@@ -1571,7 +1633,11 @@ int32_t world_request_run(const char *atos_path)
         prg[0] = 'C'; prg[1] = ':';
         for (i = 0; atos_path[i] && i < sizeof prg - 3u; ++i) prg[2 + i] = atos_path[i];
         prg[2 + i] = 0;
-        return st_excl_start(2u | (world_cfg_ste ? 0x200u : 0u), prg);	/* returns only on failure */
+        {   int32_t rc = st_excl_start(2u | (world_cfg_ste ? 0x200u : 0u), prg);	/* returns only on failure */
+            /* An automatic choice falls back to the window (e.g. no TT-RAM for
+               the exclusive mode); FULLSCREEN=1 in TOS.CFG reports the error. */
+            if (!world_cfg_auto) return rc;
+        }
     }
 
     if (!g_world_enabled || !atos_path || !atos_path[0])

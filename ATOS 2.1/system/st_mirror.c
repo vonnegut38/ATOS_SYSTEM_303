@@ -292,6 +292,33 @@ static void microwire(st_mirror_state_t *m)
     else if (c == 4u) m->mw_right = (uint8_t)(v > 20u ? 20u : v);
 }
 
+/* Microwire transfer in two steps, on the VBL and on Timer C (200 Hz).  On
+   an STE the data register shifts out to zero in 16 us while the mask
+   register rotates once and ends where it started; programs wait for the
+   data to clear, or for the mask to move and then to come back.  Step 1 (a
+   write is pending): rotate the mask by one bit.  Step 2: rotate it back,
+   take the command (microwire()) and clear the data register. */
+static void mirror_mw_step(st_mirror_state_t *m)
+{
+    volatile uint8_t *d = m->dpage;
+    uint16_t mask;
+    if (!d) return;
+    mask = (uint16_t)(((uint16_t)d[0x24u] << 8) | d[0x25u]);
+    if (!m->mw_busy) {
+        if (!d[0x22u] && !d[0x23u]) return;
+        mask = (uint16_t)((mask << 1) | (mask >> 15));
+        d[0x24u] = (uint8_t)(mask >> 8); d[0x25u] = (uint8_t)mask;
+        m->mw_busy = 1u;
+        return;
+    }
+    mask = (uint16_t)((mask >> 1) | (mask << 15));
+    d[0x24u] = (uint8_t)(mask >> 8); d[0x25u] = (uint8_t)mask;
+    m->mw_busy = 0u;
+    microwire(m);
+    d[0x22u] = 0;
+    d[0x23u] = 0;
+}
+
 /* Every VBL: RAM Shifter page -> real Shifter, video counter -> RAM page. */
 static void ste_sync(st_mirror_state_t *m)
 {
@@ -312,13 +339,7 @@ static void ste_sync(st_mirror_state_t *m)
     v[0x05u] = HW8(0xFF8205u);
     v[0x07u] = HW8(0xFF8207u);
     v[0x09u] = HW8(0xFF8209u);
-    /* microwire (LMC1992 volume/tone): the data register shifts out to zero
-       in 16 us on an STE and programs wait for that; here the transfer ends
-       by the next VBL (the mask register keeps its value, as after a full
-       rotation) */
-    microwire(m);
-    m->dpage[0x22u] = 0;
-    m->dpage[0x23u] = 0;
+    mirror_mw_step(m);
     dma_tick(m);
 }
 
@@ -639,6 +660,14 @@ static void tb_band(st_mirror_state_t *m)
 }
 
 static void tb_split(st_mirror_state_t *m);
+
+void mirror_tc_post(void)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste)
+        return;
+    mirror_mw_step(m);
+}
 
 void mirror_tb_post(void)
 {

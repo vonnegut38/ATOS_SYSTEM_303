@@ -84,4 +84,10 @@ Zmiany 2026-11-11 (wieczor)
   OPTIONS (lista rysowania sie przepelniala i gubila ostatnie elementy)
 - napis STARTED / COPIED znika sam po ~2 s (zostawal do nastepnego
   odswiezenia)
+- gry i dema bez TOS.CFG startuja same we wlasciwym trybie: GEM w oknie,
+  reszta w trybie ST/STE na pelnym ekranie (wybor po kodzie programu,
+  include/prg_scan.h); bez TT-RAM - okno
+- tryb STE: transmisja microwire (glosnosc LMC1992) jak na STE - rejestr
+  maski obraca sie i wraca (VBL i Timer C), programy czekajace na to nie
+  stoja
 

@@ -30,6 +30,7 @@
  *   +32 bra resume_entry  (back to ATOS without a reboot)
  *   +36 st_resume_t *     (filled by ATOS)
  *   +40 parameters        (filled by ATOS: g_tt.params)
+ *   +44 bra timerc_entry  (STE: microwire shift, MFP vector 0x114)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -50,6 +51,7 @@
 #define ST_MIRROR_OFF_RESUME 32u          /* bra resume_entry: back to ATOS without a reboot */
 #define ST_MIRROR_OFF_RBLK   36u          /* st_resume_t *, filled by ATOS (0 = no resume) */
 #define ST_MIRROR_OFF_PARAMS 40u          /* exclusive-mode parameters (g_tt.params), filled by ATOS */
+#define ST_MIRROR_OFF_TIMERC 44u          /* MFP Timer C (vector 0x114), STE: microwire shift */
 #define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
 
 /* Exit without a reboot: launch saves the kernel's CPU context and copies
@@ -162,7 +164,7 @@ typedef struct st_mirror_state {
     uint32_t nf_snd;
     uint32_t nfs[8];                       /* source bytes rate flags master left right */
     uint32_t dma_acc;                      /* rate remainder per VBL */
-    uint8_t  mw_master, mw_left, mw_right, mw_pad;   /* LMC1992 (microwire) */
+    uint8_t  mw_master, mw_left, mw_right, mw_busy;  /* LMC1992 (microwire); busy: mask rotated */
     uint32_t snd_calls, snd_bytes;         /* diagnostics */
     uint16_t tb_pal[16];                   /* palette before the handler */
     st_split_t sp;                         /* split of the frame being displayed */

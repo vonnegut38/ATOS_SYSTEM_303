@@ -9,6 +9,10 @@ if ak.get("apps"):
     import tempfile; td=tempfile.mkdtemp()
     for a in ak["apps"]: shutil.copy(P+"/build/system/"+a,td)
     print(subprocess.run(["python3",P+"/tools/install_tree.py",img,"\\SYSTEM\\APP",td],capture_output=True,text=True).stdout)
+for imgdir,hostdir in ak.get("tree",[]):
+    print(subprocess.run(["python3",P+"/tools/install_tree.py",img,imgdir,hostdir],capture_output=True,text=True).stdout[-200:])
+for f in ak.get("sysdata",[]):
+    print(subprocess.run(["python3",P+"/tools/install_boot_sys.py",img,f,"--data"],capture_output=True,text=True).stdout[-200:])
 kp=ak.get("kernel",1)
 if kp: print(subprocess.run(["python3",P+"/tools/install_boot_sys.py",img,kp if isinstance(kp,str) else P+"/build/system/KERNEL.SYS"],capture_output=True,text=True).stdout)
 pass
@@ -20,8 +24,8 @@ for l in subprocess.run(["/usr/local/bin/m68k-elf-nm",ak.get("elf",P+"/build/sys
     p=l.split()
     if len(p)==3: sym[p[2]]=int(p[0],16)
 args=["-c",A+"/hatari.cfg","--memsize","4","--machine","megast","--cpulevel","3","--cpuclock","32","--tf536","on","--ttram","64",
- "--graphics-card","vofa","--gfx-chip","et4000","--monitor","rgb","--mmu","off","--cpu-exact","off","--compatible","off","--fast-forward","off",
- "--tos",ak.get("bios",A+"/BIOS.bin"),"--mono","--patch-tos","false","--statusbar","false","--borders","false","--sound","off","--natfeats","on",
+ "--graphics-card","vofa","--gfx-chip","et4000","--monitor","rgb","--mmu","on","--cpu-exact","off","--compatible","off","--fast-forward","off",
+ "--tos",ak.get("bios",A+"/BIOS.bin"),"--patch-tos","false","--statusbar","false","--borders","false","--sound","off","--natfeats","on",
  "--confirm-quit","false","--ide-master",img]+sum([["--acsi","%d=none"%i] for i in range(8)],[])
 fifo="/tmp/si.fifo"
 if os.path.exists(fifo): os.unlink(fifo)

@@ -103,6 +103,24 @@ Alt przy wlaczaniu    obraz na monitorze Shiftera (gdy karta nie pokazuje obrazu
 \LICENSES      licencje skladnikow (EmuTOS - GPL, dmc_unrar - GPL, micromod)
 \AUTO          start spod TOS (ATOSBOOT.PRG + ATOSBIOS.IMG)
 
+5a. Uruchamianie gier i dem (kliknij i graj)
+--------------------------------------------
+Program TOS bez pliku TOS.CFG w swoim folderze system ustawia sam, po
+przejrzeniu jego kodu:
+- program GEM (wywolania AES/VDI)          -> okno TOS na pulpicie
+- .TOS/.TTP bez dostepu do sprzetu         -> okno (widac co wypisuje)
+- reszta (gry, dema)                        -> tryb ST na pelnym ekranie:
+    jako STE, gdy kod uzywa rejestrow STE (DMA dzwieku, blitter, joypady,
+    plynny przesuw) albo gdy kodu nie da sie przeczytac (spakowany);
+    jako ST, gdy uzywa tylko ukladow ST
+Gdy trybu ST nie ma (komputer bez TT-RAM), program idzie do okna.
+Plik TOS.CFG (OPTIONS > TOS SETTINGS) dalej decyduje, jesli jest:
+FULLSCREEN=1, MACHINE=STE, WRITE=1, TTRAM=1.
+Granice: tryb STE na Mega ST + 68030 to rejestry STE w pamieci, nie
+prawdziwy STE - efekty liczone co do cyklu 8 MHz (overscan, rastry w
+linii, obrazy MPP) nie wyjda, a programy czekajace na sprzet STE przy
+wylaczonych przerwaniach moga stanac (np. Sea of Colour, DHS 2015).
+
 6. Znane ograniczenia
 ---------------------
 - Gry czytajace klawiature bez przerwania ACIA nie widza ESC ESC/Alt+F4.
