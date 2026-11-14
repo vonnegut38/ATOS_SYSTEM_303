@@ -60,4 +60,9 @@ void kvideo_deactivate_vofa(void);
 int kvideo_read8(uint32_t address,uint8_t *value);
 int kvideo_write8(uint32_t address,uint32_t value);
 void kvideo_shifter_base(const volatile uint8_t *base);
+/* Colour monitor without the card: show the 640x400 mono desktop in medium
+   resolution (two lines -> two planes).  _auto() takes over when the monitor
+   is a colour one; _active() says whether it did. */
+int kvideo_colour_shifter_auto(void);
+int kvideo_colour_shifter_active(void);
 #endif

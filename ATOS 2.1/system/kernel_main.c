@@ -730,6 +730,10 @@ void kernel_main(const boot_handoff_t *h)
         }
         else
             kvideo_boot(runtime_handoff.video_mode,runtime_handoff.cpu_type,runtime_handoff.st_ram_bytes,timer_service);
+        /* No card on the screen and a colour monitor on the Shifter: the
+           mono desktop is presented in medium resolution (kernel_video.c). */
+        if(!kvideo_is_vofa()&&kvideo_colour_shifter_auto())
+            runtime_handoff.console_puts("VIDEO: SHIFTER COLOUR / 640x400 MONO IN 640x200\n");
         /* The card may have come up in 8 bpp (VIDEO CFG  VOFA ... 256); the
            compositor has to adopt that depth before the first paint. */
         if(kvideo_is_vofa())kgfx_set_depth(kvideo_mode_width(),kvideo_mode_height(),kvideo_mode_bpp());
@@ -765,7 +769,7 @@ void kernel_main(const boot_handoff_t *h)
             from the time ATOS drew on the Shifter; with the VOFA card the
             monitor on the Shifter port does not matter (colour monitor: the
             desktop took no clicks at all). */
-         ksessions_init(shell,(runtime_handoff.video_mode==2u||kvideo_is_vofa())?~0:0);
+         ksessions_init(shell,(runtime_handoff.video_mode==2u||kvideo_is_vofa()||kvideo_colour_shifter_active())?~0:0);
          shell->start();
          /* Auto-start the desktop: the user should never have to type
             'desktop.app'.  It becomes the GUI keyboard owner and enters desktop

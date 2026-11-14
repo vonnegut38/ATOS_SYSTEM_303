@@ -45,6 +45,17 @@ static uint16_t row_capacity;
 static uint16_t mode_w=640u,mode_h=400u,mode_pitch=80u; /* pitch: bytes/row */
 static uint8_t mode_bpp=1u;                              /* 1 = planar, 8 = chunky */
 static uint8_t full,pending;
+/* Colour monitor on the Shifter (a Mega ST without the card, or a failed card
+   boot): the desktop is a 640x400 mono frame, which the colour Shifter cannot
+   show.  It stays in ST-RAM as the front buffer and every flush presents it in
+   medium resolution (640x200, 2 planes) on a frame of its own: lines 2r and
+   2r+1 become planes 0 and 1 of line r, so a pixel is 0 (both paper), 3 (both
+   ink) or 1/2 (one of each) - the palette gives those a mid tone, which keeps
+   one-pixel lines and the 16-pixel text readable at half height.  The copy is
+   one word move per plane word: no bit shuffling. */
+static uint8_t cshift,cs_check;
+static volatile uint16_t *cs_frame;           /* medium frame, ST-RAM, 256-aligned */
+static uint16_t cs_pal[2]={0x000u,0xfffu};     /* system entries 0/1 (12-bit RGB) */
 /* Damaged row range, so a flush touches only the rows that changed instead of
    walking every scanline (768 of them at 1024x768) on each small repaint. */
 static unsigned row_min=400u,row_max;
@@ -159,6 +170,65 @@ static int shadow_ensure(void)
 void kvideo_reset(const volatile uint8_t *screen)
 {
  front=screen;card=0;full=0;pending=0;damage_clear_rows();
+ if(cshift)full=1;
+}
+/* 12-bit 0xRGB (4 bits a gun) -> Shifter 0x0RGB (3 bits a gun, Mega ST) */
+static uint16_t cs_st_colour(uint16_t c)
+{return (uint16_t)(((c>>1)&0x700u)|((c>>1)&0x070u)|((c>>1)&0x007u));}
+static void cs_palette(void)
+{
+ volatile uint16_t *pal=(volatile uint16_t *)(uintptr_t)0xffff8240UL;
+ uint16_t a=cs_st_colour(cs_pal[0]),b=cs_st_colour(cs_pal[1]),m;
+ m=(uint16_t)((((a&0x700u)+(b&0x700u))>>1&0x700u)|(((a&0x070u)+(b&0x070u))>>1&0x070u)|
+              (((a&0x007u)+(b&0x007u))>>1&0x007u));
+ if(pal[0]!=a)pal[0]=a;
+ if(pal[1]!=m)pal[1]=m;
+ if(pal[2]!=m)pal[2]=m;
+ if(pal[3]!=b)pal[3]=b;
+}
+int kvideo_colour_shifter_active(void){return cshift;}
+/* After the card path: a colour monitor (MFP GPIP 7 high) and no card -> the
+   medium-resolution presenter.  Returns 1 when it took over the screen. */
+int kvideo_colour_shifter_auto(void)
+{
+ uint8_t *raw;
+ if(card||cshift)return cshift;
+ if(!(*(volatile uint8_t *)(uintptr_t)0xfffffa01UL&0x80u))return 0;   /* mono monitor */
+ if(mode_w!=640u||mode_h!=400u||mode_bpp!=1u)return 0;
+ if(!damage_rows_ensure(mode_h))return 0;
+ raw=(uint8_t *)kmem_alloc(32000u,256u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,0);
+ if(!raw||(uint32_t)(uintptr_t)raw>=0x01000000UL)return 0;  /* the Shifter sees ST-RAM only */
+ cs_frame=(volatile uint16_t *)(void *)raw;
+ cshift=1u;full=1;pending=0;damage_clear_rows();
+ cs_palette();
+ *(volatile uint8_t *)(uintptr_t)0xffff8260UL=1u;            /* medium */
+ kvideo_shifter_base((const volatile uint8_t *)cs_frame);
+ return 1;
+}
+/* Present the damaged row pairs (all of them on a full repaint).  Every 64th
+   flush also compares the whole frame: the kernel console and a few direct
+   writers paint the front buffer without reporting damage. */
+static void cs_present(void)
+{
+ const volatile uint32_t *src=(const volatile uint32_t *)front;
+ unsigned r,g;
+ if(!front||!cs_frame)return;
+ cs_palette();
+ if(++cs_check>=64u){cs_check=0;full=1;}
+ if(!full&&!pending)return;
+ for(r=0;r<200u;++r){
+  const volatile uint32_t *a,*b;volatile uint32_t *d;
+  if(!full&&!row_span_n[2u*r]&&!row_span_n[2u*r+1u])continue;
+  a=src+(uint32_t)r*40u;b=a+20u;d=(volatile uint32_t *)(void *)(cs_frame+(uint32_t)r*80u);
+  /* 40 words a source line; each word pair of the destination is
+     (line 2r word, line 2r+1 word): plane 0, plane 1 */
+  for(g=0;g<20u;++g){
+   uint32_t wa=a[g],wb=b[g];
+   d[2u*g]=(wa&0xffff0000u)|(wb>>16);
+   d[2u*g+1u]=(wa<<16)|(wb&0x0000ffffu);
+  }
+ }
+ full=0;pending=0;damage_clear_rows();
 }
 int kvideo_is_vofa(void){return card!=0;}
 const void *kvideo_front(void){return (const void *)front;}
@@ -196,12 +266,12 @@ void kvideo_select(const volatile uint8_t *screen)
 {
  if(front==screen)return;
  front=screen;
- if(card)full=1;else kvideo_shifter_base(screen);
+ if(card||cshift)full=1;else kvideo_shifter_base(screen);
 }
 void kvideo_damage(int32_t x,int32_t y,int32_t w,int32_t h)
 {
  unsigned first,last,end,pixel_shift;uint16_t maxw;
- if(!card||!row_span_lo||w<=0||h<=0||x>=(int32_t)mode_w||y>=(int32_t)mode_h)return;
+ if((!card&&!cshift)||!row_span_lo||w<=0||h<=0||x>=(int32_t)mode_w||y>=(int32_t)mode_h)return;
  if(x<0){if(x<=-w)return;w+=x;x=0;}
  if(y<0){if(y<=-h)return;h+=y;y=0;}
  if(w>(int32_t)mode_w-x)w=(int32_t)mode_w-x;
@@ -232,6 +302,10 @@ void kvideo_set_palette565(uint8_t index,uint16_t color12)
 {
  pal565[index]=kgfx_rgb12_to_565(color12);
  map16_dirty=1u;
+ if(index<2u)cs_pal[index]=color12;
+ /* kgfx_set_palette() has just written the Shifter entry: on the colour
+    presenter entries 0-3 are the paper/mid/ink ramp, not system colours */
+ if(cshift&&index<4u)cs_palette();
 }
 static void rebuild_map16(void)
 {
@@ -376,6 +450,7 @@ static void kvideo_flush_inner(void)
  ++kvideo_dbg_calls;++kdbg_flush_calls;
  if(flush_gate&&flush_gate()){flush_gated=1u;return;}
  if(flush_gated){flush_gated=0;full=1;}
+ if(cshift&&!card){cs_present();return;}
  if(!card||!front||!shadow||!row_span_lo||(!full&&!pending))return;
  /* The boot console draws straight into VRAM. Reading the aperture back
     into itself costs a full bus scan without presenting anything new.

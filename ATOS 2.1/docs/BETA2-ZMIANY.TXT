@@ -121,3 +121,8 @@ Zmiany 2026-11-11 (wieczor)
 - Alt przy starcie (powrot na Shifter i skasowanie blokady karty): naciskac
   kilka razy w pierwszych sekundach - samo przytrzymanie od wlaczenia
   potrafi zgubic jedyny kod klawisza
+- pulpit na kolorowym monitorze bez karty (Mega ST bez VOFA albo start
+  awaryjny po awarii karty): obraz mono 640x400 pokazywany w sredniej
+  rozdzielczosci 640x200 - dwie linie staja sie dwoma planami (4 odcienie:
+  tlo, polton, tusz), tekst i linie zostaja czytelne; mysz i klawiatura
+  dzialaja (wczesniej obraz byl pociety, a pulpit nie przyjmowal zdarzen)
