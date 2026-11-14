@@ -433,8 +433,14 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             p[16] = 0x7fff0002u;                    /* +0x40 CRP: limit 7FFF, short table */
             p[17] = (uint32_t)(uintptr_t)la;        /* +0x44 */
             p[18] = ste ? 0x80808970u : 0x80f08900u;   /* +0x48 TC */
-            /* +0x4C TT0: block 0, program space (FC 2 and 6), any R/W */
-            p[19] = ste ? 0x00038107u : 0u;
+            /* +0x4C TT0: blocks 0-3, program space (FC 2 and 6), any R/W.
+               FC base 010, mask 100 (bits 6-4, 2-0).  It was 0x00038107
+               (base 000, mask 111: every FC), which let the DATA accesses of
+               block 0 bypass the PMMU too: an STE register written as an
+               absolute long ($00FF8240, $00FF8924) reached the Mega ST
+               chips instead of the RAM pages (wrong STE palette, bus error
+               on the microwire). */
+            p[19] = ste ? 0x00038124u : 0u;
         } else {
             p[16] = p[17] = p[18] = p[19] = 0;
         }

@@ -2,6 +2,7 @@ import subprocess, os, time, shutil, json, re
 D="/Users/xxx/Documents/Deepseek_test"; A=D+"/ATOS_AKTUALNY"; R=D+"/OBRAZY_ATOS_2.1-beta2"; P=D+"/ATOS 2.1"; W=P+"/work"
 st=json.load(open(W+"/.sisteps.json"))
 img="/tmp/si.img"
+if os.path.exists(W+"/brk.ini"): shutil.copy(W+"/brk.ini","/tmp/sis-brk.ini")
 if os.path.exists(img): os.unlink(img)
 ak=json.load(open(W+"/.akopts.json")) if os.path.exists(W+"/.akopts.json") else {}
 subprocess.run(["cp","-c",ak.get("img",A+"/ATOS.img"),img],check=True)
@@ -48,6 +49,7 @@ for s in st:
     elif s[0]=="clk": ev(s[1],s[2],0); time.sleep(0.3); ev(s[1],s[2],1); ev(s[1],s[2],0)
     elif s[0]=="sclk": ev(s[1],s[2],0); time.sleep(0.5); ev(s[1],s[2],1); time.sleep(0.4); ev(s[1],s[2],0)
     elif s[0]=="key": c("hatari-event keypress %s"%s[1],0.3)
+    elif s[0]=="ev": c("hatari-event %s"%s[1],0.3)
     elif s[0]=="kd": c("hatari-event keydown %s"%s[1],0.3)
     elif s[0]=="ku": c("hatari-event keyup %s"%s[1],0.3)
     elif s[0]=="dbg": c("hatari-debug "+re.sub(r"\{(\w+)\}",lambda m:"$%x"%sym[m.group(1)],s[1]),0.5)

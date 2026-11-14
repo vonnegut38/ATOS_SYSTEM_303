@@ -106,3 +106,8 @@ Zmiany 2026-11-11 (wieczor)
 - ATOS Sound w trybie STE: probka co 3 klatki, CRC raz na bajt (laczenie
   CRC), tablice glosnosci - mniej pracy w VBL (ESC ESC dziala przy dzwieku)
 
+- tryb STE: TT0 obejmuje juz tylko pobieranie kodu (FC 2/6), nie dane -
+  rejestr STE zapisany adresem dlugim ($00FF8240, $00FF8924) trafia teraz
+  do stron RAM jak $FFFF8240 (wczesniej szedl do ukladow Mega ST: zla
+  paleta 4096 kolorow, blad magistrali na microwire - SOUNDOFF dziala,
+  dzwiek przez ATOS Sound)
