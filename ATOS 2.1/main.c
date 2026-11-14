@@ -75,7 +75,10 @@ static int autoboot_countdown(void)
             /* Timer D counts DOWN at 12288 Hz and reloads from 246, so one
                50 Hz tick is the wrap (now > last), not every change. */
             uint8_t now=REG8(MFP_TCDR);int key=ikbd_scancode();
-            if(key>=0){result=key;goto done;}
+            /* Only a press opens the menu: Hatari (and a key let go just
+               after power-on) can deliver a lone release, which used to stop
+               the boot in the menu with nobody at the keyboard. */
+            if(key>=0&&!(key&0x100)){result=key;goto done;}
             if(now>last)--ticks;
             last=now;
         }

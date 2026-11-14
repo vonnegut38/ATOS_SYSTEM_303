@@ -33,9 +33,10 @@ video_mode_t shifter_detect_mode(void)
      * that case retain the valid mode already selected in the Shifter. */
     if (!(REG8(MFP_GPIP) & 0x80u))
         return VIDEO_ST_MONO;
-    if ((REG8(SHIFTER_RES) & 3u) == VIDEO_ST_MEDIUM)
-        return VIDEO_ST_MEDIUM;
-    return VIDEO_ST_LOW;
+    /* Colour monitor: medium (640x200, 80 columns).  The ROM's screens are
+       laid out for 80 columns; low (40) wrapped every line of the check list
+       and pushed the progress bar off-screen after a card failover. */
+    return VIDEO_ST_MEDIUM;
 }
 
 const char *shifter_mode_name(video_mode_t mode)

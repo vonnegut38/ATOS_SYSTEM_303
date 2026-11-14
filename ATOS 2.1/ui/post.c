@@ -76,10 +76,17 @@ static uint16_t screen_w(void){return (uint16_t)(shifter_text_columns()*8u);}
 static uint16_t screen_h(void)
 {uint16_t l=shifter_line_bytes();uint16_t h=l?(uint16_t)(shifter_frame_bytes()/l):400u;return h<200u?400u:h;}
 static uint16_t top_px(void){uint16_t h=screen_h();return h>400u?(uint16_t)((h-400u)/2u):0u;}
-static uint16_t lrow(uint16_t l){return (uint16_t)((top_px()+l*16u)/cell_h());}
+/* Logical row height: 16 pixels on a 400-line (or taller) screen.  The
+   colour Shifter has only 200 lines: there a logical row is one 8-pixel text
+   row, else rows 13-24 fell below the frame buffer - the hint, status and
+   F-key rows and the progress bar were drawn over the memory the loader
+   then filled with KERNEL.SYS ("KERNEL IMAGE INVALID" on every boot after
+   a card failover). */
+static uint16_t lpx(void){return screen_h()<400u?8u:16u;}
+static uint16_t lrow(uint16_t l){return (uint16_t)((top_px()+l*lpx())/cell_h());}
 static uint16_t col0(void){uint16_t c=shifter_text_columns();return c>LIST_COLS?(uint16_t)((c-LIST_COLS)/2u):0u;}
 static void clear_lrow(uint16_t l)
-{uint16_t r=lrow(l),n=(uint16_t)(16u/cell_h()),i;for(i=0;i<n;++i)console_clear_text_row((uint16_t)(r+i));}
+{uint16_t r=lrow(l),n=(uint16_t)(lpx()/cell_h()),i;for(i=0;i<n;++i)console_clear_text_row((uint16_t)(r+i));}
 static void at(uint16_t col,uint16_t l){console_set_cursor(col,lrow(l));}
 static void centered(uint16_t l,const char *text)
 {
@@ -131,7 +138,8 @@ static void post_draw_logo_pixels(void)
 {
     int32_t W=(int32_t)screen_w(),lw,lh,lx,ly,tw;
     lw=W/7;if(lw>96)lw=96;
-    lh=(lw*3)/4;lx=(W-lw)/2;ly=(int32_t)top_px()+(80-lh)/2;
+    if(lpx()==8u&&lw>48)lw=48;      /* 200 lines: the logo keeps to rows 0-4 */
+    lh=(lw*3)/4;lx=(W-lw)/2;ly=(int32_t)top_px()+(int32_t)(5u*lpx()-(uint32_t)lh)/2;
     tw=lw/5;if(tw<2)tw=2;
     post_fill_rect(lx+lw-tw,ly,tw,lh,1);              /* right vertical */
     post_fill_rect(lx,ly,lw,tw,1);                    /* top bar */
@@ -310,16 +318,17 @@ static uint8_t progress_ready;
 void post_draw_progress(uint16_t percent,const char *label)
 {
     uint16_t W=screen_w(),width=LIST_COLS*8u,x=(uint16_t)((W-width)/2u);
-    uint16_t y=(uint16_t)(top_px()+L_BAR*16u+3u),fill;
+    uint16_t bh=lpx()==16u?10u:6u,pad=lpx()==16u?2u:1u;   /* bar inside one logical row */
+    uint16_t y=(uint16_t)(top_px()+L_BAR*lpx()+(lpx()-bh)/2u),fill;
     if(percent>100u)percent=100u;
     fill=(uint16_t)((uint32_t)width*percent/100u);
     if(!progress_ready){
-        post_fill_rect(x-2,y-2,width+4,14,1);
-        post_fill_rect(x,y,width,10,0);
+        post_fill_rect(x-pad,y-pad,width+2u*pad,bh+2u*pad,1);
+        post_fill_rect(x,y,width,bh,0);
         progress_fill=0;progress_ready=1;
     }
     if(fill>progress_fill){
-        post_fill_rect(x+progress_fill,y,fill-progress_fill,10,1);
+        post_fill_rect(x+progress_fill,y,fill-progress_fill,bh,1);
         progress_fill=fill;
     }
     /* the step goes into the START row; under the bar only the percentage */
@@ -342,7 +351,7 @@ void post_begin_boot(void)
 {
     /* Keep the logo and the check list; drop the F-keys and the hint. */
     clear_lrow(L_HINT);clear_lrow(L_KEYS);clear_lrow(L_STATUS);
-    post_fill_rect(0,(int)(top_px()+L_BAR*16u),screen_w(),16,0);
+    post_fill_rect(0,(int)(top_px()+L_BAR*lpx()),screen_w(),lpx(),0);
     progress_ready=0;progress_fill=0;
     post_draw_progress(0u,"SCANNING BOOT DEVICE");
 }

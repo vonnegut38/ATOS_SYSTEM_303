@@ -111,3 +111,13 @@ Zmiany 2026-11-11 (wieczor)
   do stron RAM jak $FFFF8240 (wczesniej szedl do ukladow Mega ST: zla
   paleta 4096 kolorow, blad magistrali na microwire - SOUNDOFF dziala,
   dzwiek przez ATOS Sound)
+- BIOS: po nieudanym starcie z karty (tryb awaryjny na Shifterze, monitor
+  kolorowy) ekran startowy nie wychodzi juz poza 200 linii - wczesniej pasek
+  postepu i komunikaty nadpisywaly wczytywany KERNEL.SYS i kazdy kolejny
+  start konczyl sie "KERNEL IMAGE INVALID" (petla bez wyjscia); BIOS na
+  monitorze kolorowym pracuje w srednia rozdzielczosci (80 kolumn)
+- BIOS: samo puszczenie klawisza w czasie odliczania nie otwiera juz menu
+  (Hatari potrafil je tak zatrzymac przy starcie)
+- Alt przy starcie (powrot na Shifter i skasowanie blokady karty): naciskac
+  kilka razy w pierwszych sekundach - samo przytrzymanie od wlaczenia
+  potrafi zgubic jedyny kod klawisza
