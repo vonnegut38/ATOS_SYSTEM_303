@@ -16,6 +16,7 @@
 #include "app_abi.h"
 #include "kernel_module.h"
 #include "kernel_asnd_service.h"
+#include "kernel_usb_service.h"
 #include "kernel_sound_nf.h"
 extern void kconsole_puts(const char *text);
 
@@ -46,6 +47,8 @@ static uint32_t ksnd_id;      /* NatFeats ID funkcji (0 = brak) */
    reported later (ksnd_device_arrived: USB hot plug). */
 static const kernel_asnd_service_t *ksnd_drv;
 static uint32_t ksnd_transport;
+static const kernel_usb_service_t *ksnd_usb;   /* USB.SYS, only with a NetUSBee */
+static uint32_t ksnd_usb_handle;               /* the USB coprocessor, 0 = none */
 static uint32_t ksnd_calls;   /* udane wymiany */
 static uint32_t ksnd_errors;  /* odrzucone odpowiedzi/bledy */
 
@@ -88,24 +91,75 @@ void ksnd_device_left(void)
     ksnd_owner = 0; ksnd_user_pid = 0; ksnd_session = 0;
 }
 
+/* USB root hub: one event per call.  The coprocessor on USB wins over the
+   emulator's NatFeats one; when it leaves, NatFeats (if any) takes over. */
+static void ksnd_usb_event(void)
+{
+    uint32_t param = 0;
+    int ev = ksnd_usb->poll(&param);
+    if (ev == KUSB_EV_ASND_ARRIVED) {
+        if (ksnd_device_arrived(KSND_TRANSPORT_USB, param)) {
+            ksnd_usb_handle = param;
+            kconsole_puts("ATOS SOUND: ESP32 CONNECTED (USB) - ASND.SYS READY\n");
+        } else
+            kconsole_puts("ATOS SOUND: ESP32 ON USB, ASND.SYS MISSING\n");
+    } else if (ev == KUSB_EV_ASND_LEFT && param == ksnd_usb_handle) {
+        ksnd_usb_handle = 0;
+        if (ksnd_transport == KSND_TRANSPORT_USB)
+            ksnd_device_left();
+        kconsole_puts("ATOS SOUND: ESP32 DISCONNECTED (USB)\n");
+        if (ksnd_id && ksnd_device_arrived(KSND_TRANSPORT_NF, ksnd_id))
+            kconsole_puts("ATOS SOUND: BACK TO NATFEATS\n");
+    }
+}
+
+/* Called from the kernel main loop a few times a second: USB hot plug. */
+void ksnd_poll(void)
+{
+    if (ksnd_usb)
+        ksnd_usb_event();
+}
+
 /* Boot: look for a sound coprocessor.  Only a found device loads the driver.
-   Hatari: NF_ATOS_SOUND (safe probe, kernel_sound_nf_probe.S).  On the real
-   machine the NetUSBee USB and the ATOS030 card's SPI link report through
-   ksnd_device_arrived() once their bus drivers exist. */
+   1. NetUSBee present (BIOS handoff) -> load USB.SYS (it drives the
+      controller and watches the ports) and take a device already plugged in.
+   2. Hatari: NF_ATOS_SOUND (safe probe, kernel_sound_nf_probe.S).
+   Neither -> nothing is loaded.  A coprocessor plugged in later arrives
+   through ksnd_poll(). */
 void ksnd_boot(void)
 {
+    extern uint8_t kernel_netusbee_usb_present(void);
     uint32_t id = 0;
     if (ksnd_probed)
         return;
     ksnd_probed = 1;
-    if (ksnd_nf_probe("NF_ATOS_SOUND", &id) == 1 && id) {
+    if (kernel_netusbee_usb_present()) {
+        static const char uname[11] = {'U','S','B',' ',' ',' ',' ',' ','S','Y','S'};
+        const kernel_usb_service_t *u;
+        if (kernel_load_driver_module(uname, 0x010au, 1) == MODULE_READY ||
+            kernel_load_system_module(uname, 0x010au, 1) == MODULE_READY) {
+            u = (const kernel_usb_service_t *)kernel_find_service(KERNEL_SERVICE_USB, KERNEL_USB_VERSION);
+            if (u && u->magic == KERNEL_USB_MAGIC && u->size >= sizeof(*u) && u->poll && u->bulk_exchange) {
+                unsigned k;
+                ksnd_usb = u;
+                kconsole_puts("USB: NETUSBEE ISP1160 - USB.SYS LOADED\n");
+                for (k = 0; k < 4u && !ksnd_usb_handle; ++k)
+                    ksnd_usb_event();          /* a device plugged in before power-on */
+            }
+        } else
+            kconsole_puts("USB: NETUSBEE FOUND, USB.SYS FAILED\n");
+    }
+    if (ksnd_nf_probe("NF_ATOS_SOUND", &id) == 1 && id && !ksnd_usb_handle) {
         ksnd_id = id;
         if (ksnd_device_arrived(KSND_TRANSPORT_NF, id))
             kconsole_puts("ATOS SOUND: ESP32 (NATFEATS) - ASND.SYS LOADED\n");
         else
             kconsole_puts("ATOS SOUND: DEVICE FOUND, ASND.SYS MISSING\n");
-    } else
-        kconsole_puts("ATOS SOUND: NO DEVICE - DRIVER NOT LOADED\n");
+    } else if (id)
+        ksnd_id = id;                     /* kept as the fallback for an unplug */
+    else if (!ksnd_usb_handle)
+        kconsole_puts(ksnd_usb ? "ATOS SOUND: NO DEVICE YET - WATCHING USB\n"
+                               : "ATOS SOUND: NO DEVICE - DRIVER NOT LOADED\n");
 }
 
 static uint32_t ksnd_detect(void)

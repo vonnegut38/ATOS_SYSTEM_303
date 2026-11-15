@@ -138,3 +138,13 @@ Zmiany 2026-11-11 (wieczor)
   LOADED" w przeciwnym razie); tryb gry wysyla dzwiek STE do ESP32 tylko
   przy wykrytym urzadzeniu; jadro ma juz wejscie dla urzadzenia
   podlaczonego pozniej (ksnd_device_arrived/left) - czeka na sterownik USB
+- USB (NetUSBee): nowy sterownik \SYSTEM\DRV\USB.SYS dla kontrolera
+  ISP1160; ladowany tylko gdy BIOS wykryje NetUSBee.  Co 1/4 s sprawdza
+  porty, przeprowadza enumeracje nowego urzadzenia i rozpoznaje koprocesor
+  ATOS Sound (interfejs ff/53/01, bulk 0x01/0x81).  ESP32 podlaczone do USB
+  W TRAKCIE PRACY systemu laduje ASND.SYS automatycznie; po odlaczeniu
+  usluga dzwieku wylacza sie, a ponowne podlaczenie znowu dziala.  W trybie
+  gry (wylaczny dostep programu do komputera) podlaczenie w locie nie
+  dziala - ESP32 trzeba wpiac przed startem gry.
+- BIOS: wykrywanie NetUSBee USB adresuje ISP1160 jak prawdziwa karta
+  (rejestr komend przez 0xFBC000; poprzednio 0xFB0000 nie wybieral rejestru)

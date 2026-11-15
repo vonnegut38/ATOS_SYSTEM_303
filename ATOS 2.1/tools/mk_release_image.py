@@ -58,7 +58,7 @@ FRESH_SYSTEM = ["KERNEL.SYS", "BOOT.SYS", "INPUT.SYS", "ACSI.SYS", "WORLD.IMG", 
 FRESH_APPS = ["DESKTOP.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
               "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP"]
 FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
-FRESH_DRV = ["ASND.SYS"]          # \SYSTEM\DRV: loaded only when the device is found
+FRESH_DRV = ["ASND.SYS", "USB.SYS"]          # \SYSTEM\DRV: loaded only when the device is found
 FRESH_TOS = {"HWTEST": ["HWTEST.TOS"]}
 
 # --- clean desktop configuration ---------------------------------------------

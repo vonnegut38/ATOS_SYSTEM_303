@@ -15,6 +15,7 @@
 #define KERNEL_SERVICE_SHELL 0x53484c4cUL
 #define KERNEL_SERVICE_VIDEO 0x56494445UL /* "VIDE", optional VOFA.SYS */
 #define KERNEL_SERVICE_ASND 0x41534e44UL  /* "ASND", optional ASND.SYS (sound coprocessor) */
+#define KERNEL_SERVICE_USB  0x55534220UL  /* "USB ", optional USB.SYS (NetUSBee host) */
 /* TOS compatibility: the personality's working set lives in TOS.SYS, loaded on
    demand.  TOS_CFG is published by the kernel before loading it so the module
    learns whether its buffers belong in TT RAM; TOS is what the module returns. */

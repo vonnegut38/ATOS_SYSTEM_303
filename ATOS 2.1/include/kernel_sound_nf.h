@@ -11,6 +11,7 @@ uint32_t ksnd_available(void);
 void ksnd_owner_exit(uint32_t pid);
 /* Driver loading: boot probe, hot-plug arrival/removal (ASND.SYS). */
 void ksnd_boot(void);
+void ksnd_poll(void);          /* main loop: USB hot plug */
 int ksnd_device_arrived(uint32_t transport, uint32_t param);
 void ksnd_device_left(void);
 uint32_t ksnd_transport_kind(void);

@@ -29,6 +29,7 @@ static uint8_t module_cpu_type;
 static uint32_t report_st_ram,report_tt_ram;
 static uint8_t report_adapter,report_chip;
 static uint8_t report_netusbee_ethernet,report_netusbee_usb;
+uint8_t kernel_netusbee_usb_present(void){return report_netusbee_usb;}
 static uint8_t module_fpu_type,module_machine_type,module_clock_mhz,module_clock_known;
 /* Machine classification for drivers that must only touch mapped registers
    (VME/NVRAM pages are unmapped on plain ST/Mega ST and would bus-error). */

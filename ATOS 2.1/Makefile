@@ -102,7 +102,7 @@ all: build/system/INIT.APP
 all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/UNPACK.APP build/system/UNRAR.APP build/system/GFX.APP build/system/GFXTEST.APP build/system/SURFTEST.APP build/system/GUI.APP build/system/GUITEST.APP build/system/GUIKEY.APP build/system/GUISTRM.APP build/system/GUIMOD.APP build/system/GUIMOUSE.APP build/system/DESKTOP.APP
 all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
-all: build/system/VOFA.SYS build/system/ASND.SYS
+all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS
 
 build/boot/mmu030.o: boot/mmu030.S
 	@mkdir -p $(@D)
@@ -1620,11 +1620,19 @@ build/system/VOFA.SYS: build/system/vofa_entry.o build/system/vofa_module.o buil
 	python3 tools/patch_boot_checksum.py $@
 build/system/asnd_entry.o: system/asnd_entry.S
 	$(CC) $(ASFLAGS) -c $< -o $@
-build/system/asnd_module.o: system/asnd_module.c include/kernel_asnd_service.h include/kernel_module.h
+build/system/asnd_module.o: system/asnd_module.c include/kernel_asnd_service.h include/kernel_usb_service.h include/kernel_module.h
 	$(CC) $(CFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
 build/system/ASND.SYS: build/system/asnd_entry.o build/system/asnd_module.o linker/asnd-module-sys.ld tools/patch_boot_checksum.py
 	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/asnd-module-sys.ld -Wl,--gc-sections -o build/system/asnd_module.elf build/system/asnd_entry.o build/system/asnd_module.o -lgcc
 	$(OBJCOPY) -O binary build/system/asnd_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+build/system/usb_entry.o: system/usb_entry.S
+	$(CC) $(ASFLAGS) -c $< -o $@
+build/system/usb_module.o: system/usb_module.c include/kernel_usb_service.h include/kernel_module.h
+	$(CC) $(CFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/USB.SYS: build/system/usb_entry.o build/system/usb_module.o linker/usb-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/usb-module-sys.ld -Wl,--gc-sections -o build/system/usb_module.elf build/system/usb_entry.o build/system/usb_module.o -lgcc
+	$(OBJCOPY) -O binary build/system/usb_module.elf $@
 	python3 tools/patch_boot_checksum.py $@
 build/system/video_bus.o: system/video_bus.S
 	$(CC) $(ASFLAGS) -c $< -o $@
@@ -1997,7 +2005,7 @@ build/system/MODPLAY.APP: build/system/gui_app_runtime.o build/system/modplay.o 
 	$(OBJCOPY) -O binary build/system/modplay_app.elf $@
 	python3 tools/patch_boot_checksum.py $@
 
-build/system/kernel_sound_nf.o: system/kernel_sound_nf.c include/kernel_sound_nf.h include/app_abi.h
+build/system/kernel_sound_nf.o: system/kernel_sound_nf.c include/kernel_sound_nf.h include/app_abi.h include/kernel_usb_service.h include/kernel_asnd_service.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 

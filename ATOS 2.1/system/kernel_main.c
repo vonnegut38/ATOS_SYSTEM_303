@@ -852,6 +852,11 @@ void kernel_main(const boot_handoff_t *h)
             uint32_t t_loop=kernel_user_hires_clock();
             uint32_t terminal_result;
             timer_service->poll();
+            {   /* USB hot plug: look at the root hub four times a second */
+                static uint32_t usb_tick;
+                uint32_t now=timer_service->ticks();
+                if(now-usb_tick>=12u){usb_tick=now;ksnd_poll();}
+            }
             world_service();	/* TOS world: one slice, back at the next tick */
             world_present();	/* ... and its screen into the TOS window */
             world_test_autorun();	/* test hook: \SYSTEM\WORLD.RUN */
