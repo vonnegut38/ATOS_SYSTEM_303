@@ -1182,6 +1182,14 @@ static void mirror_frame_body(void)
     if (!m || m->magic != ST_MIRROR_MAGIC)
         return;
     ++m->frames;
+    if (m->card030) {                   /* the VBL runs: the card's watchdog waits */
+        if (!m->nmi_on) {              /* first VBL: 2 frames without one -> NMI */
+            CARD030_REG(CARD030_NMI_PER) = 2u;
+            CARD030_REG(CARD030_NMI_CTL) = 1u;
+            m->nmi_on = 1u;
+        }
+        CARD030_REG(CARD030_NMI_KICK) = 0;
+    }
     if (m->ste) {
         volatile uint8_t *v = m->vpage;
         uint32_t cv = ((uint32_t)v[0x05u] << 16) | ((uint32_t)v[0x07u] << 8) | v[0x09u];
@@ -1328,6 +1336,7 @@ static unsigned ikbd_follow(uint8_t b)
     }
 }
 
+static void kb_byte(st_mirror_state_t *m, uint8_t b, int nmi);
 void mirror_acia(uint32_t status_before)
 {
     st_mirror_state_t *m = mstate_ptr;
@@ -1338,6 +1347,45 @@ void mirror_acia(uint32_t status_before)
     if (ACIA_CTRL & 1u)
         return;
     b = ACIA_DATA;                      /* the byte the handler just took */
+    kb_byte(m, b, 0);
+}
+
+/* ATOS030 card NMI (st_mirror_entry.S): the VBL is not running.  A byte the
+   ACIA has held since the previous NMI (two frames) is one nobody reads -
+   the program polls nothing - so taking it steals nothing; a byte seen for
+   the first time is left for a program that polls with interrupts masked.
+   With the one-byte ACIA the ESC make is often overwritten by its break
+   (0x81), so in this path the break counts as ESC too. */
+void mirror_nmi(void)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    if (!m || m->magic != ST_MIRROR_MAGIC)
+        return;
+    (void)CARD030_REG(CARD030_NMI_ACK);
+    ++m->nmi_n;
+    if (m->nmi_busy)                    /* the exit question is up: the card keeps firing */
+        return;
+    m->nmi_busy = 1u;
+    if (ACIA_CTRL & 1u) {
+        if (m->nmi_rx) {
+            m->nmi_rx = 0;
+            ++m->nmi_keys;
+            kb_byte(m, ACIA_DATA, 1);
+        } else
+            m->nmi_rx = 1;
+    } else
+        m->nmi_rx = 0;
+    if (m->quit_req && !m->busy) {
+        CARD030_REG(CARD030_NMI_CTL) = 0;   /* no NMIs while the question waits */
+        mirror_dialog(m);
+        CARD030_REG(CARD030_NMI_KICK) = 0;
+        CARD030_REG(CARD030_NMI_CTL) = 1u;
+    }
+    m->nmi_busy = 0;
+}
+
+static void kb_byte(st_mirror_state_t *m, uint8_t b, int nmi)
+{
     ++m->kb_bytes;
     /* diagnostics for a debugger: count and last bytes at params+0x70 */
     {
@@ -1347,6 +1395,14 @@ void mirror_acia(uint32_t status_before)
     }
     if (m->kb_skip) { --m->kb_skip; return; }
     if (b >= 0xf6u) { m->kb_skip = (uint8_t)ikbd_follow(b); return; }
+    if (nmi) {                                  /* ESC break: the make was overwritten */
+        uint8_t prev = m->nmi_last;
+        m->nmi_last = b;
+        if (b == 0x81u) {
+            if (prev == 0x01u) return;          /* the make was seen: one press */
+            b = 0x01u;
+        }
+    }
     if (b == 0x01u) {                           /* ESC: twice within 0.7 s */
         if (m->esc_seen && m->frames - m->esc_frame <= 35u) {
             m->quit_req = 1u;

@@ -47,6 +47,14 @@ Zastosowania gotowe po stronie systemu: ESC ESC/Alt+F4 w każdej grze,
 **nauka SLV** (wykrycie pętli czekania: ten sam PC w kolejnych NMI → łatka
 zapisana do pliku), strażnik zawieszeń.
 
+**Stan 15.11.2026:** zrobione w modelu. Hatari `--atos030 on` (binarka
+`atari-030-port/hatari-src/build-card/src/hatari`) ma rejestry ID i strażnika
+(mapa v0 w `KAMIENIE_MILOWE.md` projektu karty). ATOS w trybie wyłącznym
+wykrywa kartę (`card030_probe_id`, `st_excl.c`), mapuje blok 0xF0 w PMMU,
+ustawia wektor 31 na `nmi_entry` blobu i przy pierwszym VBL włącza
+strażnika (2 klatki). `mirror_nmi()` czyta klawiaturę i pokazuje pytanie
+o wyjście; wyjście Y wraca do ATOS jak zwykle.
+
 ### W2. Pułapki adresowe (bus monitor)
 
 - 8 komparatorów: adres, maska (granulacja 1–2 bajty), R/W, rozmiar.

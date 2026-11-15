@@ -33,7 +33,7 @@ if os.path.exists(fifo): os.unlink(fifo)
 env=dict(os.environ,SDL_VIDEODRIVER="dummy",SDL_AUDIODRIVER="dummy")
 out=W+"/sishots"; os.makedirs(out,exist_ok=True)
 for f in os.listdir(out): os.unlink(os.path.join(out,f))
-p=subprocess.Popen([A+"/hatari"]+args+ak.get("extra",[])+["--cmd-fifo",fifo],stdout=open(out+"/hatari.out","w"),stderr=subprocess.STDOUT,env=env)
+p=subprocess.Popen([ak.get("hatari",A+"/hatari")]+args+ak.get("extra",[])+["--cmd-fifo",fifo],stdout=open(out+"/hatari.out","w"),stderr=subprocess.STDOUT,env=env)
 for _ in range(100):
     if os.path.exists(fifo): break
     time.sleep(0.05)

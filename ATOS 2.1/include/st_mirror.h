@@ -32,6 +32,7 @@
  *   +40 parameters        (filled by ATOS: g_tt.params)
  *   +44 bra timerc_entry  (STE: microwire shift, MFP vector 0x114)
  *   +48 bra trace_entry   (STE: end of a trapped register access, vector 9)
+ *   +52 bra nmi_entry     (ATOS030 card: level-7 watchdog NMI, vector 31)
  *
  * Shared by the blob (-m68020 -mpcrel) and the kernel: fixed-size fields only.
  */
@@ -54,6 +55,17 @@
 #define ST_MIRROR_OFF_PARAMS 40u          /* exclusive-mode parameters (g_tt.params), filled by ATOS */
 #define ST_MIRROR_OFF_TIMERC 44u          /* MFP Timer C (vector 0x114), STE: microwire shift */
 #define ST_MIRROR_OFF_TRACE  48u          /* trace (vector 9): re-arm a trapped STE page */
+#define ST_MIRROR_OFF_NMI    52u          /* level 7 (vector 31): ATOS030 card watchdog */
+/* ATOS030 card registers (doc/KARTA-030-ATOS-ZGODNOSC.md; the card project's
+   KAMIENIE_MILOWE.md): byte registers on a 4-byte stride, supervisor data */
+#define CARD030_BASE        0xF0000000u
+#define CARD030_ID          0x18u          /* reads 0xA3 */
+#define CARD030_ID_VALUE    0xA3u
+#define CARD030_NMI_CTL     0x20u          /* bit 0: watchdog on */
+#define CARD030_NMI_PER     0x24u          /* period in frames */
+#define CARD030_NMI_ACK     0x28u          /* cause, read clears */
+#define CARD030_NMI_KICK    0x30u          /* write: count again from the period */
+#define CARD030_REG(o)      (*(volatile uint8_t *)(uintptr_t)(CARD030_BASE + (o)))
 #define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
 #define ST_SLV_MAX           8u            /* code patches per program (SLV) */
 #define ST_ASND_PCM          12288u        /* PCM of one ATOS Sound chunk (3 VBLs at 50 kHz stereo) */
@@ -207,6 +219,9 @@ typedef struct st_mirror_state {
     uint32_t lc_valid[2];                  /* descriptor that maps the shadow page */
     uint8_t  lc_slot[2];                   /* index of the page in lc */
     uint8_t  trap_on, trap_pend;           /* trap_pend = idx + 1 while mapped */
+    uint8_t  card030, nmi_rx, nmi_last, nmi_on;  /* card present; ACIA byte seen at the last NMI; last byte read; watchdog set up */
+    uint8_t  nmi_busy, nmi_pad[3];         /* inside mirror_nmi: a nested NMI only acknowledges */
+    uint32_t nmi_n, nmi_keys;              /* NMIs taken, keyboard bytes read in them */
     uint32_t trap_n[2];                    /* diagnostics: accesses seen */
     /* STE DMA sound -> ATOS Sound (ASND v1, the ESP32 sound coprocessor):
        every VBL the bytes the DMA played become one PCM sample, scheduled

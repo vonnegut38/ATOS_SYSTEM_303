@@ -27,6 +27,7 @@ mparams_ptr:
     .long   0                       /* +40 exclusive-mode parameters (TT layout, ATOS) */
     bra.w   timerc_entry            /* +44 STE: microwire shift (MFP vector 0x114) */
     bra.w   trace_entry             /* +48 STE: re-arm a trapped register page (vector 9) */
+    bra.w   nmi_entry               /* +52 ATOS030 card: watchdog NMI (vector 31) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,
@@ -368,3 +369,13 @@ buserr_entry:
     move.l  0x8.w,-(%sp)
     rts
 2:  rte
+
+/* Level 7 from the ATOS030 card (vector 31): the watchdog ran out, so the
+   VBL has not run for a few frames - the program sits with every interrupt
+   masked.  mirror_nmi() looks at the keyboard (ESC ESC, Alt+F4) and may ask
+   the exit question; it runs on the program's stack, as the VBL does. */
+nmi_entry:
+    movem.l %d0-%d7/%a0-%a6,-(%sp)
+    bsr.l   mirror_nmi
+    movem.l (%sp)+,%d0-%d7/%a0-%a6
+    rte

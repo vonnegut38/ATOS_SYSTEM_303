@@ -119,6 +119,35 @@ static void ikbd_send(uint8_t b)
     *(volatile uint8_t *)0xFFFFFC02u = b;
 }
 
+/* ATOS030 card: read its ID register with the bus error vector pointed at a
+   local exit, so a machine without the card (or Hatari without --atos030)
+   just answers "no".  The kernel runs without the PMMU, at the VBR it set. */
+uint32_t card030_probe_id(void);
+__asm__(
+    "    .text\n"
+    "    .globl card030_probe_id\n"
+    "card030_probe_id:\n"
+    "    movem.l %d2/%a2-%a3,-(%sp)\n"
+    "    move.w  %sr,%d2\n"
+    "    ori.w   #0x0700,%sr\n"
+    "    .long   0x4e7a9801\n"              /* movec vbr,a1 */
+    "    move.l  8(%a1),%a2\n"
+    "    lea     1f(%pc),%a0\n"
+    "    move.l  %a0,8(%a1)\n"
+    "    move.l  %sp,%a3\n"
+    "    moveq   #-1,%d0\n"
+    "    move.l  #0xF0000018,%a0\n"
+    "    moveq   #0,%d1\n"
+    "    move.b  (%a0),%d1\n"
+    "    move.l  %d1,%d0\n"
+    "    bra.s   2f\n"
+    "1:  move.l  %a3,%sp\n"                /* bus error: drop the frame */
+    "    moveq   #-1,%d0\n"
+    "2:  move.l  %a2,8(%a1)\n"
+    "    move.w  %d2,%sr\n"
+    "    movem.l (%sp)+,%d2/%a2-%a3\n"
+    "    rts\n");
+
 /* Back from the trip: memory and CPU are as at launch; the chips are not. */
 static int32_t st_excl_resume(void)
 {
@@ -128,6 +157,8 @@ static int32_t st_excl_resume(void)
     unsigned i;
     uint16_t sr;
     __asm__ __volatile__("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+    if (card030_probe_id() == CARD030_ID_VALUE)
+        CARD030_REG(CARD030_NMI_CTL) = 0;       /* the kernel has its own VBL: no watchdog */
     p[0] = p[1] = p[2] = p[3] = 0;              /* no 'EXCL' for the next boot */
     /* Shifter: screen base, sync, resolution, palette */
     *(volatile uint8_t *)0xFFFF8201u = excl_saved.shifter[0x01];
@@ -309,6 +340,12 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     vbr[2] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_BUSERR);
     vbr[28] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_VBL);
     vbr[0x46] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_ACIA);   /* MFP 6: IKBD ACIA */
+    /* ATOS030 card: its watchdog NMI (level 7, autovector 31) brings the
+       keyboard back to a program that masks every interrupt (ESC ESC). The
+       blob switches the watchdog on at the first VBL. */
+    m->card030 = (uint8_t)(card030_probe_id() == CARD030_ID_VALUE);
+    if (m->card030)
+        vbr[31] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_NMI);
     if (ste) {
         vbr[0x48] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_TIMERB);   /* MFP 8: Timer B */
         vbr[0x45] = (uint32_t)(uintptr_t)(blob + ST_MIRROR_OFF_TIMERC);   /* MFP 5: Timer C */
@@ -386,6 +423,8 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                     la[i] = (uint32_t)(uintptr_t)lb | 2u;
                 else if (i <= tt_blocks)
                     la[i] = (i << 24) | 1u;
+                else if (i == 0xF0u && m->card030)
+                    la[i] = 0xF0000000u | 0x41u;            /* ATOS030 card registers, CI */
                 else if (ste && i != 0x80u)
                     la[i] = (uint32_t)(uintptr_t)lb | 2u;   /* 24-bit mirror through the same pages */
                 else
