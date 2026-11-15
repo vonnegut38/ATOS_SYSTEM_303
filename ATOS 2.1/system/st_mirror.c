@@ -1151,6 +1151,15 @@ void mirror_frame(void)
 {
     uint32_t c = icache_on();
     mirror_frame_body();
+    {   /* SLV CACHE=: from now on the program runs with its caches (cleared) */
+        st_mirror_state_t *m = mstate_ptr;
+        /* the same validity check as mirror_frame_body: after the return to
+           ATOS this memory may already be someone else's */
+        if (m && m->magic == ST_MIRROR_MAGIC && m->cacr_set) {
+            m->cacr_set = 0;
+            c = m->game_cacr | 0x0808u;
+        }
+    }
     icache_off(c);
 }
 
@@ -1200,7 +1209,11 @@ static void mirror_frame_body(void)
         ste_sync(m);
     }
     if (m->params && m->params[5]) {           /* the program runs */
-        if (++m->prog_frames == 100u) slv_apply(m, 1);   /* search: the mirror runs at IPL 3 */
+        if (++m->prog_frames == 100u) {
+            slv_apply(m, 1);   /* search: the mirror runs at IPL 3 */
+            if (m->game_cacr)
+                m->cacr_set = 1u;          /* unpacked by now: caches on (mirror_frame) */
+        }
         if (m->dma_on) ++m->dma_vbls;
     }
     if (m->hold_on) {
@@ -1255,14 +1268,37 @@ static void mirror_frame_body(void)
     m->busy = 1u;
     /* VBLs may come in while drawing (IPL 3): the program's VBL keeps 50 Hz */
     __asm__ __volatile__("move.w #0x2300,%%sr" ::: "memory");
-    if (m->ste) {
-        uint32_t t0 = hz200(), f0 = tnow();
-        if (!m->hz_first) m->hz_first = t0;
-        mirror_frame_ste(m);
-        m->cost_ticks += hz200() - t0;
-        m->t_low += tnow() - f0;
-    } else
-        mirror_frame_st(m);
+    {
+        uint32_t t0 = hz200(), f0 = tnow(), cost;
+        if (m->ste) {
+            if (!m->hz_first) m->hz_first = t0;
+            mirror_frame_ste(m);
+            m->cost_ticks += hz200() - t0;
+        } else
+            mirror_frame_st(m);
+        cost = tnow() - f0;
+        if (m->ste) m->t_low += cost;
+        /* Pace: the mirror may take ~30 % of the time between two mirrored
+           frames; above that it draws less often (up to every_max), well
+           below it (6 %) more often again (down to every_min).  Measured
+           over 16 mirrored frames; no division (no libgcc in the blob). */
+        m->cost_acc += cost;
+        if (++m->cost_n >= 16u) {
+            uint32_t budget = ((uint32_t)m->every << 13) + ((uint32_t)m->every << 12);   /* 16 x every x 768 */
+            if (m->cost_acc > (budget >> 2) + (budget >> 4)) {
+                m->every_pad = 0;
+                if (m->every < m->every_max) { ++m->every; ++m->every_up; }
+            } else if (m->cost_acc < (budget >> 4)) {
+                /* 6 %, four windows in a row: one step faster must stay
+                   well under 30 %, and a few cheap frames are no trend */
+                if (++m->every_pad >= 4u && m->every > m->every_min) {
+                    --m->every; ++m->every_down; m->every_pad = 0;
+                }
+            } else
+                m->every_pad = 0;
+            m->cost_acc = 0; m->cost_n = 0;
+        }
+    }
     __asm__ __volatile__("move.w #0x2700,%%sr" ::: "memory");
     m->busy = 0u;
 }

@@ -148,3 +148,12 @@ Zmiany 2026-11-11 (wieczor)
   dziala - ESP32 trzeba wpiac przed startem gry.
 - BIOS: wykrywanie NetUSBee USB adresuje ISP1160 jak prawdziwa karta
   (rejestr komend przez 0xFBC000; poprzednio 0xFB0000 nie wybieral rejestru)
+- Tryb gry STE szybszy: lustro obrazu samo dobiera tempo - gdy rysowanie
+  zabiera wiecej niz ~30% czasu, rysuje co 2./3. ramke (do 2 krokow
+  wolniej niz na starcie), a gdy przez 4 okna kosztuje ponizej 6%, wraca.
+  Demo EI STE: 290 zamiast 241 paczek dzwieku w tym samym czasie,
+  spoznionych 52% zamiast prawie wszystkich.
+- SLV: nowa linia CACHE=OFF | I | ID - cache 68030 dla programu, wlaczany
+  2 s po starcie (po rozpakowaniu).  I tylko dla kodu, ktory sam sie nie
+  modyfikuje; ID tylko bez DMA dysku i blittera.  Nauczony SLV opisuje
+  tempo lustra i podpowiada CACHE=I.

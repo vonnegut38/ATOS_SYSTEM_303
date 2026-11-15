@@ -74,6 +74,7 @@
 /* Facts of the last exclusive run, for a learned SLV (kernel side) */
 typedef struct {
     uint32_t valid, ste, frames, dma_vbls, mw_reads, dma_traps, asnd_sent, slv_hits, quit;
+    uint32_t every_last, every_up, cacr;   /* mirror pace at the end, slowdowns, CACR used */
     uint32_t slv_n, slv_at[ST_SLV_MAX];    /* where each patch was found */
 } st_excl_learned_t;
 
@@ -253,6 +254,12 @@ typedef struct st_mirror_state {
     uint32_t slv_at[ST_SLV_MAX];           /* in: known address (0 = search); out: first hit */
     uint32_t prog_frames;                  /* VBLs since the program started */
     uint32_t mw_reads, dma_vbls;           /* learned: microwire polls, VBLs with DMA on */
+    /* speed: SLV CACHE= (caches for the program once it has unpacked) and
+       the mirror's own pace (every n-th VBL, adjusted to what drawing costs) */
+    uint32_t game_cacr;                    /* 0 = caches stay off (default) */
+    uint8_t  cacr_set, every_min, every_max, every_pad;   /* pad: cheap windows in a row */
+    uint32_t cost_acc, cost_n;             /* fine time (26 us) of the last mirrored frames */
+    uint32_t every_up, every_down;         /* diagnostics: pace changes */
 } st_mirror_state_t;
 
 #endif

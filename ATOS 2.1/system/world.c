@@ -1575,6 +1575,11 @@ static enum world_launch_mode world_launch_auto(const char *atos_path)
      MODE=ST | STE | WINDOW
      PATCH=<hex>:<hex>     code patch (up to 16 bytes, equal lengths), applied
                            in ST-RAM after the program has unpacked itself
+     CACHE=OFF | I | ID    68030 caches for the program, switched on 2 s after
+                           it started (it has unpacked by then).  I = the
+                           instruction cache: much faster, but only for code
+                           that does not modify itself.  ID = also the data
+                           cache: only without disk DMA or blitter writes.
      ; comment
    ATOS writes one after the first exclusive run of a program that had
    neither TOS.CFG nor SLV (the mode it chose and what the run showed); the
@@ -1623,6 +1628,12 @@ static int world_slv_read(enum world_launch_mode *mode)
             const char *v = buf + i + 5;
             if (v[0] == 'W') *mode = WORLD_LAUNCH_WINDOW;
             else { *mode = WORLD_LAUNCH_FULLSCREEN; world_cfg_ste = v[2] == 'E'; }
+        } else if (e - i >= 7u && buf[i] == 'C' && buf[i + 1] == 'A' && buf[i + 5] == '=') {
+            extern void st_excl_slv_cache(uint32_t cacr);
+            const char *v = buf + i + 6;
+            if (v[0] == 'I' && e - i >= 8u && v[1] == 'D') st_excl_slv_cache(0x0101u);   /* EI | ED */
+            else if (v[0] == 'I') st_excl_slv_cache(0x0001u);                           /* EI */
+            else st_excl_slv_cache(0);
         } else if (e - i >= 9u && buf[i] == 'P' && buf[i + 1] == 'A' && buf[i + 5] == '=') {
             uint8_t f[ST_SLV_BYTES], r[ST_SLV_BYTES];
             unsigned nf = 0, nr = 0, half = 0; uint32_t k = i + 6;
@@ -1701,6 +1712,8 @@ static void world_slv_write(void)
     PUTS(" microwire_polls="); PUTN(L->mw_reads);
     PUTS(" sound_chunks="); PUTN(L->asnd_sent);
     PUTS(L->quit ? " ended=ESC/Alt+F4\r\n" : " ended=itself\r\n");
+    PUTS("; mirror: every "); PUTN(L->every_last); PUTS(". VBL at the end, slowed down "); PUTN(L->every_up);
+    PUTS(" times\r\n; CACHE=I speeds up programs that do not modify their own code\r\n");
     #undef PUTS
     #undef PUTN
     (void)kfat_save_path(world_slv_path, t, n);

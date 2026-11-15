@@ -220,7 +220,9 @@ static struct {
     uint8_t find[ST_SLV_MAX][ST_SLV_BYTES], rep[ST_SLV_MAX][ST_SLV_BYTES];
 } slv_next;
 st_excl_learned_t g_excl_learned;
-void st_excl_slv_clear(void) { slv_next.n = 0; }
+static uint32_t slv_cacr;              /* SLV CACHE= for the next start */
+void st_excl_slv_clear(void) { slv_next.n = 0; slv_cacr = 0; }
+void st_excl_slv_cache(uint32_t cacr) { slv_cacr = cacr; }
 int st_excl_slv_add(const uint8_t *find, const uint8_t *rep, unsigned len, uint32_t at)
 {
     unsigned i;
@@ -314,6 +316,11 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             m->asnd_id = id;            /* STE DMA sound -> ATOS Sound (ESP32 protocol) */
         m->mw_master = 40u; m->mw_left = 20u; m->mw_right = 20u;   /* LMC1992 0 dB */
     }
+    /* the mirror's pace adapts between its start value and 2 steps slower */
+    m->every_min = m->every;
+    m->every_max = (uint8_t)(m->every + 2u);
+    m->game_cacr = slv_cacr;
+    slv_cacr = 0;
     m->params = (volatile uint8_t *)(uintptr_t)g_tt.params;
     *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_PARAMS) = g_tt.params;
     {   unsigned k, b;
@@ -572,6 +579,9 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         g_excl_learned.dma_traps = m->trap_n[1];
         g_excl_learned.asnd_sent = m->asnd_sent;
         g_excl_learned.slv_hits = m->slv_hits;
+        g_excl_learned.every_last = m->every;
+        g_excl_learned.every_up = m->every_up;
+        g_excl_learned.cacr = m->game_cacr;
         g_excl_learned.quit = m->quit_req || m->kb_dialogs;   /* ended by ESC ESC / Alt+F4 */
         {   unsigned k;
             g_excl_learned.slv_n = m->slv_n;
