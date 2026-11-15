@@ -14,6 +14,10 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "app_abi.h"
+#include "kernel_module.h"
+#include "kernel_asnd_service.h"
+#include "kernel_sound_nf.h"
+extern void kconsole_puts(const char *text);
 
 /* Statusy protokolu ASND (include/atos_sound.h w reference-v1).  Kernel nie
  * wciaga tego naglowka, wiec powtarzamy TYLKO te dwie wartosci, ktorych uzywa
@@ -38,38 +42,77 @@ static uint32_t ksnd_session;   /* sesja zaobserwowana w wymianach */
 static uint32_t ksnd_last_seq;  /* ostatni seq, ktory przeszedl */
 static uint8_t  ksnd_probed;  /* sonda wykonana raz */
 static uint32_t ksnd_id;      /* NatFeats ID funkcji (0 = brak) */
+/* Transport (ASND.SYS) - only loaded when a device was found at boot or
+   reported later (ksnd_device_arrived: USB hot plug). */
+static const kernel_asnd_service_t *ksnd_drv;
+static uint32_t ksnd_transport;
 static uint32_t ksnd_calls;   /* udane wymiany */
 static uint32_t ksnd_errors;  /* odrzucone odpowiedzi/bledy */
 
 uint32_t ksnd_available(void)
 {
-    return ksnd_id != 0u;
+    return ksnd_drv != 0;
+}
+uint32_t ksnd_transport_kind(void)
+{
+    return ksnd_drv ? ksnd_transport : 0u;
+}
+
+/* A sound coprocessor was found (boot probe, or later a hot-plugged USB
+   device reported by its bus driver): load ASND.SYS from \SYSTEM\DRV if it
+   is not in memory yet and bind it.  1 = the service is usable. */
+int ksnd_device_arrived(uint32_t transport, uint32_t param)
+{
+    static const char name[11] = {'A','S','N','D',' ',' ',' ',' ','S','Y','S'};
+    const kernel_asnd_service_t *s;
+    s = (const kernel_asnd_service_t *)kernel_find_service(KERNEL_SERVICE_ASND, KERNEL_ASND_VERSION);
+    if (!s) {
+        if (kernel_load_driver_module(name, 0x0109u, 1) != MODULE_READY &&
+            kernel_load_system_module(name, 0x0109u, 1) != MODULE_READY)
+            return 0;
+        s = (const kernel_asnd_service_t *)kernel_find_service(KERNEL_SERVICE_ASND, KERNEL_ASND_VERSION);
+    }
+    if (!s || s->magic != KERNEL_ASND_MAGIC || s->size < sizeof(*s) || !s->attach || !s->xfer ||
+        !s->attach(transport, param))
+        return 0;
+    ksnd_drv = s;
+    ksnd_transport = transport;
+    ksnd_session = 0; ksnd_last_seq = 0;
+    return 1;
+}
+/* The device went away (USB unplug): the service stops answering; the
+   driver stays loaded for the next arrival. */
+void ksnd_device_left(void)
+{
+    ksnd_drv = 0;
+    ksnd_owner = 0; ksnd_user_pid = 0; ksnd_session = 0;
+}
+
+/* Boot: look for a sound coprocessor.  Only a found device loads the driver.
+   Hatari: NF_ATOS_SOUND (safe probe, kernel_sound_nf_probe.S).  On the real
+   machine the NetUSBee USB and the ATOS030 card's SPI link report through
+   ksnd_device_arrived() once their bus drivers exist. */
+void ksnd_boot(void)
+{
+    uint32_t id = 0;
+    if (ksnd_probed)
+        return;
+    ksnd_probed = 1;
+    if (ksnd_nf_probe("NF_ATOS_SOUND", &id) == 1 && id) {
+        ksnd_id = id;
+        if (ksnd_device_arrived(KSND_TRANSPORT_NF, id))
+            kconsole_puts("ATOS SOUND: ESP32 (NATFEATS) - ASND.SYS LOADED\n");
+        else
+            kconsole_puts("ATOS SOUND: DEVICE FOUND, ASND.SYS MISSING\n");
+    } else
+        kconsole_puts("ATOS SOUND: NO DEVICE - DRIVER NOT LOADED\n");
 }
 
 static uint32_t ksnd_detect(void)
 {
-    if (!ksnd_probed) {
-        uint32_t id = 0;
-        ksnd_probed = 1;
-        (void)ksnd_nf_probe("NF_ATOS_SOUND", &id);
-        ksnd_id = id;
-    }
-    return ksnd_id;
-}
-
-/* Wymiana NF_CALL w supervisorku.  Uklad stosu zweryfikowany w audycie
- * 2026-10-13: opcode pomija slot adresu powrotu, NatFeat_Call pomija id|subid,
- * argumenty sa od sp+8.  Wynik (dlugosc odpowiedzi) w d0. */
-static uint32_t ksnd_nf_call(uint32_t id_sub, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
-{
-    register uint32_t d0 __asm__("d0");
-    __asm__ __volatile__("move.l %1,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tmove.l %3,-(%%sp)\n\t"
-                         "move.l %4,-(%%sp)\n\tmove.l %5,-(%%sp)\n\tclr.l -(%%sp)\n\t"
-                         ".word 0x7301\n\tlea 24(%%sp),%%sp"
-                         : "=d"(d0)
-                         : "r"(a3), "r"(a2), "r"(a1), "r"(a0), "r"(id_sub)
-                         : "memory", "cc");
-    return d0;
+    if (!ksnd_probed)
+        ksnd_boot();
+    return ksnd_drv ? 1u : 0u;
 }
 
 /* Wyjscie/awaria wlasciciela audio: jadro zwalnia wlasciciela (kaudio_release),
@@ -119,7 +162,7 @@ void ksnd_owner_exit(uint32_t pid)
     if (!ksnd_user_pid || pid != ksnd_user_pid)
         return;
     ksnd_user_pid = 0;
-    if (!ksnd_id || !ksnd_session)
+    if (!ksnd_drv || !ksnd_session)
         return; /* usluga nie byla uzywana albo nie znamy sesji */
 
     for (i = 0; i < 32u; ++i)
@@ -134,7 +177,7 @@ void ksnd_owner_exit(uint32_t pid)
     ksnd_put32(req + 20, 0);
     ksnd_put32(req + 24, 0);
     ksnd_put32(req + 28, ksnd_crc(req, 32u));
-    n = ksnd_nf_call(ksnd_id | 1u, (uint32_t)req, 32u, (uint32_t)reply, KSND_MIN_REPLY);
+    n = ksnd_drv->xfer(req, 32u, reply, KSND_MIN_REPLY);
     (void)n;
 }
 
@@ -164,10 +207,9 @@ uint32_t ksnd_owner_pid_get(void)
 int32_t ksnd_exchange(uint32_t pid, const void *req, uint32_t req_len, void *reply,
                       uint32_t reply_cap)
 {
-    uint32_t id = ksnd_detect();
     uint32_t n;
 
-    if (!id)
+    if (!ksnd_detect())
         return KSND_E_UNAVAILABLE;
     if (!req || req_len < 32u || req_len > KSND_MAX_PACKET)
         return KSND_E_BUFFER;
@@ -175,7 +217,7 @@ int32_t ksnd_exchange(uint32_t pid, const void *req, uint32_t req_len, void *rep
         return KSND_E_BUFFER;
 
     ksnd_user_pid = pid; /* PID jawnie z jadra: wczesniej ta zmienna byla zawsze 0 */
-    n = ksnd_nf_call(id | 1u, (uint32_t)req, req_len, (uint32_t)reply, reply_cap);
+    n = ksnd_drv->xfer(req, req_len, reply, reply_cap);
     if (!n || n > reply_cap) {
         ++ksnd_errors;
         return KSND_E_PROTOCOL;

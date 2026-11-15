@@ -58,6 +58,7 @@ FRESH_SYSTEM = ["KERNEL.SYS", "BOOT.SYS", "INPUT.SYS", "ACSI.SYS", "WORLD.IMG", 
 FRESH_APPS = ["DESKTOP.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
               "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP"]
 FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
+FRESH_DRV = ["ASND.SYS"]          # \SYSTEM\DRV: loaded only when the device is found
 FRESH_TOS = {"HWTEST": ["HWTEST.TOS"]}
 
 # --- clean desktop configuration ---------------------------------------------
@@ -219,6 +220,9 @@ def main():
         shutil.copy(bs / f, sysd / f)
     for f in FRESH_APPS:
         shutil.copy(bs / f, sysd / "APP" / f)
+    (sysd / "DRV").mkdir(exist_ok=True)
+    for f in FRESH_DRV:
+        shutil.copy(bs / f, sysd / "DRV" / f)
     (S / "AUTO").mkdir(exist_ok=True)
     for f in FRESH_AUTO:
         shutil.copy(bs / f, S / "AUTO" / f)

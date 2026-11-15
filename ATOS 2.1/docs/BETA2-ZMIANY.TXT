@@ -132,3 +132,9 @@ Zmiany 2026-11-11 (wieczor)
   klawiature: ESC ESC / Alt+F4 pokazuje pytanie o wyjscie i Y wraca do ATOS
   (wczesniej taki program zatrzymywal komputer na zawsze); bez karty nic
   sie nie zmienia
+- ATOS Sound (koprocesor ESP32): sterownik transportu wydzielony do
+  \SYSTEM\DRV\ASND.SYS; jadro przy starcie szuka urzadzenia i laduje
+  sterownik TYLKO gdy je znajdzie ("ATOS SOUND: NO DEVICE - DRIVER NOT
+  LOADED" w przeciwnym razie); tryb gry wysyla dzwiek STE do ESP32 tylko
+  przy wykrytym urzadzeniu; jadro ma juz wejscie dla urzadzenia
+  podlaczonego pozniej (ksnd_device_arrived/left) - czeka na sterownik USB

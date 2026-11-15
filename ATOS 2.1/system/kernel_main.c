@@ -16,6 +16,7 @@
 #include "kernel_shell.h"
 #include "kernel_console.h"
 #include "kernel_video.h"
+#include "kernel_sound_nf.h"
 #include "kernel_sessions.h"
 #include "kernel_graphics.h"
 #include "icons_blob.h"
@@ -734,6 +735,9 @@ void kernel_main(const boot_handoff_t *h)
            mono desktop is presented in medium resolution (kernel_video.c). */
         if(!kvideo_is_vofa()&&kvideo_colour_shifter_auto())
             runtime_handoff.console_puts("VIDEO: SHIFTER COLOUR / 640x400 MONO IN 640x200\n");
+        /* Sound coprocessor (ATOS Sound, ESP32): its driver ASND.SYS is
+           loaded only when one is found. */
+        ksnd_boot();
         /* The card may have come up in 8 bpp (VIDEO CFG  VOFA ... 256); the
            compositor has to adopt that depth before the first paint. */
         if(kvideo_is_vofa())kgfx_set_depth(kvideo_mode_width(),kvideo_mode_height(),kvideo_mode_bpp());
