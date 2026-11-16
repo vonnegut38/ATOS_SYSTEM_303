@@ -164,3 +164,8 @@ Zmiany 2026-11-11 (wieczor)
   urzadzenie zniknie: USB, SPI karty, NatFeats.  Sprawdzone tylko w
   modelu karty w Hatari (--atos030 on --spi-esp32 on) - logiki SPI w CPLD
   jeszcze nie ma.
+- Tryb gry STE: dzwiek DMA idzie do ESP32 takze przez SPI karty ATOS030,
+  gdy to jest aktywny transport (strona rejestrow karty jest zmapowana w
+  trybie wylacznym).  Przez USB w trybie gry nadal nie - sterownik NetUSBee
+  zyje w jadrze.  Sprawdzone w modelu karty w Hatari (SOUNDOFF: 159 paczek,
+  0 bledow).

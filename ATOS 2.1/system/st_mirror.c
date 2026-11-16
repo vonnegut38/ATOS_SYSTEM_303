@@ -328,9 +328,50 @@ static uint32_t asnd_combine(st_mirror_state_t *m, uint32_t c1, uint32_t c2, uin
 /* Transport: NF_ATOS_SOUND sub 1 (request, length, reply, capacity) -> reply
    length.  A real-hardware link (the coprocessor on the card / NetUSBee)
    replaces this function. */
+/* ATOS030 card SPI (J_ESP): the packet with /CS active, READY, then the
+   reply clocked in (header first, length at +20).  Same framing as ASND.SYS;
+   the card's register page is mapped 1:1 in the exclusive PMMU tree. */
+static uint8_t spi_byte(uint8_t b)
+{
+    uint32_t g = 20000u;
+    CARD030_REG(CARD030_SPI_DATA) = b;
+    while ((CARD030_REG(CARD030_SPI_CTL) & CARD030_SPI_BUSY) && --g) ;
+    return CARD030_REG(CARD030_SPI_DATA);
+}
+static uint32_t asnd_spi_exchange(st_mirror_state_t *m, uint32_t len)
+{
+    uint8_t *q = m->asnd_req, *a = m->asnd_rep;
+    uint32_t i, want = 32u, g;
+    if (!(CARD030_REG(CARD030_SPI_CTL) & CARD030_SPI_PRESENT))
+        return 0;
+    CARD030_REG(CARD030_SPI_CTL) = 1u;
+    for (i = 0; i < len; ++i)
+        (void)spi_byte(q[i]);
+    CARD030_REG(CARD030_SPI_CTL) = 0;
+    for (g = 400000u; !(CARD030_REG(CARD030_SPI_CTL) & CARD030_SPI_READY); )
+        if (!--g)
+            return 0;
+    CARD030_REG(CARD030_SPI_CTL) = 1u;
+    for (i = 0; i < want; ++i) {
+        a[i] = spi_byte(0xffu);
+        if (i == 31u) {
+            uint32_t plen = a[20] | a[21] << 8 | (uint32_t)a[22] << 16 | (uint32_t)a[23] << 24;
+            if (a[0] != 'A' || a[1] != 'S' || a[2] != 'N' || a[3] != 'D' || plen > sizeof m->asnd_rep - 32u) {
+                CARD030_REG(CARD030_SPI_CTL) = 0;
+                return 0;
+            }
+            want = 32u + plen;
+        }
+    }
+    CARD030_REG(CARD030_SPI_CTL) = 0;
+    return want;
+}
+
 static uint32_t asnd_exchange(st_mirror_state_t *m, uint32_t len)
 {
     register uint32_t d0 __asm__("d0");
+    if (m->asnd_spi)
+        return asnd_spi_exchange(m, len);
     __asm__ __volatile__("move.l %1,-(%%sp)\n\tmove.l %2,-(%%sp)\n\tmove.l %3,-(%%sp)\n\t"
                          "move.l %4,-(%%sp)\n\tmove.l %5,-(%%sp)\n\tclr.l -(%%sp)\n\t"
                          ".word 0x7301\n\tlea 24(%%sp),%%sp"

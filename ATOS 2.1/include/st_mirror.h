@@ -266,6 +266,9 @@ typedef struct st_mirror_state {
     uint8_t  cacr_set, every_min, every_max, every_pad;   /* pad: cheap windows in a row */
     uint32_t cost_acc, cost_n;             /* fine time (26 us) of the last mirrored frames */
     uint32_t every_up, every_down;         /* diagnostics: pace changes */
+    /* ATOS Sound transport in the exclusive mode: 0 = NatFeats (asnd_id is
+       the NF id), 1 = the ATOS030 card's SPI link (asnd_id is only "on") */
+    uint8_t  asnd_spi, asnd_spi_pad[3];
 } st_mirror_state_t;
 
 #endif

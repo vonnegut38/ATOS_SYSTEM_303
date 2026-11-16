@@ -299,6 +299,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     {   /* Hatari: the host can draw the mirror (NatFeat); then every frame */
         extern int ksnd_nf_probe(const char *name, uint32_t *id_out);
         extern uint32_t ksnd_available(void);
+        extern uint32_t ksnd_transport_kind(void);
         uint32_t id = 0;
         if (ksnd_nf_probe("NF_ATOS_STMIR", &id) == 1 && id) {
             m->nf_mir = id;
@@ -311,8 +312,14 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         if (ksnd_nf_probe("NF_ATOS_DMASND", &id) == 1 && id)
             m->nf_snd = id;             /* fallback: Hatari's own DMA sound mixer */
         id = 0;
-        /* only when the kernel found the coprocessor and loaded its driver */
-        if (ksnd_available() && ksnd_nf_probe("NF_ATOS_SOUND", &id) == 1 && id)
+        /* only when the kernel found the coprocessor and loaded its driver:
+           the card's SPI link if that is the bound transport (the card page
+           is mapped in this mode), else Hatari's NatFeats.  USB is not
+           reachable here: the NetUSBee driver lives in the kernel. */
+        if (ksnd_available() && ksnd_transport_kind() == 3u && card030_probe_id() == CARD030_ID_VALUE) {
+            m->asnd_spi = 1u;
+            m->asnd_id = 1u;            /* "on"; the transport is the card */
+        } else if (ksnd_available() && ksnd_nf_probe("NF_ATOS_SOUND", &id) == 1 && id)
             m->asnd_id = id;            /* STE DMA sound -> ATOS Sound (ESP32 protocol) */
         m->mw_master = 40u; m->mw_left = 20u; m->mw_right = 20u;   /* LMC1992 0 dB */
     }
