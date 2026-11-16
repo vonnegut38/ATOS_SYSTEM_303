@@ -157,3 +157,10 @@ Zmiany 2026-11-11 (wieczor)
   2 s po starcie (po rozpakowaniu).  I tylko dla kodu, ktory sam sie nie
   modyfikuje; ID tylko bez DMA dysku i blittera.  Nauczony SLV opisuje
   tempo lustra i podpowiada CACHE=I.
+- ATOS Sound przez karte ATOS030: lacze SPI do ESP32 na zlaczu J_ESP
+  (rejestry karty 0x34 SPI_DATA, 0x38 SPI_CTL, 0x3C SPI_DIV).  ASND.SYS ma
+  transport SPI; jadro widzi ESP32 po bicie PRESENT i laczy je takze w
+  trakcie pracy (wlaczenie/wylaczenie zasilania ESP32).  Kolejnosc, gdy
+  urzadzenie zniknie: USB, SPI karty, NatFeats.  Sprawdzone tylko w
+  modelu karty w Hatari (--atos030 on --spi-esp32 on) - logiki SPI w CPLD
+  jeszcze nie ma.

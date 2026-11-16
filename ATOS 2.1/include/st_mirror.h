@@ -65,6 +65,12 @@
 #define CARD030_NMI_PER     0x24u          /* period in frames */
 #define CARD030_NMI_ACK     0x28u          /* cause, read clears */
 #define CARD030_NMI_KICK    0x30u          /* write: count again from the period */
+#define CARD030_SPI_DATA    0x34u          /* write: shift a byte out; read: byte shifted in */
+#define CARD030_SPI_CTL     0x38u          /* write bit0: /CS; read: 1 CS, 2 busy, 4 READY, 8 PRESENT */
+#define CARD030_SPI_DIV     0x3Cu          /* SCK = clk / (2 * (DIV + 1)) */
+#define CARD030_SPI_BUSY    0x02u
+#define CARD030_SPI_READY   0x04u
+#define CARD030_SPI_PRESENT 0x08u
 #define CARD030_REG(o)      (*(volatile uint8_t *)(uintptr_t)(CARD030_BASE + (o)))
 #define ST_RESUME_MAGIC      0x5253554du   /* 'RSUM' */
 #define ST_SLV_MAX           8u            /* code patches per program (SLV) */
