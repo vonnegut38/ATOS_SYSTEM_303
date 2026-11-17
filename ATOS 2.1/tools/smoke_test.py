@@ -27,7 +27,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 IMG = sorted(glob.glob(os.path.join(R, "ATOS*_IDE_ACSI.img")))[0]
 LOG = os.path.join(R, "logs"); os.makedirs(LOG, exist_ok=True)
 sym = {}
-for l in subprocess.run(["m68k-elf-nm", os.path.join(ROOT, "build/system/kernel.elf")], capture_output=True, text=True).stdout.splitlines():
+for l in subprocess.run(["m68k-elf-nm", os.environ.get("SMOKE_ELF") or os.path.join(ROOT, "build/system/kernel.elf")], capture_output=True, text=True).stdout.splitlines():
     p = l.split()
     if len(p) == 3: sym[p[2]] = int(p[0], 16)
 
@@ -130,7 +130,10 @@ def run_config(name, cf):
         sr, pc, _ = regs()
         # In exclusive ST mode the CPU runs the game/RAM-TOS, not the ATOS kernel image.
         kend = sym.get("_end", 0x00100000)
-        inkernel = pc != "?" and (0x00080000 <= int(pc, 16) < kend or
+        # With the kernel relocated to TT-RAM the ST range 0x80000.._end belongs
+        # to the game in this mode (LEMANS runs there): count it only when the
+        # kernel really runs from ST-RAM.
+        inkernel = pc != "?" and ((not ktt and 0x00080000 <= int(pc, 16) < kend) or
                                   (bool(ktt) and 0x01040000 <= int(pc, 16) < 0x010C0000))   # kernel code in TT-RAM
         snap = ""
         if "kdbg_excl_snap" in sym:   # resume snapshot diagnostics: params+0x60 (TT-RAM)
@@ -139,7 +142,12 @@ def run_config(name, cf):
             snap = " snap=%s" % ",".join("%x" % v if v is not None else "?" for v in vals)
         check("FASTER w trybie ST", pc != "?" and not inkernel, "PC=%s%s" % (pc, snap))
         # two ESC within the 35-frame window (0.7 s); the FIFO adds a frame or two each
-        c("hatari-event keypress 01", 0.05); time.sleep(0.12); c("hatari-event keypress 01", 0.05)
+        if os.environ.get("SMOKE_ESC_FAST"):
+            # stress: make and break of each ESC back to back (late keyboard interrupt case)
+            c("hatari-event keydown 01", 0); c("hatari-event keyup 01", 0); time.sleep(0.12)
+            c("hatari-event keydown 01", 0); c("hatari-event keyup 01", 0)
+        else:
+            c("hatari-event keypress 01", 0.05); time.sleep(0.12); c("hatari-event keypress 01", 0.05)
         time.sleep(2); shot("5-exit-dialog")
         c("hatari-event keypress 21", 0.3); time.sleep(8); shot("6-powrot")
         pid2 = mem("kernel_desktop_pid")

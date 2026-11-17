@@ -1472,7 +1472,11 @@ static void kb_byte(st_mirror_state_t *m, uint8_t b, int nmi)
     }
     if (m->kb_skip) { --m->kb_skip; return; }
     if (b >= 0xf6u) { m->kb_skip = (uint8_t)ikbd_follow(b); return; }
-    if (nmi) {                                  /* ESC break: the make was overwritten */
+    {   /* ESC break counts as the press when its make was not seen: in the
+           NMI path the one-byte ACIA overwrote it, in the ACIA path the make
+           was left because the break was already waiting (a late keyboard
+           interrupt) - before this, one ESC of the pair could get lost and
+           ESC ESC did not open the exit question now and then */
         uint8_t prev = m->nmi_last;
         m->nmi_last = b;
         if (b == 0x81u) {
@@ -1480,6 +1484,7 @@ static void kb_byte(st_mirror_state_t *m, uint8_t b, int nmi)
             b = 0x01u;
         }
     }
+    (void)nmi;
     if (b == 0x01u) {                           /* ESC: twice within 0.7 s */
         if (m->esc_seen && m->frames - m->esc_frame <= 35u) {
             m->quit_req = 1u;

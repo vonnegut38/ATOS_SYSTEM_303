@@ -169,3 +169,8 @@ Zmiany 2026-11-11 (wieczor)
   trybie wylacznym).  Przez USB w trybie gry nadal nie - sterownik NetUSBee
   zyje w jadrze.  Sprawdzone w modelu karty w Hatari (SOUNDOFF: 159 paczek,
   0 bledow).
+- Tryb gry: ESC ESC liczy sie takze wtedy, gdy hak klawiatury zobaczy
+  tylko puszczenie ESC (wcisniecie pominiete, bo puszczenie juz czekalo w
+  ACIA po spoznionym przerwaniu) - dotad jedno z dwoch ESC moglo zginac i
+  pytanie o wyjscie sie nie pojawialo.  Test dymny: krok "FASTER w trybie
+  ST" nie bierze juz kodu gry w ST-RAM za jadro, gdy jadro jest w TT-RAM.
