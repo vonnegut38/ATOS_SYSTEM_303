@@ -347,6 +347,8 @@ static uint32_t asnd_spi_exchange(st_mirror_state_t *m, uint32_t len)
     CARD030_REG(CARD030_SPI_CTL) = 1u;
     for (i = 0; i < len; ++i)
         (void)spi_byte(q[i]);
+    for (; i & 3u; ++i)
+        (void)spi_byte(0);              /* pad to whole words (ESP32 SPI DMA); length is in the header */
     CARD030_REG(CARD030_SPI_CTL) = 0;
     for (g = 400000u; !(CARD030_REG(CARD030_SPI_CTL) & CARD030_SPI_READY); )
         if (!--g)

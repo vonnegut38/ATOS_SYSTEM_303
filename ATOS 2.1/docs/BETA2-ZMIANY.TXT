@@ -174,3 +174,7 @@ Zmiany 2026-11-11 (wieczor)
   ACIA po spoznionym przerwaniu) - dotad jedno z dwoch ESC moglo zginac i
   pytanie o wyjscie sie nie pojawialo.  Test dymny: krok "FASTER w trybie
   ST" nie bierze juz kodu gry w ST-RAM za jadro, gdy jadro jest w TT-RAM.
+- SPI do ESP32: pakiet dopelniany zerami do wielokrotnosci 4 bajtow (DMA
+  SPI w ESP32-S3); dlugosc i tak jest w naglowku.  Firmware ESP32-S3
+  (USB vendor ff/53/01, SPI slave, ES8388) jest w ATOS-SOUND/reference-v1/
+  esp-idf - skompilowany, nieuruchomiony na plytce.

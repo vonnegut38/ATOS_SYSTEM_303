@@ -51,6 +51,8 @@ static uint32_t spi_xfer(const uint8_t *q, uint32_t len, uint8_t *a, uint32_t ca
     SPI_REG(SPI_CTL) = 1;
     for (i = 0; i < len; ++i)
         (void)spi_byte(q[i]);
+    for (; i & 3u; ++i)
+        (void)spi_byte(0);              /* pad to whole words for the ESP32's SPI DMA */
     SPI_REG(SPI_CTL) = 0;
     for (g = 2000000UL; !(SPI_REG(SPI_CTL) & 0x04u); )
         if (!--g || !(SPI_REG(SPI_CTL) & 0x08u))
