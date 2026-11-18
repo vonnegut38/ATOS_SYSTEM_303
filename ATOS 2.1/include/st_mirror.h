@@ -269,6 +269,10 @@ typedef struct st_mirror_state {
     /* ATOS Sound transport in the exclusive mode: 0 = NatFeats (asnd_id is
        the NF id), 1 = the ATOS030 card's SPI link (asnd_id is only "on") */
     uint8_t  asnd_spi, asnd_spi_pad[3];
+    /* STE DMA sound end-of-frame -> MFP Timer A event input (TACR = 8):
+       counted here, the program's Timer A handler called like the MFP would */
+    uint32_t ta_ev, ta_fired;
+    uint16_t ta_cnt, ta_pad;
 } st_mirror_state_t;
 
 #endif

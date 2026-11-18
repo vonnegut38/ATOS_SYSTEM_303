@@ -184,3 +184,9 @@ Zmiany 2026-11-11 (wieczor)
   liczy adres z dlugoscia jako slowem ze znakiem i pod 0x2192 kopiowala
   kod pod 0xFFFFB5BA.  Sprawdzone: SUNNY startuje, Boing STE, Dynamite,
   SOUNDOFF i FASTER bez zmian.
+- Tryb gry STE: koniec kazdej ramki dzwieku DMA jest zdarzeniem dla
+  Timera A w MFP (jak w STE, gdzie uklad dzwieku steruje wejsciem TAI).
+  Gdy program ustawi Timer A w tryb liczenia zdarzen, lustro liczy konce
+  ramek i wywoluje jego procedure przerwania (wektor 0x134), tak jak
+  zrobilby to MFP.  Mega ST nie ma tego sygnalu - demo Techno Ballroom
+  czekalo na niego w nieskonczonosc (czarny ekran); teraz leci.

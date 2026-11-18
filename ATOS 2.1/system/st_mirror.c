@@ -218,6 +218,49 @@ static void nf_sound(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_
 static void slv_apply(st_mirror_state_t *m, int scan);
 static void asnd_clock(st_mirror_state_t *m);
 static void asnd_push(st_mirror_state_t *m, uint32_t src, uint32_t bytes, uint32_t rate, int stereo);
+
+/* STE: the DMA sound chip drives MFP Timer A's event input - one event at
+   the end of every played frame - and programs count their buffers with it
+   (Timer A in event-count mode, TACR = 8; Techno Ballroom waits for it before
+   its first part ends).  The Mega ST has no such chip: the real Timer A never
+   counts.  The mirror counts the frame ends (dma_tick) and, when Timer A is
+   in event-count mode and enabled, runs the program's Timer A handler
+   (vector 0x134) as the MFP would: a level-6 interrupt, format-0 frame. */
+static void ta_call(uint32_t handler)
+{
+    __asm__ __volatile__(
+        "move.w  #0x0134,-(%%sp)\n\t"   /* format 0, vector offset 0x134 */
+        "pea     1f(%%pc)\n\t"
+        "move.w  %%sr,-(%%sp)\n\t"
+        "move.l  %0,-(%%sp)\n\t"
+        "move.w  #0x2600,%%sr\n\t"      /* as taken: supervisor, IPL 6 */
+        "rts\n"
+        "1:"
+        :: "a"(handler) : "memory", "cc");
+}
+static void ta_events(st_mirror_state_t *m)
+{
+    uint32_t n = m->ta_ev;
+    m->ta_ev = 0;
+    if ((HW8(0xFFFA19u) & 0x0fu) != 0x08u) {       /* not event-count mode */
+        m->ta_cnt = 0;
+        return;
+    }
+    if (!n || !(HW8(0xFFFA07u) & HW8(0xFFFA13u) & 0x20u))
+        return;                                     /* no event / Timer A off or masked */
+    while (n--) {
+        if (!m->ta_cnt) {                           /* reload from the data register */
+            m->ta_cnt = HW8(0xFFFA1Fu);
+            if (!m->ta_cnt) m->ta_cnt = 256u;
+        }
+        if (--m->ta_cnt == 0) {
+            uint32_t h;
+            __asm__ __volatile__("move.l 0x134.w,%0" : "=d"(h));
+            ++m->ta_fired;
+            if (h) ta_call(h);
+        }
+    }
+}
 static void asnd_flush(st_mirror_state_t *m);
 static void dma_tick(st_mirror_state_t *m)
 {
@@ -260,6 +303,7 @@ static void dma_tick(st_mirror_state_t *m)
         m->dma_cur += piece;
         bytes -= piece;
         if (m->dma_cur >= end) {
+            ++m->ta_ev;                         /* end of frame: Timer A event (STE) */
             if (d[0x01u] & 2u) {                /* loop: the next buffer */
                 start = dma_reg24(d, 0x03u);
                 end = dma_reg24(d, 0x0fu);
@@ -654,6 +698,7 @@ static void ste_sync(st_mirror_state_t *m)
     if (m->trap_on) microwire(m);
     else mirror_mw_step(m);
     dma_tick(m);
+    ta_events(m);
 }
 
 /* STE colour: 4 bits per gun, bit 3 is the LSB -> card DAC */
