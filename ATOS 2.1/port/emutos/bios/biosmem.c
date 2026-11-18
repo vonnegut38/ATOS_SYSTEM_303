@@ -81,6 +81,18 @@ void bmem_init(void)
     KDEBUG(("       memtop = %p (from host)\n", memtop));
 #else
     end_os = _end_os_stram;
+#ifdef ATOS_EXCL
+    /*
+     * This RAM-TOS has no GEM desktop, so its own RAM ends near 0x2000 and the
+     * first program would load there.  Real TOS (and EmuTOS with its desktop)
+     * leave the TPA far higher, and old programs rely on it: SUNNY's depacker
+     * computes "header + 0x1C + text_length.w" with a SIGNED word and only
+     * gets a sensible address when the program sits above ~0x7000.  Start the
+     * TPA at 64 KB like a TOS with GEM would.
+     */
+    if (end_os < (UBYTE *)0x10000UL)
+        end_os = (UBYTE *)0x10000UL;
+#endif
     membot = end_os;
     KDEBUG(("       membot = %p\n", membot));
 

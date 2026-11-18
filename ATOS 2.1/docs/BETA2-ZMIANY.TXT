@@ -178,3 +178,9 @@ Zmiany 2026-11-11 (wieczor)
   SPI w ESP32-S3); dlugosc i tak jest w naglowku.  Firmware ESP32-S3
   (USB vendor ff/53/01, SPI slave, ES8388) jest w ATOS-SOUND/reference-v1/
   esp-idf - skompilowany, nieuruchomiony na plytce.
+- Tryb gry: RAM-TOS zaczyna pamiec programow od 64 KB (wczesniej ok.
+  0x2100, bo nie ma w nim pulpitu GEM).  Stare programy zakladaja, ze leza
+  wyzej, jak w prawdziwym TOS - np. procedura rozpakowujaca demo SUNNY
+  liczy adres z dlugoscia jako slowem ze znakiem i pod 0x2192 kopiowala
+  kod pod 0xFFFFB5BA.  Sprawdzone: SUNNY startuje, Boing STE, Dynamite,
+  SOUNDOFF i FASTER bez zmian.
