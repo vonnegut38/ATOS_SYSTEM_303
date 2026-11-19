@@ -188,5 +188,21 @@ Zmiany 2026-11-11 (wieczor)
   Timera A w MFP (jak w STE, gdzie uklad dzwieku steruje wejsciem TAI).
   Gdy program ustawi Timer A w tryb liczenia zdarzen, lustro liczy konce
   ramek i wywoluje jego procedure przerwania (wektor 0x134), tak jak
-  zrobilby to MFP.  Mega ST nie ma tego sygnalu - demo Techno Ballroom
-  czekalo na niego w nieskonczonosc (czarny ekran); teraz leci.
+  zrobilby to MFP - w chwili konca kazdej ramki, nie po kilku naraz (Techno
+  gra 25 kHz stereo ramkami po 200 bajtow, piec na VBL, i w tej procedurze
+  przelacza i miksuje bufory).  Mega ST nie ma tego sygnalu - demo Techno
+  Ballroom czekalo na niego w nieskonczonosc (czarny ekran); teraz leci.
+- ATOS Sound w trybie gry: CRC-32 pakietow liczone slowami 32-bitowymi z
+  tablicami w odwrotnej kolejnosci bajtow, mnoznik do laczenia CRC
+  zapamietany dla dlugosci pakietu.  Przy 25 kHz stereo CRC zjadalo okolo
+  polowy czasu procesora: gubily sie VBL-e (37 zamiast 50 na sekunde) i
+  pakiety sie spoznialy.  Teraz 50 VBL/s, 0 spoznionych.
+- Tryb gry, karta ATOS030: przy powrocie do ATOS watchdog NMI karty jest
+  wylaczany na samym poczatku, zanim wroci wektor VBR jadra.  Dotad NMI
+  trafialo w procedure bledu BIOS-u i zagniezdzalo sie w niej bez konca
+  (Techno Ballroom po zakonczeniu zostawal na ostatniej klatce).
+- Tryb gry STE: licznik obrazu ($FF8205/07/09) jest odczytywany ponownie
+  tuz przed procedura Timera B programu (dotad tylko przy VBL, na gorze
+  klatki).  Demo Dynamite czekalo w niej, az mlodszy bajt licznika bedzie
+  rozny od zera - z zamaskowanymi przerwaniami, wiec bez konca; dzialalo
+  tylko dopoki VBL trwal na tyle dlugo, ze promien byl juz w obrazie.

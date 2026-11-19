@@ -238,27 +238,29 @@ static void ta_call(uint32_t handler)
         "1:"
         :: "a"(handler) : "memory", "cc");
 }
-static void ta_events(st_mirror_state_t *m)
+/* One frame end.  Called at the moment it happens in dma_tick - after the
+   next frame's start/end were latched, as on the STE - so a handler that
+   queues the next buffer (Techno: 200-byte frames at 25 kHz, five per VBL,
+   double-buffered and mixed in the handler) does it between two frames,
+   not after all of them. */
+static void ta_event(st_mirror_state_t *m)
 {
-    uint32_t n = m->ta_ev;
-    m->ta_ev = 0;
+    ++m->ta_ev;
     if ((HW8(0xFFFA19u) & 0x0fu) != 0x08u) {       /* not event-count mode */
         m->ta_cnt = 0;
         return;
     }
-    if (!n || !(HW8(0xFFFA07u) & HW8(0xFFFA13u) & 0x20u))
-        return;                                     /* no event / Timer A off or masked */
-    while (n--) {
-        if (!m->ta_cnt) {                           /* reload from the data register */
-            m->ta_cnt = HW8(0xFFFA1Fu);
-            if (!m->ta_cnt) m->ta_cnt = 256u;
-        }
-        if (--m->ta_cnt == 0) {
-            uint32_t h;
-            __asm__ __volatile__("move.l 0x134.w,%0" : "=d"(h));
-            ++m->ta_fired;
-            if (h) ta_call(h);
-        }
+    if (!(HW8(0xFFFA07u) & HW8(0xFFFA13u) & 0x20u))
+        return;                                     /* Timer A off or masked */
+    if (!m->ta_cnt) {                               /* reload from the data register */
+        m->ta_cnt = HW8(0xFFFA1Fu);
+        if (!m->ta_cnt) m->ta_cnt = 256u;
+    }
+    if (--m->ta_cnt == 0) {
+        uint32_t h;
+        __asm__ __volatile__("move.l 0x134.w,%0" : "=d"(h));
+        ++m->ta_fired;
+        if (h) ta_call(h);
     }
 }
 static void asnd_flush(st_mirror_state_t *m);
@@ -303,17 +305,18 @@ static void dma_tick(st_mirror_state_t *m)
         m->dma_cur += piece;
         bytes -= piece;
         if (m->dma_cur >= end) {
-            ++m->ta_ev;                         /* end of frame: Timer A event (STE) */
             if (d[0x01u] & 2u) {                /* loop: the next buffer */
                 start = dma_reg24(d, 0x03u);
                 end = dma_reg24(d, 0x0fu);
                 m->dma_cur = start;
+                ta_event(m);                    /* end of frame: Timer A event (STE) */
                 if (end <= start)
                     break;
             } else {
                 d[0x01u] = (uint8_t)(d[0x01u] & ~1u);
                 m->dma_cur = end;
                 m->dma_on = 0;
+                ta_event(m);
                 break;
             }
         }
@@ -340,16 +343,30 @@ static void asnd_put32(uint8_t *p, uint32_t v)
 { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static uint32_t asnd_get32(const uint8_t *p)
 { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static uint32_t asnd_bswap(uint32_t x)     /* no libgcc in the blob */
+{
+    __asm__("rol.w #8,%0\n\tswap %0\n\trol.w #8,%0" : "+d"(x) : : "cc");
+    return x;
+}
 static uint32_t asnd_crc(st_mirror_state_t *m, uint32_t c, const uint8_t *p, uint32_t n)
 {
-    const uint32_t (*t)[256] = (const uint32_t (*)[256])m->asnd_crc;
-    while (n && ((uintptr_t)p & 3u)) { c = (c >> 8) ^ t[0][(c ^ *p++) & 255u]; --n; }
-    while (n >= 4u) {                      /* little-endian stream, big-endian CPU: by bytes */
-        c ^= (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-        c = t[3][c & 255u] ^ t[2][(c >> 8) & 255u] ^ t[1][(c >> 16) & 255u] ^ t[0][c >> 24];
-        p += 4; n -= 4u;
+    /* The tables are kept byte-swapped: slicing by 4 on a little-endian
+       stream with a big-endian CPU, c kept byte-swapped (s) through the
+       loop, a longword xored in as it is read and the swapped tables giving
+       the next s directly.  The few odd bytes swap the table entry back. */
+    const uint32_t (*ts)[256] = (const uint32_t (*)[256])m->asnd_crc;
+    while (n && ((uintptr_t)p & 3u)) { c = (c >> 8) ^ asnd_bswap(ts[0][(c ^ *p++) & 255u]); --n; }
+    if (n >= 4u) {
+        const uint32_t *w = (const uint32_t *)(const void *)p;
+        uint32_t s = asnd_bswap(c), k = n >> 2;
+        do {
+            s ^= *w++;
+            s = ts[3][s >> 24] ^ ts[2][(s >> 16) & 255u] ^ ts[1][(s >> 8) & 255u] ^ ts[0][s & 255u];
+        } while (--k);
+        c = asnd_bswap(s);
+        p = (const uint8_t *)(const void *)w; n &= 3u;
     }
-    while (n--) c = (c >> 8) ^ t[0][(c ^ *p++) & 255u];
+    while (n--) c = (c >> 8) ^ asnd_bswap(ts[0][(c ^ *p++) & 255u]);
     return c;
 }
 /* CRC combine (zlib 1.2.12 method): crc(A|B) from crc(A), crc(B), len(B). */
@@ -365,9 +382,13 @@ static uint32_t asnd_mulp(uint32_t a, uint32_t b)
 }
 static uint32_t asnd_combine(st_mirror_state_t *m, uint32_t c1, uint32_t c2, uint32_t len2)
 {
-    uint32_t p = 1u << 31, k = 3u;
-    while (len2) { if (len2 & 1u) p = asnd_mulp(m->asnd_x2n[k & 31u], p); len2 >>= 1; ++k; }
-    return asnd_mulp(p, c1) ^ c2;
+    uint32_t p, k = 3u, n = len2;
+    if (n != m->asnd_xlen) {               /* x^(8 len2): the same for every full DATA piece */
+        p = 1u << 31;
+        while (n) { if (n & 1u) p = asnd_mulp(m->asnd_x2n[k & 31u], p); n >>= 1; ++k; }
+        m->asnd_xlen = len2; m->asnd_xp = p;
+    }
+    return asnd_mulp(m->asnd_xp, c1) ^ c2;
 }
 /* Transport: NF_ATOS_SOUND sub 1 (request, length, reply, capacity) -> reply
    length.  A real-hardware link (the coprocessor on the card / NetUSBee)
@@ -481,6 +502,10 @@ static int asnd_start(st_mirror_state_t *m)
     for (i = 0; i < 256u; ++i)
         for (k = 1; k < 4u; ++k)
             m->asnd_crc[k][i] = (m->asnd_crc[k - 1u][i] >> 8) ^ m->asnd_crc[0][m->asnd_crc[k - 1u][i] & 255u];
+    for (k = 0; k < 4u; ++k)                 /* byte-swapped for asnd_crc() */
+        for (i = 0; i < 256u; ++i)
+            m->asnd_crc[k][i] = asnd_bswap(m->asnd_crc[k][i]);
+    m->asnd_xlen = 0xffffffffu;
     m->asnd_x2n[0] = 1u << 30;
     for (i = 1; i < 32u; ++i) m->asnd_x2n[i] = asnd_mulp(m->asnd_x2n[i - 1u], m->asnd_x2n[i - 1u]);
     m->asnd_gkey = 0xffffffffu;
@@ -687,9 +712,9 @@ static void ste_sync(st_mirror_state_t *m)
     if (b != m->hw_hi) { m->hw_hi = b; HW8(0xFF8201u) = b; }
     b = v[0x03u];
     if (b != m->hw_mid) { m->hw_mid = b; HW8(0xFF8203u) = b; }
-    v[0x05u] = HW8(0xFF8205u);
-    v[0x07u] = HW8(0xFF8207u);
-    v[0x09u] = HW8(0xFF8209u);
+    v[0x05u] = m->vc_mine[0] = HW8(0xFF8205u);
+    v[0x07u] = m->vc_mine[1] = HW8(0xFF8207u);
+    v[0x09u] = m->vc_mine[2] = HW8(0xFF8209u);
     /* With the DMA page trapped the microwire moves on the program's own
        reads (mirror_trap); a step here as well raced with them: rotated by
        the VBL and turned back by the next read, the mask never looked
@@ -698,7 +723,6 @@ static void ste_sync(st_mirror_state_t *m)
     if (m->trap_on) microwire(m);
     else mirror_mw_step(m);
     dma_tick(m);
-    ta_events(m);
 }
 
 /* STE colour: 4 bits per gun, bit 3 is the LSB -> card DAC */
@@ -946,9 +970,27 @@ void mirror_tb_pre(void)
     volatile uint8_t *v;
     const volatile uint16_t *pal;
     unsigned i;
-    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste || (m->tb_done && !m->mode8))
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->ste)
         return;
     v = m->vpage;
+    /* The video counter in the RAM page was read at the VBL, at the top of
+       the frame.  A Timer B handler that waits for it to move on (Dynamite:
+       until the low byte is not 0) sat there for ever with every interrupt
+       masked - it only seemed to work while the VBL took long enough for
+       the beam to be in the picture when it was read.  Read it again here,
+       unless the program has put its own value there since. */
+    if (v[0x05u] == m->vc_mine[0] && v[0x07u] == m->vc_mine[1] && v[0x09u] == m->vc_mine[2]) {
+        v[0x05u] = m->vc_mine[0] = HW8(0xFF8205u);
+        v[0x07u] = m->vc_mine[1] = HW8(0xFF8207u);
+        v[0x09u] = m->vc_mine[2] = HW8(0xFF8209u);
+        /* Here the counter stands still while the handler runs; on the STE
+           a low byte of 0 (every 8th line of a 256-aligned screen) lasts
+           one word fetch.  Show the next one: 2 bytes on. */
+        if (!v[0x09u])
+            v[0x09u] = m->vc_mine[2] = 2u;
+    }
+    if (m->tb_done && !m->mode8)
+        return;
     ++m->tb_calls;
     m->tb_cnt = hw_counter();
     m->tb_vc[0] = v[0x05u]; m->tb_vc[1] = v[0x07u]; m->tb_vc[2] = v[0x09u];
@@ -1480,6 +1522,21 @@ void mirror_acia(uint32_t status_before)
    the first time is left for a program that polls with interrupts masked.
    With the one-byte ACIA the ESC make is often overwritten by its break
    (0x81), so in this path the break counts as ESC too. */
+/* Leaving the program (resume or reboot): the card's watchdog off before
+   anything else.  The resume entry copies ST-RAM back for a while with every
+   interrupt masked and then puts the kernel's VBR in, whose level-7 vector
+   is the BIOS's "unexpected exception": an NMI from the still-running
+   watchdog there nested in the BIOS's own error screen for ever (Techno
+   Ballroom ended, ATOS never came back). */
+void mirror_nmi_off(void)
+{
+    st_mirror_state_t *m = mstate_ptr;
+    if (!m || m->magic != ST_MIRROR_MAGIC || !m->card030)
+        return;
+    CARD030_REG(CARD030_NMI_CTL) = 0;
+    (void)CARD030_REG(CARD030_NMI_ACK);
+}
+
 void mirror_nmi(void)
 {
     st_mirror_state_t *m = mstate_ptr;

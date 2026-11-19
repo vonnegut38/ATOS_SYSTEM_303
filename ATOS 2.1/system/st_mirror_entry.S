@@ -266,6 +266,7 @@ trace_entry:
 mirror_resume:
 resume_entry:
     move.w  #0x2700,%sr
+    bsr.l   mirror_nmi_off          /* card watchdog off before the kernel's VBR */
     move.l  mresume_ptr(%pc),%a1
     tst.l   %a1
     beq     mirror_reboot
@@ -337,6 +338,7 @@ resume_entry:
     .globl  mirror_reboot
 mirror_reboot:
     move.w  #0x2700,%sr
+    bsr.l   mirror_nmi_off          /* card watchdog off (its page is mapped yet) */
     lea     zero_tc(%pc),%a0
     .long   0xf0104000              /* pmove (a0),tc: MMU off */
     .long   0xf0100800              /* pmove (a0),tt0: off */

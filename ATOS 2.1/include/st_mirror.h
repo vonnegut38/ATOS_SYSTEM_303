@@ -242,7 +242,7 @@ typedef struct st_mirror_state {
     uint8_t  asnd_state, asnd_ri, asnd_pad[2];    /* state: 0 new, 1 ready, 2 failed */
     uint32_t asnd_frames, asnd_src_rate, asnd_ch; /* the chunk being collected */
     uint32_t asnd_sent, asnd_err, asnd_late;      /* diagnostics */
-    uint32_t asnd_crc[4][256];             /* CRC-32, slicing by 4 */
+    uint32_t asnd_crc[4][256];             /* CRC-32 slicing by 4, tables byte-swapped (st_mirror.c) */
     uint32_t asnd_x2n[32];                 /* x^(2^n) mod p: CRC combine */
     uint16_t asnd_gl[256], asnd_gr[256];   /* signed 8 -> S16 LE (byte-swapped) with gain */
     uint32_t asnd_gkey, asnd_vbls;         /* gain the tables hold; VBLs in the chunk */
@@ -273,6 +273,8 @@ typedef struct st_mirror_state {
        counted here, the program's Timer A handler called like the MFP would */
     uint32_t ta_ev, ta_fired;
     uint16_t ta_cnt, ta_pad;
+    uint32_t asnd_xlen, asnd_xp;           /* CRC combine: x^(8 len) mod p for the last len */
+    uint8_t  vc_mine[3], vc_pad;           /* video counter bytes the mirror last put in vpage */
 } st_mirror_state_t;
 
 #endif
