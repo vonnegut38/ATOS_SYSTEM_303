@@ -2,7 +2,9 @@
  * 25 kHz stereo buffer (a triangle of ~440 Hz left, ~660 Hz right) and an
  * LMC1992 master volume command written through the microwire the way STE
  * programs do it (wait for the mask to rotate, then to come back).  On ATOS
- * the sound goes to the ATOS Sound coprocessor.  Any key ends it. */
+ * the sound goes to the ATOS Sound coprocessor.  Any key ends it.
+ * STESNDM.PRG (-DSTESND_MONO): 12.5 kHz mono - ATOS Sound chunks with an odd
+ * number of 16-bit frames (the last DATA piece not a multiple of 4 bytes). */
 typedef unsigned long uint32_t;
 typedef unsigned short uint16_t;
 typedef unsigned char uint8_t;
@@ -31,7 +33,11 @@ static long start(void)
     d[0x01] = 0;
     d[0x03] = (uint8_t)(a >> 16); d[0x05] = (uint8_t)(a >> 8); d[0x07] = (uint8_t)a;
     d[0x0f] = (uint8_t)(e >> 16); d[0x11] = (uint8_t)(e >> 8); d[0x13] = (uint8_t)e;
+#ifdef STESND_MONO
+    d[0x21] = 0x81;                     /* 12.5 kHz mono: 250.3 frames a VBL, chunks of odd length */
+#else
     d[0x21] = 2;                        /* 25 kHz, stereo */
+#endif
     /* LMC1992 master volume -6 dB: 10 011 101110 */
     mw[1] = 0x07ff;
     mw[0] = (uint16_t)((2u << 9) | (3u << 6) | 34u);

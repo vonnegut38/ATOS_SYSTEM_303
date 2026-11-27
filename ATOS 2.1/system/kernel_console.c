@@ -43,10 +43,13 @@ void kconsole_init(int mono,void (*clear)(void),void (*puts)(const char *),
  active=mono!=0;dirty=active;pending=0;target=0;
  {unsigned i;for(i=0;i<SESSION_COUNT;i++)term_clear(&consoles[i],0);}term_display_invalidate(&display);
 }
-const void *kconsole_cells(unsigned session){return session<SESSION_COUNT?consoles[session].cells:0;}
+/* consoles stays NULL when its allocation failed (active=0, the ROM console
+   carries the text): every direct use below checks it. */
+const void *kconsole_cells(unsigned session){return (consoles&&session<SESSION_COUNT)?consoles[session].cells:0;}
 void kconsole_set_grid(unsigned cols,unsigned rows)
 {
  unsigned i;
+ if(!consoles)return;
  if(cols<8u)cols=8u;
  if(cols>80u)cols=80u;
  if(rows<2u)rows=2u;
@@ -72,6 +75,7 @@ void kconsole_set_grid(unsigned cols,unsigned rows)
 void kconsole_seed(const char *cells,unsigned column,unsigned row)
 {
  unsigned i,s;
+ if(!consoles)return;
  if(column>=TERM_COLS)column=0;
  if(row>=TERM_ROWS)row=0;
  for(s=0;s<SESSION_COUNT;s++){
@@ -154,10 +158,11 @@ void kconsole_status_row(int row)
 {
     status_row=row;status_col=0;status_field=0;status_label_done=0;
     if(row<0)return;
+    if(!consoles){status_row=-1;return;}
     if((unsigned)row>=TERM_ROWS)status_row=-1;
     else{term_fill(&console,0,(unsigned)status_row,TERM_COLS,1,' ',0);if(target==ksessions_current())dirty=1;}
 }
-void kconsole_status_here(void){kconsole_status_row((int)console.row);}
+void kconsole_status_here(void){if(consoles)kconsole_status_row((int)console.row);}
 void kconsole_quiet(int on){quiet=(uint8_t)(on!=0);}
 /* Explicit lines that stay visible even in quiet mode (the system table). */
 void kconsole_notice_puts(const char *s){uint8_t q=quiet,b=boot_screen;quiet=boot_screen=0;kconsole_puts(s);kconsole_flush();quiet=q;boot_screen=b;}

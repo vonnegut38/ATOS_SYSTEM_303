@@ -608,6 +608,8 @@ static void asnd_flush(st_mirror_state_t *m)
         uint32_t *dst = (uint32_t *)(void *)(p + 12);
         asnd_put32(p, 1u); asnd_put32(p + 4, id); asnd_put32(p + 8, off);
         for (i = 0; i < n / 4u; ++i) dst[i] = src[i];
+        for (i = n & ~3u; i < n; ++i)            /* mono, odd frame count: 2 bytes */
+            p[12u + i] = m->asnd_pcm[off + i];
         pc = ~asnd_crc(m, 0xffffffffu, m->asnd_pcm + off, n);
         crc = off ? asnd_combine(m, crc, pc, n) : pc;
         m->asnd_pre = n; m->asnd_pre_crc = pc;
@@ -1324,6 +1326,7 @@ static void mirror_frame_body(void)
     if (m->card030) {                   /* the VBL runs: the card's watchdog waits */
         if (!m->nmi_on) {              /* first VBL: 2 frames without one -> NMI */
             CARD030_REG(CARD030_NMI_PER) = 2u;
+            CARD030_REG(CARD030_NMI_KICK) = 0;   /* the counter may be left at 1 from a last trip */
             CARD030_REG(CARD030_NMI_CTL) = 1u;
             m->nmi_on = 1u;
         }
@@ -1556,12 +1559,8 @@ void mirror_nmi(void)
             m->nmi_rx = 1;
     } else
         m->nmi_rx = 0;
-    if (m->quit_req && !m->busy) {
-        CARD030_REG(CARD030_NMI_CTL) = 0;   /* no NMIs while the question waits */
-        mirror_dialog(m);
-        CARD030_REG(CARD030_NMI_KICK) = 0;
-        CARD030_REG(CARD030_NMI_CTL) = 1u;
-    }
+    if (m->quit_req && !m->busy && !m->dlg_on)
+        mirror_dialog(m);                   /* switches the watchdog off and on itself */
     m->nmi_busy = 0;
 }
 
@@ -1647,6 +1646,17 @@ static void mirror_dialog(st_mirror_state_t *m)
     int done = 0;
 
     __asm__ __volatile__("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
+    if (m->dlg_on) {                    /* already asked (an NMI inside the question) */
+        __asm__ __volatile__("move.w %0,%%sr" :: "d"(sr) : "memory");
+        return;
+    }
+    m->dlg_on = 1u;
+    /* The question waits with every interrupt masked: the VBL stops kicking
+       the card's watchdog, whose NMI would open a second question inside this
+       one (two questions, keys eaten).  The NMI path did this itself; the VBL
+       path (mirror_post_frame) did not. */
+    if (m->card030)
+        CARD030_REG(CARD030_NMI_CTL) = 0;
     ++m->kb_dialogs;
     for (i = 0; i < 3u; ++i) {          /* mute the YM, keep its volumes */
         YM_SEL = (uint8_t)(8u + i); vol[i] = YM_SEL;
@@ -1681,6 +1691,11 @@ static void mirror_dialog(st_mirror_state_t *m)
     for (i = 0; i < 16u; ++i)
         m->spal[i] = 0xffffu;
     m->phase = m->every;
+    if (m->card030 && m->nmi_on) {      /* watchdog back, counting from the start */
+        CARD030_REG(CARD030_NMI_KICK) = 0;
+        CARD030_REG(CARD030_NMI_CTL) = 1u;
+    }
+    m->dlg_on = 0;
     __asm__ __volatile__("move.w %0,%%sr" :: "d"(sr) : "memory");
 }
 
@@ -1715,7 +1730,8 @@ static void slv_apply(st_mirror_state_t *m, int scan)
         n = m->slv_len[i];
         if (n < 2u) continue;
         if (m->slv_mask & (1u << i)) continue;     /* done */
-        if (m->slv_at[i] >= 0x800u && m->slv_at[i] + n <= top) {   /* known place: no search */
+        if (m->slv_at[i] >= 0x800u && m->slv_at[i] < top &&
+            n <= top - m->slv_at[i]) {          /* known place: no search (an @ from the file: no wrap) */
             volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)m->slv_at[i];
             for (k = 0; k < n && p[k] == f[k]; ++k) ;
             if (k == n) {

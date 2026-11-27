@@ -1727,14 +1727,16 @@ static int icons_install(const uint8_t *base,uint32_t size,uint16_t px)
     uint16_t mb=(uint16_t)(((uint32_t)px*px+7u)/8u),pb=(uint16_t)((uint32_t)px*px);
     if(h->magic!=ICONS_BLOB_MAGIC)return 0;
     if(h->count!=ICON_COLOR_COUNT||h->count>ICONS_BLOB_MAX_COUNT)return 0;
-    if(h->entries_off+(uint32_t)ICON_COLOR_COUNT*(uint32_t)sizeof(icons_blob_entry_t)>size)return 0;
-    if(h->palette_off+(uint32_t)ICON_PAL_COLORS*2u>size)return 0;
+    /* Offsets from the file: compare against what is left after them, so a
+       huge offset cannot wrap the sum past the size check. */
+    if(h->entries_off>size||(uint32_t)ICON_COLOR_COUNT*(uint32_t)sizeof(icons_blob_entry_t)>size-h->entries_off)return 0;
+    if(h->palette_off>size||(uint32_t)ICON_PAL_COLORS*2u>size-h->palette_off)return 0;
     table=(icon_color_t *)kmem_alloc((uint32_t)ICON_COLOR_COUNT*(uint32_t)sizeof(icon_color_t),4u,
                                      KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
     if(!table)return 0;
     e=(const icons_blob_entry_t *)(base+h->entries_off);
     for(i=0;i<ICON_COLOR_COUNT;i++){
-        if(e[i].mask_off+mb>size||e[i].pixels_off+pb>size){
+        if(e[i].mask_off>size||mb>size-e[i].mask_off||e[i].pixels_off>size||pb>size-e[i].pixels_off){
             (void)kmem_free(table,KMEM_OWNER_KERNEL);return 0;}
         table[i].mask=base+e[i].mask_off;table[i].pixels=base+e[i].pixels_off;
     }

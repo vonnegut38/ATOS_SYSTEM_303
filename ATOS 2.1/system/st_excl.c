@@ -122,11 +122,16 @@ static void ikbd_send(uint8_t b)
 /* ATOS030 card: read its ID register with the bus error vector pointed at a
    local exit, so a machine without the card (or Hatari without --atos030)
    just answers "no".  The kernel runs without the PMMU, at the VBR it set. */
-uint32_t card030_probe_id(void);
+/* The raw probe uses MOVEC VBR and a 32-bit address: 68020 and later only.
+   The kernel also runs on a plain 68000 ST, where MOVEC is an illegal
+   instruction (the boot ended in a kernel panic as soon as ksnd_boot()
+   looked for the card) and 0xF0000018 would alias low RAM on the 24-bit
+   bus.  card030_probe_id() below gates it on the CPU type. */
+uint32_t card030_probe_raw(void);
 __asm__(
     "    .text\n"
-    "    .globl card030_probe_id\n"
-    "card030_probe_id:\n"
+    "    .globl card030_probe_raw\n"
+    "card030_probe_raw:\n"
     "    movem.l %d2/%a2-%a3,-(%sp)\n"
     "    move.w  %sr,%d2\n"
     "    ori.w   #0x0700,%sr\n"
@@ -147,6 +152,14 @@ __asm__(
     "    move.w  %d2,%sr\n"
     "    movem.l (%sp)+,%d2/%a2-%a3\n"
     "    rts\n");
+
+uint32_t card030_probe_id(void)
+{
+    extern uint8_t kernel_cpu_type;            /* kernel_entry.S: 0 = 68000 ... 3 = 68030 */
+    if (kernel_cpu_type < 2u)
+        return 0xFFFFFFFFu;                    /* no 68030 card on a 68000/68010 */
+    return card030_probe_raw();
+}
 
 /* Back from the trip: memory and CPU are as at launch; the chips are not. */
 static int32_t st_excl_resume(void)

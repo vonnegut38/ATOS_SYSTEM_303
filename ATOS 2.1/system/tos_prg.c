@@ -2977,8 +2977,30 @@ static int32_t tos_aes_dispatch(const int16_t *contrl,const int16_t *intin,
         return 1;
     }
     case 51:                                    /* form_dial: no-op (we draw direct) */
-    case 52:                                    /* form_alert */
         return 1;
+    case 52: {                                  /* form_alert(default,"[i][text][b1|b2|b3]") */
+        /* Nothing is drawn, so nobody chose a button.  Returning 1 (the first
+           button, usually OK/Yes) silently confirmed "overwrite?"/"delete?"
+           questions.  Answer with the LAST button instead - by convention
+           Cancel/No - and show the question and the answer in the console. */
+        uint32_t s=(addrin&&addrin[0])?(uint32_t)(uintptr_t)addrin[0]:0u;
+        unsigned k,g=0,nb=1,b0=0,blen=0;
+        const char *a;
+        if(!((s>=0x800u&&s<0x00C00000u)||(s>=TOS_TPA_BASE&&s<TOS_TPA_TOP)))return 1;
+        a=(const char *)(uintptr_t)s;
+        for(k=0;k<400u&&a[k];++k)                /* third [...] = the buttons */
+            if(a[k]=='['&&++g==3u){b0=k+1u;break;}
+        if(!b0)return 1;
+        for(k=b0;k<600u&&a[k]&&a[k]!=']';++k)
+            if(a[k]=='|'){++nb;b0=k+1u;}           /* b0: start of the last button */
+        for(blen=0;blen<40u&&a[b0+blen]&&a[b0+blen]!=']'&&a[b0+blen]!='|';++blen);
+        tos_print("ALERT ");
+        for(k=0;k<160u&&a[k];++k){char c[2];c[0]=a[k];c[1]=0;tos_print(c);}
+        tos_print(" -> ");
+        for(k=0;k<blen;++k){char c[2];c[0]=a[b0+k];c[1]=0;tos_print(c);}
+        tos_print("\n");
+        return (int32_t)nb;
+    }
     case 112: {                                 /* rsrc_gaddr(type,index) -> addrout */
         uint32_t ptree=global?rd32(global+10u):0u;
         if(intin&&addrout){

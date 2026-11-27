@@ -197,7 +197,9 @@ int kvideo_colour_shifter_auto(void)
  if(mode_w!=640u||mode_h!=400u||mode_bpp!=1u)return 0;
  if(!damage_rows_ensure(mode_h))return 0;
  raw=(uint8_t *)kmem_alloc(32000u,256u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,0);
- if(!raw||(uint32_t)(uintptr_t)raw>=0x01000000UL)return 0;  /* the Shifter sees ST-RAM only */
+ if(!raw)return 0;
+ if((uint32_t)(uintptr_t)raw>=0x01000000UL){                  /* the Shifter sees ST-RAM only */
+  (void)kmem_free(raw,KMEM_OWNER_KERNEL);return 0;}
  cs_frame=(volatile uint16_t *)(void *)raw;
  cshift=1u;full=1;pending=0;damage_clear_rows();
  cs_palette();

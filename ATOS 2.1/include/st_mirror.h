@@ -275,6 +275,7 @@ typedef struct st_mirror_state {
     uint16_t ta_cnt, ta_pad;
     uint32_t asnd_xlen, asnd_xp;           /* CRC combine: x^(8 len) mod p for the last len */
     uint8_t  vc_mine[3], vc_pad;           /* video counter bytes the mirror last put in vpage */
+    uint8_t  dlg_on, dlg_pad[3];           /* "EXIT TO ATOS?" is up (VBL or NMI path) */
 } st_mirror_state_t;
 
 #endif

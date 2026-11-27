@@ -661,8 +661,10 @@ void kernel_main(const boot_handoff_t *h)
         }else{
             uint8_t *icons_blob=(uint8_t *)kmem_alloc(icons_size,16u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
             if(!icons_blob)icons_state=3;                    /* brak pamieci */
-            else if(kfat_load_path(icons_path,icons_blob,icons_size,&icons_got)!=FAT_FILE_FOUND||icons_got!=icons_size)icons_state=4;
-            else if(!kgfx_icons_load(icons_blob,icons_size)){icons_state=5;}   /* zly format */
+            else if(kfat_load_path(icons_path,icons_blob,icons_size,&icons_got)!=FAT_FILE_FOUND||icons_got!=icons_size){
+                icons_state=4;(void)kmem_free(icons_blob,KMEM_OWNER_KERNEL);}
+            else if(!kgfx_icons_load(icons_blob,icons_size)){                /* zly format */
+                icons_state=5;(void)kmem_free(icons_blob,KMEM_OWNER_KERNEL);}
             else {
                 icons_state=6;boot_loaded("ICONS.DAT");
                 /* Drugi cache: 16 px dla paska na dole (ten sam blob, osobne

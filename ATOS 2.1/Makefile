@@ -2047,6 +2047,12 @@ build/system/stesnd.o: system/stesnd.c
 build/system/STESND.PRG: build/system/stesnd.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
 	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/stesnd.elf build/system/tos_start.o build/system/stesnd.o
 	python3 tools/mk_tosprg.py build/system/stesnd.elf build/system/STESND.PRG
+build/system/stesndm.o: system/stesnd.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -DSTESND_MONO -c $< -o $@
+build/system/STESNDM.PRG: build/system/stesndm.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/stesndm.elf build/system/tos_start.o build/system/stesndm.o
+	python3 tools/mk_tosprg.py build/system/stesndm.elf build/system/STESNDM.PRG
 
 # STETEST.PRG: STE emulation check for the exclusive ST mode (docs/TRYB-ST.md)
 build/system/stetest.o: system/stetest.c
@@ -2055,3 +2061,9 @@ build/system/stetest.o: system/stetest.c
 build/system/STETEST.PRG: build/system/stetest.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
 	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/stetest.elf build/system/tos_start.o build/system/stetest.o
 	python3 tools/mk_tosprg.py build/system/stetest.elf build/system/STETEST.PRG
+
+# form_alert must not confirm silently (AES 52, tos_prg.c)
+.PHONY: check-tos-form-alert
+check-tos-form-alert:
+	python3 tests/test_tos_form_alert.py
+check: check-tos-form-alert

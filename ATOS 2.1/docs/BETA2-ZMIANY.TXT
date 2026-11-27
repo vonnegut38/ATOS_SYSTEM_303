@@ -206,3 +206,24 @@ Zmiany 2026-11-11 (wieczor)
   klatki).  Demo Dynamite czekalo w niej, az mlodszy bajt licznika bedzie
   rozny od zera - z zamaskowanymi przerwaniami, wiec bez konca; dzialalo
   tylko dopoki VBL trwal na tyle dlugo, ze promien byl juz w obrazie.
+- Start na Atari ST z 68000 (bez karty 030): jadro konczylo sie od razu
+  bledem "ILLEGAL INSTRUCTION" - szukanie karty ATOS030 (dzwiek przez SPI)
+  uzywalo rozkazu MOVEC, ktorego 68000 nie ma.  Karte sprawdza sie teraz
+  tylko na 68020 i nowszych; ST z 68000 dochodzi do pulpitu.
+- ATOS Sound w trybie gry: dzwiek DMA mono od 12,5 kHz gubil pakiety - przy
+  nieparzystej liczbie probek dwa ostatnie bajty nie trafialy do pakietu,
+  a suma kontrolna liczyla je z bufora, wiec ESP32 odrzucal calosc.  Nowy
+  program testowy STESNDM.PRG (12,5 kHz mono).
+- Tryb gry, karta ATOS030: pytanie "EXIT TO ATOS?" otwarte z VBL nie
+  wylaczalo watchdoga karty - po dwoch klatkach NMI otwieralo drugie
+  pytanie w srodku pierwszego (trzeba bylo odpowiadac dwa razy).  Pytanie
+  pojawia sie teraz raz.  Watchdog jest tez zerowany przed wlaczeniem.
+- TOS w oknie: form_alert niczego nie rysuje, a odpowiadal pierwszym
+  przyciskiem (zwykle OK/Tak) - pytania "nadpisac?"/"usunac?" przechodzily
+  bez wiedzy uzytkownika.  Odpowiada teraz ostatnim przyciskiem (zwykle
+  Anuluj/Nie), a pytanie i odpowiedz widac na konsoli.
+- Odpornosc na uszkodzone pliki: adres @ w pliku .SLV i przesuniecia w
+  ICONS.DAT nie moga juz "zawinac" sprawdzenia zakresu; bufor ICONS.DAT
+  jest zwalniany po bledzie odczytu/formatu; konsola jadra nie siega do
+  pustego wskaznika, gdy jej pamiec sie nie przydzielila; tryb kolorowy
+  Shiftera zwalnia bufor, gdy dostal pamiec poza ST-RAM.
