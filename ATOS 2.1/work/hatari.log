@@ -1,5 +1,0 @@
-INFO : Hatari v2.6.1-devel (Nov  1 2026), compiled on:  Nov  1 2026, 23:13:37
-INFO : Mounting IDE hard drive image /Users/xxx/Documents/Codex/2026-11-01/cz/work/hatari-intel/st-current/test.img
-INFO : OS clock ticks / second: 100
-INFO : IDE: Tried to send command to non-existent IDE device #1!
-3 repeats of: INFO : IDE: Tried to send command to non-existent IDE device #1!

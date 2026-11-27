@@ -26,8 +26,9 @@ commander-v10/work/
 TRASH/
 *.avi
 # Duze, odtwarzalne artefakty ATOS 2.1 (obrazy testowe, checkpointy, build)
-"ATOS 2.1"/work/
-"ATOS 2.1"/PRZEKAZANIE_DEEPSEEK/
+# (bez cudzyslowow: git ich nie interpretuje, regula nie dzialala)
+ATOS 2.1/work/
+ATOS 2.1/PRZEKAZANIE_DEEPSEEK/
 *.tar.gz
 # Instancje i kopie obrazow uzytkownika (dane, nie zrodla)
 ATOS_AKTUALNY/
