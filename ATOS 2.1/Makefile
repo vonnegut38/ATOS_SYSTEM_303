@@ -2067,3 +2067,8 @@ build/system/STETEST.PRG: build/system/stetest.o build/system/tos_start.o linker
 check-tos-form-alert:
 	python3 tests/test_tos_form_alert.py
 check: check-tos-form-alert
+
+# st_mirror_state_t is allocated by st_excl.c (sizeof) and laid out by the
+# blob (st_mirror.c): both must rebuild when the header changes.  Without it a
+# new field at the end of the state sat past a stale, smaller allocation.
+build/system/st_excl.o build/system/world.o: include/st_mirror.h include/tt_layout.h

@@ -1778,6 +1778,10 @@ static int mirror_trap(st_mirror_state_t *m, unsigned idx, uint32_t addr, uint16
             m->vpage[0x07u] = HW8(0xFF8207u);
             m->vpage[0x09u] = HW8(0xFF8209u);
         }
+    } else if (r > STE_DMA_LAST) {
+        m->dma_bad_addr = addr; m->dma_bad_ssw = ssw; ++m->dma_bad_n;
+        m->dma_bad_pc = ((uint32_t)frame[1] << 16) | frame[2];
+        return 0;                                  /* no STE register: the program's bus error */
     } else if (rd && r >= 0x22u && r <= 0x25u) {
         mirror_mw_step(m);                         /* microwire: shift on */
         ++m->mw_reads;
@@ -1795,6 +1799,7 @@ static int mirror_trap(st_mirror_state_t *m, unsigned idx, uint32_t addr, uint16
     pflusha();
     frame[0] |= 0x8000u;                           /* T1: trace after this instruction */
     m->trap_pend = (uint8_t)(idx + 1u);
+    m->trap_reg = (uint8_t)r;
     return 1;                                      /* DF stays set: the cycle is rerun */
 }
 int mirror_trace(uint16_t *frame)
@@ -1804,9 +1809,41 @@ int mirror_trace(uint16_t *frame)
         return 0;
     m->lc[m->lc_slot[m->trap_pend - 1u]] = 0u;     /* invalid again */
     pflusha();
+    if (m->trap_pend == 2u) {                      /* DMA page: void bytes read 0xFF again */
+        unsigned r, e = m->trap_reg + 8u;          /* an access touches at most 8 bytes (MOVEP.L) */
+        for (r = m->trap_reg; r < e && r <= STE_DMA_LAST; ++r)
+            if (ste_dma_void(r)) m->dpage[r] = 0xffu;
+    }
     m->trap_pend = 0;
     frame[0] &= (uint16_t)~0xc000u;
     return 1;
+}
+
+/* Compatibility log: one entry per distinct (address, PC).  The trapped
+   STE pages fault on purpose and are counted separately (dma_rd/dma_wr). */
+static void be_log(st_mirror_state_t *m, uint32_t addr, uint32_t pc, uint16_t ssw)
+{
+    unsigned i;
+    uint32_t pg = addr & 0x00ffff00u;
+    if (m->trap_on && (pg == STE_PAGE_VIDEO || pg == STE_PAGE_DMA))
+        return;
+    if (m->log_magic != ST_LOG_MAGIC) {
+        for (i = 0; i < ST_LOG_BE; ++i) m->be_log[i].n = 0;
+        m->log_be_lost = 0;
+        m->log_magic = ST_LOG_MAGIC;
+    }
+    for (i = 0; i < ST_LOG_BE; ++i) {
+        st_be_log_t *e = &m->be_log[i];
+        if (e->n && e->addr == addr && e->pc == pc) {
+            if (e->n != 0xffffu) ++e->n;
+            return;
+        }
+        if (!e->n) {
+            e->addr = addr; e->pc = pc; e->ssw = ssw; e->n = 1u;
+            return;
+        }
+    }
+    ++m->log_be_lost;
 }
 
 int mirror_buserr(uint32_t *regs, uint16_t *frame)
@@ -1827,10 +1864,25 @@ int mirror_buserr(uint32_t *regs, uint16_t *frame)
     ssw = frame[5];
     addr = ((uint32_t)frame[8] << 16) | frame[9];
     m->be_ssw = ssw; m->be_addr = addr; m->be_pc = pc;
+    be_log(m, addr, pc, ssw);
+    if (m->trap_on && m->trap_pend && (ssw & 0x0100u) &&
+        ((addr & 0x00ffff00u) == STE_PAGE_DMA || (addr & 0x00ffff00u) == STE_PAGE_VIDEO) &&
+        m->lc[m->lc_slot[m->trap_pend - 1u]] == 0u) {
+        /* A trap is "pending" but its page is unmapped again: the trace after
+           the trapped instruction never came (the instruction raised another
+           exception, or its handler left without RTE).  Start over instead of
+           sending every later access to the program as a bus error. */
+        m->trap_pend = 0;
+        ++m->trap_lost; m->trap_lost_pc = pc;
+    }
     if (m->trap_on && (ssw & 0x0100u) && !m->trap_pend && m->lc[m->lc_slot[(addr & 0x00ffff00u) == STE_PAGE_DMA ? 1u : 0u]] == 0u) {
         uint32_t pg = addr & 0x00ffff00u;
         if (pg == STE_PAGE_VIDEO) return mirror_trap(m, 0u, addr, ssw, frame);
-        if (pg == STE_PAGE_DMA) return mirror_trap(m, 1u, addr, ssw, frame);
+        if (pg == STE_PAGE_DMA) {
+            uint16_t *c = (ssw & 0x0040u) ? &m->dma_rd[addr & 0xffu] : &m->dma_wr[addr & 0xffu];
+            if (*c != 0xffffu) ++*c;
+            return mirror_trap(m, 1u, addr, ssw, frame);
+        }
     }
     /* DF = 1 (data fault), RW = 1 (read) */
     if (!(ssw & 0x0100u) || !(ssw & 0x0040u))

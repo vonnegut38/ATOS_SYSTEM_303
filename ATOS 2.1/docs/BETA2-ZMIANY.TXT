@@ -234,3 +234,14 @@ Zmiany 2026-11-11 (wieczor)
   jak na STE: kopia obrazu TOS, dalej zera (wczesniej pusta magistrala -
   bus error).  Pierwszy krok do srodowiska "jak STE" zamiast poprawek pod
   programy (docs/SRODOWISKO-TOS-STE-ANALIZA.md).
+- Tryb gry STE: strona rejestrow dzwieku DMA (0xFF8900) zachowuje sie jak w
+  STE - puste bajty czytaja sie jako 0xFF, a adresy od 0xFF8940 daja bus
+  error.  Dotad zwykly RAM oddawal to, co zapisano: EmuTOS przy starcie
+  bral to za dzwiek Falcona (crossbar), wylaczal mikroprzewod STE i tak
+  opisywal sprzet programom (Jungle szedl sciezka Falcona).
+- Tryb gry: dziennik zgodnosci w lustrze (bledy magistrali, dostepy do
+  rejestrow DMA, dostepy spoza STE) i porownywarka z wzorcowym STE
+  (tools/compat).  Pulapka strony rejestrow odtwarza sie, gdy slad po
+  instrukcji zginie (wczesniej kazdy kolejny dostep stawal sie bledem).
+- Kompilacja: st_excl.c i world.c przebudowuja sie po zmianie
+  include/st_mirror.h (wczesniej stary rozmiar struktury stanu).

@@ -429,6 +429,9 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                 shp[i] = 0;
             for (i = 0x200u; i < 0x300u; ++i)
                 shp[i] = 0xffu;                 /* joypads: nothing pressed */
+            for (i = 0; i <= STE_DMA_LAST; ++i)
+                if (ste_dma_void(i))
+                    shp[0x100u + i] = 0xffu;    /* DMA sound: void STE bytes read 0xFF */
             shp[0x01] = hw[0x01]; shp[0x03] = hw[0x03]; shp[0x0a] = hw[0x0a]; shp[0x60] = hw[0x60];
             for (i = 0x40u; i < 0x60u; ++i)
                 shp[i] = hw[i];

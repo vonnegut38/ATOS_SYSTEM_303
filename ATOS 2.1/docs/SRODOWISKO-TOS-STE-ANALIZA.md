@@ -138,3 +138,32 @@ etap 1b, po dodaniu cienia do modelu karty w Hatari.
 Regresja: test dymny 46/46 (z FASTER i ESC ESC), SOUNDOFF przez SPI 115/0.
 Dalej: etap 2 (dziennik dostępów w blobie + porównywarka) zamiast zgadywania
 przyczyn Jungle i Utopos.
+
+## 8. Etap 2 — dziennik i porównywarka (27.11.2026)
+
+Narzędzie: `tools/compat` (wzorzec Hatari STE 68030 + EmuTOS ROM vs ATOS).
+Dziennik w blobie: błędy magistrali (adres, PC, SSW, licznik), dostępy do
+rejestrów 0xFF89xx (odczyty/zapisy na bajt), dostępy poza rejestrami STE,
+odtworzone pułapki (ślad po instrukcji, który nie przyszedł).
+
+Pierwsze ogólne znalezisko: **strona DMA była zwykłym RAM-em**. EmuTOS przy
+starcie wykrywa dźwięk Falcona odczytem 0xFF8943 (`gpx_data_port`) — RAM go
+„miał”, więc EmuTOS ustawiał `has_falcon_dmasound`, wyłączał mikroprzewód i
+zgłaszał programom Falcona. Teraz strona zachowuje się jak w STE (puste bajty
+0xFF, od 0x40 bus error) — EmuTOS widzi STE, Jungle nie dotyka już rejestrów
+Falcona (0xFF8930-39).
+
+Drugie: przy zmianie struktury stanu `st_excl.o` nie przebudowywał się
+(brak zależności w Makefile) — nowe pola leżały poza alokacją. Naprawione.
+
+Jungle nadal kończy się skokiem pod 0: procedura ustawiająca dźwięk wykonuje
+się drugi raz, już w trybie użytkownika, i jej `rts` zdejmuje 0 ze stosu.
+Na STE dostęp do rejestrów i do 0-0x7FF w trybie użytkownika daje bus error
+(GLUE); w ATOS drzewo PMMU tego nie wymusza. **Następny krok (ogólny):**
+osobne drzewo dla trybu użytkownika (TC.SRE, CRP/SRP) z rejestrami I/O i
+dolnymi 2 KB jako nieważnymi — błąd magistrali w trybie użytkownika jak na ST.
+
+Stan 7 dem: Boing, Techno, Dynamite OK (obraz w ruchu, dźwięk); Utopos i
+SUNNY grają dźwięk, ale obraz stoi (rastry / adres ekranu — do zbadania
+dziennikiem); Jungle jak wyżej; Electro — bus error na zapisie do ROM, na
+wzorcu też nie startuje.

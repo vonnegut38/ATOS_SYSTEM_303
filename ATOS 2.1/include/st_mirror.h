@@ -78,6 +78,29 @@
 #define ST_ASND_VBLS         3u            /* VBLs per chunk */
 #define ST_SLV_BYTES         16u           /* bytes per pattern */
 /* Facts of the last exclusive run, for a learned SLV (kernel side) */
+/* Compatibility log (docs/SRODOWISKO-TOS-STE-ANALIZA.md, stage 2): what a
+   program did that the environment does not do like an STE.  Read by the
+   host harness (work/compat.py) through params+8 -> state. */
+#define ST_LOG_MAGIC  0x414c4f47u          /* 'ALOG' */
+
+/* STE DMA sound page (0xFF8900) as the STE decodes it (Hatari ioMemTabSTE,
+   measured on hardware): the even halves of the address registers and
+   0x14-0x1F, 0x26-0x3F are "void" - writes are ignored, reads give 0xFF;
+   0x40 and up is a bus error.  A RAM page that returned what was written
+   made programs probing for a Falcon (0xFF8930-0xFF8943: crossbar, codec)
+   take their Falcon path: Jungle jumped to 0. */
+#define STE_DMA_LAST  0x3fu
+static inline int ste_dma_void(unsigned r)
+{
+    return (r >= 0x02u && r <= 0x12u && !(r & 1u)) || (r >= 0x14u && r <= 0x1fu) ||
+           (r >= 0x26u && r <= STE_DMA_LAST);
+}
+#define ST_LOG_BE     16u
+typedef struct {
+    uint32_t addr, pc;                     /* fault address, PC of the access */
+    uint16_t ssw, n;                       /* special status word, times seen */
+} st_be_log_t;
+
 typedef struct {
     uint32_t valid, ste, frames, dma_vbls, mw_reads, dma_traps, asnd_sent, slv_hits, quit;
     uint32_t every_last, every_up, cacr;   /* mirror pace at the end, slowdowns, CACR used */
@@ -276,6 +299,15 @@ typedef struct st_mirror_state {
     uint32_t asnd_xlen, asnd_xp;           /* CRC combine: x^(8 len) mod p for the last len */
     uint8_t  vc_mine[3], vc_pad;           /* video counter bytes the mirror last put in vpage */
     uint8_t  dlg_on, dlg_pad[3];           /* "EXIT TO ATOS?" is up (VBL or NMI path) */
+    uint32_t log_magic;                    /* ST_LOG_MAGIC once the log below is valid */
+    uint32_t log_be_lost;                  /* distinct faults past ST_LOG_BE */
+    st_be_log_t be_log[ST_LOG_BE];         /* bus errors: distinct (address, PC) */
+    uint16_t dma_rd[256], dma_wr[256];     /* trapped 0xFF89xx accesses per register byte */
+    uint32_t dma_bad_addr, dma_bad_pc, dma_bad_n;   /* last access past the STE registers (bus error) */
+    uint16_t dma_bad_ssw, dma_bad_pad;
+    uint32_t trap_lost;                    /* trapped-page traces that never came (recovered) */
+    uint32_t trap_lost_pc;                 /* PC of the access that found one */
+    uint8_t  trap_reg, trap_reg_pad[3];    /* register byte of the trapped access (DMA page) */
 } st_mirror_state_t;
 
 #endif
