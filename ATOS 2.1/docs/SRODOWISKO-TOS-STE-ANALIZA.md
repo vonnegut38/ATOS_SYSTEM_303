@@ -117,3 +117,24 @@ DeepSeeka bez pisania własnego AES.
    SOUNDOFF, FASTER, test dymny.
 2. Etap 2 → zestaw ≥ 20 darmowych programów STE z wynikiem porównania;
    każdy kolejny brak środowiska wchodzi jako ogólna funkcja + wiersz testu.
+
+## 7. Wynik etapu 1a (27.11.2026)
+
+Zrobione: zmienne i stosy RAM-TOS w dolnym ST-RAM (BSS 0x2140-0xFF34,
+`ASSERT` w `emutos.ld` pilnuje granicy 64 KB), kopia obrazu TOS do odczytu
+pod 0xE00000-0xE3FFFF, zera do 0xEFFFFF. Kod RAM-TOS nadal w TT-RAM: w trybie
+STE pobieranie instrukcji z bloku 0x00 omija drzewo PMMU (TT0, strony 256 B),
+więc kod pod 0xE00000 wymaga cienia SDRAM karty ATOS030 (okno `tos_win`) —
+etap 1b, po dodaniu cienia do modelu karty w Hatari.
+
+| Program | Przed | Po 1a | Wniosek |
+|---|---|---|---|
+| SUNNY | dźwięk stoi (4 pakiety) | dźwięk płynie (1042 pakiety), obraz czarny | obraz = rastry (granica lustra) |
+| Utopos | niebieskie śmieci | widać ekran startowy EmuTOS, dźwięk gra | lustro nie śledzi ekranu programu — do diagnozy (etap 2) |
+| Jungle | skok pod 0 | skok pod 0 w trybie użytkownika, przy rejestrach DMA (A0=$FFFF8910); A1 już w ST-RAM | inna przyczyna — kandydat etapu 3 (licznik DMA) |
+| Electro | bus error 0xE7B388 | to **zapis** do obszaru ROM (SSW RW=0) | na czystym STE też się nie uruchamia — poza zakresem |
+| Boing, Techno, Dynamite | działają | bez zmian | — |
+
+Regresja: test dymny 46/46 (z FASTER i ESC ESC), SOUNDOFF przez SPI 115/0.
+Dalej: etap 2 (dziennik dostępów w blobie + porównywarka) zamiast zgadywania
+przyczyn Jungle i Utopos.

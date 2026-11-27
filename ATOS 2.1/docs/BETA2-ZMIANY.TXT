@@ -227,3 +227,10 @@ Zmiany 2026-11-11 (wieczor)
   jest zwalniany po bledzie odczytu/formatu; konsola jadra nie siega do
   pustego wskaznika, gdy jej pamiec sie nie przydzielila; tryb kolorowy
   Shiftera zwalnia bufor, gdy dostal pamiec poza ST-RAM.
+- Tryb gry: zmienne i stosy RAM-TOS leza teraz w dolnym ST-RAM (do 64 KB),
+  jak w TOS z ROM-u - wczesniej byly w TT-RAM pod 0x038xxxxx, czyli pod
+  adresami, ktorych zaden program ST/STE sie nie spodziewa (stos
+  superwizora, zmienne TOS).  Obszar ROM STE 0xE00000-0xEFFFFF czyta sie
+  jak na STE: kopia obrazu TOS, dalej zera (wczesniej pusta magistrala -
+  bus error).  Pierwszy krok do srodowiska "jak STE" zamiast poprawek pod
+  programy (docs/SRODOWISKO-TOS-STE-ANALIZA.md).

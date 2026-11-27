@@ -77,8 +77,13 @@ REGION_ALIAS("REGION_RAM", stram)
 
 /* Regions used by EmuTOS sections */
 #ifdef ATOS_EXCL
+/* Code in TT-RAM, variables and stacks in low ST-RAM below 64 KB, where a
+   ROM TOS keeps them: an SSP or TOS variables at 0x038xxxxx are addresses no
+   ST/STE program expects (24-bit arithmetic, flags in the top byte).  The
+   TPA still starts at 64 KB (bios/biosmem.c); the link fails if the BSS
+   grows past it (ASSERT below). */
 REGION_ALIAS("REGION_READ_ONLY", excltt)
-REGION_ALIAS("REGION_READ_WRITE", excltt)
+REGION_ALIAS("REGION_READ_WRITE", stram)
 #elif defined(MACHINE_ATOS_THREAD)
 /* The world is an ATOS thread: code and variables in TT-RAM, the fixed
    absolute parts (sysvars, .low_stram, __end_os_stram) in low ST-RAM. */
@@ -189,6 +194,9 @@ SECTIONS
     .laststram : ALIGN(4)
     {
         __end_os_stram = .;
+#ifdef ATOS_EXCL
+        ASSERT(ABSOLUTE(__end_os_stram) <= 0x10000, "error: ATOS_EXCL RAM-TOS variables past 64 KB (TPA start)");
+#endif
     } >stram
 
 #if CONF_WITH_STATIC_ALT_RAM

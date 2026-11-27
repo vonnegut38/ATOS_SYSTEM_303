@@ -438,9 +438,20 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         } else if (ste)
             ste = 0, m->ste = 0;
         uint8_t *zp = (uint8_t *)track(kmem_alloc(0x8000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
+        /* STE ROM area 0xE00000: a read-only copy of the TOS image, as a
+           program reading "the ROM" (font, header, tables) finds on an STE;
+           the rest of 0xE00000-0xEFFFFF reads as zeros.  It passed through to
+           the empty bus before (Electro: bus error at 0xE7B388).  32 KB
+           aligned: one level-B descriptor per 32 KB. */
+        uint8_t *rom = (uint8_t *)track(kmem_alloc(0x40000u, 0x8000u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)g_tt.params;
         extern volatile uint32_t g_world_tt_bytes;
         uint32_t tt_blocks = g_world_tt_bytes >> 24;
+        if (rom && (uint32_t)(uintptr_t)rom >= 0x01000000u) {
+            for (i = 0; i < 0x40000u; ++i)
+                rom[i] = i < size ? img[i] : 0u;
+        } else
+            rom = 0;
         if (la && lb && lc && zp && (uint32_t)(uintptr_t)zp >= 0x01000000u &&
             (uint32_t)(uintptr_t)lc >= 0x01000000u) {
             for (i = 0; i < 0x8000u; ++i)
@@ -463,6 +474,10 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                 uint32_t a = i << 15;
                 if (a >= 0x00fc0000u && a < 0x00ff0000u)
                     lb[i] = (uint32_t)(uintptr_t)zp | 0x45u;   /* zeros, read-only, CI */
+                else if (a >= 0x00e00000u && a < 0x00e40000u && rom)
+                    lb[i] = ((uint32_t)(uintptr_t)rom + (a - 0x00e00000u)) | 0x05u;  /* TOS image, read-only */
+                else if (a >= 0x00e00000u && a < 0x00f00000u)
+                    lb[i] = (uint32_t)(uintptr_t)zp | 0x45u;   /* rest of the ROM area: zeros */
                 else if (a >= 0x00c00000u)
                     lb[i] = a | 0x41u;                         /* card, ROM, I/O: CI */
                 else
