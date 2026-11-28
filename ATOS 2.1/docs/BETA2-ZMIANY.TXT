@@ -253,4 +253,9 @@ Zmiany 2026-11-11 (wieczor)
   program pochodzi).  Programy otwieraja swoje pliki jako "\PLIK" (Jungle:
   "\azed.prg") - wczesniej szukaly ich w korzeniu C: i nie znajdowaly.
   Dgetpath i ".." zgadzaja sie z tym korzeniem.
+- Tryb gry: lustro (emulacja STE, obraz na karcie, dzwiek) to osobny plik
+  \SYSTEM\STMIRROR.BIN, wczytywany dopiero przy starcie gry.  KERNEL.SYS
+  mniejszy o ok. 18 KB; lustro mozna aktualizowac bez jadra.  Naglowek ma
+  numer interfejsu (ABI) i rozmiar stanu - inna wersja nie wystartuje, a
+  przy braku pliku program uruchamia sie w oknie.
 

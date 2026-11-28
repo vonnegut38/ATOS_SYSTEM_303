@@ -56,6 +56,16 @@
 #define ST_MIRROR_OFF_TIMERC 44u          /* MFP Timer C (vector 0x114), STE: microwire shift */
 #define ST_MIRROR_OFF_TRACE  48u          /* trace (vector 9): re-arm a trapped STE page */
 #define ST_MIRROR_OFF_NMI    52u          /* level 7 (vector 31): ATOS030 card watchdog */
+/* The mirror is a file, \SYSTEM\STMIRROR.BIN, loaded only when a program
+   starts in the exclusive mode.  ABI: the entry offsets above and the
+   kernel-visible part of st_mirror_state_t; bump it when either changes.
+   New state fields appended at the end need no bump: the kernel allocates
+   the state size the mirror reports. */
+#define ST_MIRROR_ABI        1u
+#define ST_MIRROR_OFF_ABI    56u          /* .long ST_MIRROR_ABI */
+#define ST_MIRROR_OFF_SSIZE  60u          /* .long sizeof(st_mirror_state_t) of the mirror */
+#define ST_MIRROR_HDR_BYTES  64u
+#define ST_MIRROR_FILE       "\\SYSTEM\\STMIRROR.BIN"
 /* ATOS030 card registers (doc/KARTA-030-ATOS-ZGODNOSC.md; the card project's
    KAMIENIE_MILOWE.md): byte registers on a 4-byte stride, supervisor data */
 #define CARD030_BASE        0xF0000000u

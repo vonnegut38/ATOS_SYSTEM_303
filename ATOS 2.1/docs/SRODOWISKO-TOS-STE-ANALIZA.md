@@ -190,3 +190,19 @@ Wynik: Jungle wczytuje grę (AZED.PRG), gra dźwięk, bez paniki; zatrzymuje si�
 jednak na ekranie z napisami/menu, którego wzorzec nie pokazuje — do zbadania.
 Pozostałe dema bez zmian; smoke 46/46.
 
+## 10. Podsystem ST/STE jako osobne pliki (28.11.2026)
+
+Cel: tryb gry nie jest częścią jądra — ładuje się tylko, gdy startuje
+program ST/STE, i można go aktualizować bez przebudowy `KERNEL.SYS`.
+
+Krok 1 (zrobiony): lustro to `\SYSTEM\STMIRROR.BIN` (wcześniej `.incbin` w
+jądrze). Nagłówek +56: `ST_MIRROR_ABI`, +60: rozmiar `st_mirror_state_t`
+z kompilacji lustra — jądro przydziela tyle, więc nowe pola dopisane na końcu
+stanu nie wymagają nowego jądra. Zmiana offsetów wejść albo pól, których
+dotyka jądro = podbicie ABI; niezgodny plik → błąd (-66), brak pliku → -33
+(automatyczny wybór wraca do okna).
+
+Krok 2 (następny): przygotowanie trybu (`st_excl.c`) do modułu, z tabelą
+funkcji jądra (pamięć, pliki, tryb karty, dźwięk) — w jądrze zostaje
+wykrycie programu, wczytanie modułu i obsługa błędu.
+

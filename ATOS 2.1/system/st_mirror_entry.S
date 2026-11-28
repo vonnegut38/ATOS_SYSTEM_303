@@ -28,6 +28,8 @@ mparams_ptr:
     bra.w   timerc_entry            /* +44 STE: microwire shift (MFP vector 0x114) */
     bra.w   trace_entry             /* +48 STE: re-arm a trapped register page (vector 9) */
     bra.w   nmi_entry               /* +52 ATOS030 card: watchdog NMI (vector 31) */
+    .long   mirror_abi              /* +56 ST_MIRROR_ABI (set in st_mirror.c) */
+    .long   mirror_state_bytes      /* +60 sizeof(st_mirror_state_t) (st_mirror.c) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,

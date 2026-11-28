@@ -1846,6 +1846,16 @@ static void be_log(st_mirror_state_t *m, uint32_t addr, uint32_t pc, uint16_t ss
     ++m->log_be_lost;
 }
 
+/* Header values for the loader (st_mirror_entry.S +56/+60): absolute
+   symbols from the C side, so the size always matches this build. */
+void mirror_hdr_values(void);
+void mirror_hdr_values(void)
+{
+    __asm__ __volatile__(".globl mirror_abi\n\t.set mirror_abi, %c0\n\t"
+                         ".globl mirror_state_bytes\n\t.set mirror_state_bytes, %c1"
+                         :: "i"(ST_MIRROR_ABI), "i"(sizeof(st_mirror_state_t)));
+}
+
 int mirror_buserr(uint32_t *regs, uint16_t *frame)
 {
     st_mirror_state_t *m = mstate_ptr;

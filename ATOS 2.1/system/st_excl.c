@@ -19,13 +19,13 @@
 #include "vofa_et4000.h"
 #include "tt_layout.h"
 
-extern const uint8_t st_mirror_blob_start[], st_mirror_blob_end[];
 extern int kvideo_program_mode_format(uint16_t width, uint16_t height, uint8_t bpp);
 extern uint8_t kvideo_dac_value6(uint8_t v);
 
 uint32_t kernel_st_ram_bytes;
 volatile uint32_t kdbg_excl_stage, kdbg_excl_err;
 volatile uint32_t kdbg_excl_blob, kdbg_excl_state, kdbg_excl_vbr;
+volatile uint32_t kdbg_excl_mirror_abi;     /* ABI of the last STMIRROR.BIN read */
 
 /* everything allocated for one trip, freed when ATOS comes back */
 static void *excl_allocs[24];
@@ -282,9 +282,25 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
         !((beg >= 0x800u && beg <= 0x10000u) || (beg >= g_tt.win_base && beg < g_tt.altram_hi)))
         return fail(4u, -66);
 
-    blob_size = (uint32_t)(st_mirror_blob_end - st_mirror_blob_start);
+    /* the mirror: a separate file, loaded only now (include/st_mirror.h) */
+    blob_size = 0;
+    if (kfat_stat_path(ST_MIRROR_FILE, &blob_size, &attr) != FAT_FILE_FOUND ||
+        blob_size < ST_MIRROR_HDR_BYTES || blob_size > 0x40000u)
+        return fail(6u, -33);
     blob = (uint8_t *)tt_alloc(blob_size + 16u);
-    m = (st_mirror_state_t *)tt_alloc(sizeof(*m));
+    if (!blob)
+        return fail(5u, -39);
+    if (kfat_load_path(ST_MIRROR_FILE, blob, blob_size, &got) != FAT_FILE_FOUND || got != blob_size)
+        return fail(6u, -11);
+    {
+        uint32_t ssize = *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_SSIZE);
+        kdbg_excl_mirror_abi = *(uint32_t *)(void *)(blob + ST_MIRROR_OFF_ABI);
+        if (*(uint32_t *)(void *)(blob + ST_MIRROR_OFF_MAGIC) != ST_MIRROR_MAGIC ||
+            kdbg_excl_mirror_abi != ST_MIRROR_ABI ||
+            ssize < sizeof(*m) || ssize > 0x100000u)
+            return fail(6u, -66);               /* another kernel's mirror */
+        m = (st_mirror_state_t *)tt_alloc(ssize);
+    }
     vbr = (uint32_t *)tt_alloc(1024u + 256u * 6u + 16u);
     {
         uint8_t *stk = (uint8_t *)tt_alloc(ST_MIRROR_STACK + 16u);
@@ -292,10 +308,6 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
             return fail(5u, -39);
         mstack_top = ((uint32_t)(uintptr_t)stk + ST_MIRROR_STACK) & ~15u;
     }
-    for (i = 0; i < blob_size; ++i)
-        blob[i] = st_mirror_blob_start[i];
-    if (*(uint32_t *)(void *)(blob + ST_MIRROR_OFF_MAGIC) != ST_MIRROR_MAGIC)
-        return fail(6u, -66);
 
     /* mirror state */
     m->card = (volatile uint8_t *)(uintptr_t)VOFA_MEM;
