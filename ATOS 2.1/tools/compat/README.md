@@ -14,3 +14,10 @@
    (przeliczyć `work/offs.py` po zmianie struktury).
 
 Skrypty zakładają ścieżki z `work/` (watcher na Macu) — to narzędzie robocze.
+4. `resume_test.py` (Mac): podróż w obie strony — program w trybie gry i powrót
+   na pulpit ATOS bez resetu.  `.resexit` w `work/`: `exittest/EXIT.PRG`
+   (sam Pterm0, `TOS.CFG` FULLSCREEN=1) kończy się sam, RAM-TOS wraca przez
+   migawkę.  Bez `.resexit`: TECHNO + ESC ESC, Y (wstrzykiwanie klawiszy przez
+   `hatari-event` nie otwiera dialogu - do poprawy).  `.resold`: bez
+   podmiany jądra i `\SYSTEM` (zainstalowana wersja).
+

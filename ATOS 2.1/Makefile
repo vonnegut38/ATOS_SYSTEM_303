@@ -181,8 +181,11 @@ build/system/st_mirror_entry.o: system/st_mirror_entry.S
 build/system/st_mirror_c.o: system/st_mirror.c include/st_mirror.h
 	@mkdir -p $(@D)
 	$(CC) $(MIRROR_CFLAGS) -c $< -o $@
-build/system/st_mirror.bin: build/system/st_mirror_entry.o build/system/st_mirror_c.o linker/st_mirror.ld
-	$(CC) -m68020 -nostdlib -nostartfiles -Wl,-T,linker/st_mirror.ld -o build/system/st_mirror.elf build/system/st_mirror_entry.o build/system/st_mirror_c.o
+build/system/st_setup_c.o: system/st_setup.c include/st_mirror.h include/st_kops.h include/tt_layout.h include/vofa_et4000.h
+	@mkdir -p $(@D)
+	$(CC) $(MIRROR_CFLAGS) -c $< -o $@
+build/system/st_mirror.bin: build/system/st_mirror_entry.o build/system/st_mirror_c.o build/system/st_setup_c.o linker/st_mirror.ld
+	$(CC) -m68020 -nostdlib -nostartfiles -Wl,-T,linker/st_mirror.ld -o build/system/st_mirror.elf build/system/st_mirror_entry.o build/system/st_mirror_c.o build/system/st_setup_c.o -lgcc
 	$(OBJCOPY) -O binary build/system/st_mirror.elf $@
 # the mirror is a file of its own, \SYSTEM\STMIRROR.BIN (not linked into KERNEL.SYS)
 build/system/STMIRROR.BIN: build/system/st_mirror.bin
@@ -2072,4 +2075,4 @@ check: check-tos-form-alert
 # st_mirror_state_t is allocated by st_excl.c (sizeof) and laid out by the
 # blob (st_mirror.c): both must rebuild when the header changes.  Without it a
 # new field at the end of the state sat past a stale, smaller allocation.
-build/system/st_excl.o build/system/world.o: include/st_mirror.h include/tt_layout.h
+build/system/st_excl.o build/system/world.o: include/st_mirror.h include/tt_layout.h include/st_kops.h

@@ -202,7 +202,16 @@ stanu nie wymagają nowego jądra. Zmiana offsetów wejść albo pól, których
 dotyka jądro = podbicie ABI; niezgodny plik → błąd (-66), brak pliku → -33
 (automatyczny wybór wraca do okna).
 
-Krok 2 (następny): przygotowanie trybu (`st_excl.c`) do modułu, z tabelą
-funkcji jądra (pamięć, pliki, tryb karty, dźwięk) — w jądrze zostaje
-wykrycie programu, wczytanie modułu i obsługa błędu.
+Krok 2 (zrobiony, ABI 2): przygotowanie trybu (`system/st_setup.c`) jest
+w module razem z lustrem; wejście `+64` (`st_setup`). Jądro (`st_excl.c`)
+wczytuje plik do TT-RAM, sprawdza znacznik i ABI, czyści cache i wywołuje
+moduł z tabelą `st_kops_t` (`include/st_kops.h`: pamięć, pliki, tryb karty,
+paleta, okna, przerwania, dźwięk, sonda karty, `g_tt`, łatki SLV, wyniki
+ostatniego uruchomienia, zmienne diagnostyczne). Nowe pozycje tabeli tylko na
+końcu (moduł czyta `size`). W jądrze zostały: loader, sonda ATOS030, łatki
+SLV (`world.c`) i `g_excl_learned`. Moduł kompilowany `-mpcrel`, linkowany
+od 0 — sprawdzone: jedyne relokacje bezwzględne to dwie stałe nagłówka.
+Rozmiary: `KERNEL.SYS` 296 476 B (z 319 528), `STMIRROR.BIN` 23 740 B.
+Testy: Boing/Techno/Jungle bez zmian, powrót do ATOS bez resetu (program
+kończący się sam, `tools/compat/resume_test.py`), brak pliku → okno.
 

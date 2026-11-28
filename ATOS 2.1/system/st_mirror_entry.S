@@ -30,6 +30,7 @@ mparams_ptr:
     bra.w   nmi_entry               /* +52 ATOS030 card: watchdog NMI (vector 31) */
     .long   mirror_abi              /* +56 ST_MIRROR_ABI (set in st_mirror.c) */
     .long   mirror_state_bytes      /* +60 sizeof(st_mirror_state_t) (st_mirror.c) */
+    bra.w   st_setup                /* +64 setup (system/st_setup.c, st_kops.h) */
 
 /*
  * launch(src, dst, bytes, entry, vbr): mask interrupts, install the VBR table,

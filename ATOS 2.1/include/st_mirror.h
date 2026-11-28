@@ -61,10 +61,11 @@
    kernel-visible part of st_mirror_state_t; bump it when either changes.
    New state fields appended at the end need no bump: the kernel allocates
    the state size the mirror reports. */
-#define ST_MIRROR_ABI        1u
+#define ST_MIRROR_ABI        2u           /* 2: setup in the module, kernel table st_kops_t */
 #define ST_MIRROR_OFF_ABI    56u          /* .long ST_MIRROR_ABI */
 #define ST_MIRROR_OFF_SSIZE  60u          /* .long sizeof(st_mirror_state_t) of the mirror */
-#define ST_MIRROR_HDR_BYTES  64u
+#define ST_MIRROR_OFF_SETUP  64u          /* bra.w st_setup (include/st_kops.h) */
+#define ST_MIRROR_HDR_BYTES  68u
 #define ST_MIRROR_FILE       "\\SYSTEM\\STMIRROR.BIN"
 /* ATOS030 card registers (doc/KARTA-030-ATOS-ZGODNOSC.md; the card project's
    KAMIENIE_MILOWE.md): byte registers on a 4-byte stride, supervisor data */

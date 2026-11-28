@@ -258,4 +258,9 @@ Zmiany 2026-11-11 (wieczor)
   mniejszy o ok. 18 KB; lustro mozna aktualizowac bez jadra.  Naglowek ma
   numer interfejsu (ABI) i rozmiar stanu - inna wersja nie wystartuje, a
   przy braku pliku program uruchamia sie w oknie.
+- Tryb gry: caly podsystem ST/STE w jednym pliku \SYSTEM\STMIRROR.BIN
+  (przygotowanie trybu, tablice PMMU, migawka i powrot do ATOS + lustro).
+  Jadro daje mu tylko tablice swoich funkcji z numerem wersji (st_kops.h);
+  KERNEL.SYS 296 KB (bylo 320 KB).  Jadro i STMIRROR.BIN musza miec ten
+  sam numer interfejsu (teraz 2).
 
