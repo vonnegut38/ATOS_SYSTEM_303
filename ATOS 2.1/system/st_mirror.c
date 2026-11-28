@@ -1865,6 +1865,12 @@ int mirror_buserr(uint32_t *regs, uint16_t *frame)
     addr = ((uint32_t)frame[8] << 16) | frame[9];
     m->be_ssw = ssw; m->be_addr = addr; m->be_pc = pc;
     be_log(m, addr, pc, ssw);
+    if (m->user_prot && !(ssw & 0x0004u)) {
+        /* user mode (FC 1/2): the user tree's protected pages - the program
+           gets the bus error an ST gives it (never an STE register trap) */
+        ++m->user_be_n; m->user_be_addr = addr; m->user_be_pc = pc;
+        return 0;
+    }
     if (m->trap_on && m->trap_pend && (ssw & 0x0100u) &&
         ((addr & 0x00ffff00u) == STE_PAGE_DMA || (addr & 0x00ffff00u) == STE_PAGE_VIDEO) &&
         m->lc[m->lc_slot[m->trap_pend - 1u]] == 0u) {

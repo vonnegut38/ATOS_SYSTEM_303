@@ -245,3 +245,12 @@ Zmiany 2026-11-11 (wieczor)
   instrukcji zginie (wczesniej kazdy kolejny dostep stawal sie bledem).
 - Kompilacja: st_excl.c i world.c przebudowuja sie po zmianie
   include/st_mirror.h (wczesniej stary rozmiar struktury stanu).
+- Tryb gry STE: ochrona trybu uzytkownika jak na ST.  Osobne drzewo PMMU dla
+  trybu uzytkownika (TC.SRE): dostep do 0-0x7FF i do rejestrow 0xFF8000-
+  0xFFFFFF w trybie uzytkownika daje bus error, jak GLUE na ST.  Wczesniej
+  taki dostep po cichu przechodzil.
+- Tryb gry: katalog programu jest korzeniem dysku (jak dyskietka, z ktorej
+  program pochodzi).  Programy otwieraja swoje pliki jako "\PLIK" (Jungle:
+  "\azed.prg") - wczesniej szukaly ich w korzeniu C: i nie znajdowaly.
+  Dgetpath i ".." zgadzaja sie z tym korzeniem.
+

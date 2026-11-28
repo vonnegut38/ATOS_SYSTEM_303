@@ -167,3 +167,26 @@ Stan 7 dem: Boing, Techno, Dynamite OK (obraz w ruchu, dźwięk); Utopos i
 SUNNY grają dźwięk, ale obraz stoi (rastry / adres ekranu — do zbadania
 dziennikiem); Jungle jak wyżej; Electro — bus error na zapisie do ROM, na
 wzorcu też nie startuje.
+
+## 9. Etap 2b — ochrona trybu użytkownika i korzeń dysku (28.11.2026)
+
+**Ochrona jak na ST.** Tryb STE dostaje drugie drzewo PMMU dla trybu
+użytkownika (CRP, TC.SRE; drzewo nadzorcy w SRP, params+0xF8). Różni się tylko
+tym, że 0-0x7FF (strony 256 B) i cały blok 0xFF8000 oraz rejestry karty są
+nieważne — dostęp w trybie użytkownika daje bus error, który lustro przekazuje
+programowi (nie traktuje go jak pułapki rejestru STE). Licznik w dzienniku:
+`user_be_n` (7 dem: 0 — żaden nie robi tego legalnie).
+
+**Korzeń dysku = katalog programu.** Analiza Jungle (z ochroną błąd stał się
+widoczny: zapis 0xFF8921 w trybie użytkownika): `BOOT.PRG` robi Super, intro,
+Super z powrotem, `Fopen("\azed.prg")`, wczytuje grę na miejsce intra i skacze
+tam. W ATOS program leży w `C:\GAMES\JUNGLE`, więc `\azed.prg` nie istniał,
+nic się nie wczytało, a skok trafił znowu w intro — już w trybie użytkownika.
+Programy z dyskietek zakładają, że są w korzeniu. RAM-TOS (bdos/fsdir.c,
+ATOS_EXCL) traktuje teraz katalog programu jako korzeń dysku: ścieżki od `\`,
+`Dgetpath` i `..` w korzeniu. Program uruchamiany jest po samej nazwie.
+
+Wynik: Jungle wczytuje grę (AZED.PRG), gra dźwięk, bez paniki; zatrzymuje się
+jednak na ekranie z napisami/menu, którego wzorzec nie pokazuje — do zbadania.
+Pozostałe dema bez zmian; smoke 46/46.
+

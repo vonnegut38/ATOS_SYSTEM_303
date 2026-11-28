@@ -175,6 +175,11 @@ static const char dots[22] = ".          ";
  */
 static LONG freed_dnds, freed_ofds; /* count of DNDs & OFDs made available */
 
+#ifdef ATOS_EXCL
+static DND *excl_root;              /* virtual root (see excl_set_root) */
+static int excl_root_drv = -1;
+#endif
+
 
 /*
  *  namlen - parameter points to a character string of FNAMELEN bytes max
@@ -1403,6 +1408,17 @@ static char *dopath(DND *p, char *buf, int *len)
     char *tp;
     long tlen;
 
+#ifdef ATOS_EXCL
+    if (p == excl_root)
+    {   /* the virtual root reads as the root: "\" */
+        if (*len)
+        {
+            (*len)--;
+            *buf++ = PATHSEP;
+        }
+        return buf;
+    }
+#endif
     if (p->d_parent)
         buf = dopath(p->d_parent,buf,len);
 
@@ -1469,6 +1485,9 @@ DND *findit(char *name, const char **sp, int dflag)
         {       /*  path is '.' or '..'  */
 
             if (i == -2)                /*  go to parent (..)  */
+#ifdef ATOS_EXCL
+                if (p != excl_root)     /*  not above the virtual root */
+#endif
                 p = p->d_parent;
 
             i = -i;             /*  num chars is 1 or 2  */
@@ -1727,6 +1746,41 @@ static DND *makdnd(DND *p, FCB *fcb)
  *  returns
  *      ptr to DND for 1st element in path, or NULL for error
  */
+#ifdef ATOS_EXCL
+/*
+ * ATOS exclusive ST mode: the program's own folder (C:\GAMES\X) is the root
+ * of its drive, as the floppy it came from was.  Programs open their files as
+ * "\FILE" (Jungle's loader: "\azed.prg"); Dgetpath and ".." agree with it.
+ */
+void excl_set_root(void)
+{
+    int d = run->p_curdrv;
+    DND *p = dirtbl[run->p_curdir[d]].dnd;
+
+    if (p && p->d_parent) {
+        p->d_flag |= DND_LOCKED;        /* never scavenged */
+        excl_root = p;
+        excl_root_drv = d;
+    }
+}
+
+/* the virtual root of drive d, if it is still in that drive's tree */
+static DND *excl_root_of(int d)
+{
+    DND *p;
+
+    if (d != excl_root_drv || !excl_root)
+        return NULL;
+    for (p = excl_root; p->d_parent; p = p->d_parent)
+        ;
+    if (p != drvtbl[d]->m_dtl) {        /* the drive was logged in again */
+        excl_root = NULL;
+        return NULL;
+    }
+    return excl_root;
+}
+#endif
+
 static DND *dcrack(const char **np)
 {
     const char *n;
@@ -1759,6 +1813,13 @@ static DND *dcrack(const char **np)
     if (*n == PATHSEP)
     {   /* [D:]\path */
         p = drvtbl[d]->m_dtl;   /*  get root dir for log drive  */
+#ifdef ATOS_EXCL
+        {
+            DND *vr = excl_root_of(d);
+            if (vr)
+                p = vr;
+        }
+#endif
         n++;                    /*  skip over slash             */
     }
     else

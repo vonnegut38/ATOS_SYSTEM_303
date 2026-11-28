@@ -70,6 +70,10 @@ static int32_t fail(uint32_t stage, int32_t err)
 
 uint32_t kdbg_excl_snap[4];
 
+#ifndef ST_USER_PROT
+#define ST_USER_PROT 1      /* STE mode: user-mode tree, ST supervisor protection */
+#endif
+
 /* what the chips looked like before the trip (kernel BSS: in the snapshot) */
 static struct {
     uint16_t w, h; uint8_t bpp, have_dac;
@@ -420,6 +424,7 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     {
         uint32_t *la = (uint32_t *)tt_alloc(256u * 4u + 16u);
         uint32_t *lb = (uint32_t *)tt_alloc(512u * 4u + 16u);
+        uint32_t *la_u = 0, *lb_u = 0, *lc_u = 0;  /* user-mode tree (ST_USER_PROT) */
         uint32_t *lc = (uint32_t *)track(kmem_alloc(128u * 4u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
         /* STE: RAM pages standing in for 0xFF8200, 0xFF8900, 0xFF9200 */
         uint8_t *shp = (uint8_t *)track(kmem_alloc(0x300u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
@@ -515,10 +520,45 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
                 lb[511] = (uint32_t)(uintptr_t)lc | 2u;
                 m->lc = lc;
                 m->trap_on = 1u;
+                /* User-mode tree (CRP, TC.SRE; the tree above is the SRP's):
+                   as on an ST, a user-mode access to 0-0x7FF or to the I/O
+                   area 0xFF8000-0xFFFFFF is a bus error (GLUE).  Without it a
+                   routine a game runs again in user mode silently read the
+                   vectors and wrote the registers (Jungle: then RTS to 0).
+                   Fetches stay transparent (TT0), the rest is the same map. */
+                if (ST_USER_PROT) {
+                    la_u = (uint32_t *)tt_alloc(256u * 4u + 16u);
+                    lb_u = (uint32_t *)tt_alloc(512u * 4u + 16u);
+                    lc_u = (uint32_t *)track(kmem_alloc(128u * 4u, 256u, KMEM_OWNER_KERNEL, KMEM_READ | KMEM_WRITE, 1));
+                    if (la_u && lb_u && lc_u && (uint32_t)(uintptr_t)lc_u >= 0x01000000u) {
+                        for (i = 0; i < 128u; ++i)
+                            lc_u[i] = i < 8u ? 0u : ((i << 8) | 1u);
+                        for (i = 0; i < 512u; ++i)
+                            lb_u[i] = lb[i];
+                        lb_u[0] = (uint32_t)(uintptr_t)lc_u | 2u;
+                        lb_u[511] = 0u;
+                        for (i = 0; i < 256u; ++i) {
+                            if (la[i] == ((uint32_t)(uintptr_t)lb | 2u))
+                                la_u[i] = (uint32_t)(uintptr_t)lb_u | 2u;
+                            else if (i == 0xF0u && m->card030)
+                                la_u[i] = 0u;           /* card registers */
+                            else
+                                la_u[i] = la[i];
+                        }
+                        m->user_prot = 1u;
+                    } else
+                        la_u = 0;
+                }
             }
             p[16] = 0x7fff0002u;                    /* +0x40 CRP: limit 7FFF, short table */
-            p[17] = (uint32_t)(uintptr_t)la;        /* +0x44 */
+            p[17] = (uint32_t)(uintptr_t)(la_u ? la_u : la);   /* +0x44 */
             p[18] = ste ? 0x80808970u : 0x80f08900u;   /* +0x48 TC */
+            /* +0xF8 SRP (after the program path at +0x80): the supervisor
+               tree when the user tree is in CRP; TC.SRE selects it */
+            p[62] = 0x7fff0002u;
+            p[63] = (uint32_t)(uintptr_t)la;
+            if (la_u)
+                p[18] |= 0x02000000u;               /* TC.SRE */
             /* +0x4C TT0: blocks 0-3, program space (FC 2 and 6), any R/W.
                FC base 010, mask 100 (bits 6-4, 2-0).  It was 0x00038107
                (base 000, mask 111: every FC), which let the DATA accesses of

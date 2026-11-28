@@ -490,4 +490,9 @@ OFD  *getofd(int h);
 #define CL_DIR  0x0002      /* this is a directory file, flush, do not free */
 #define CL_FULL 0x0004      /* even though it's a directory, full close */
 
+#ifdef ATOS_EXCL
+/* exclusive ST mode: the current folder becomes its drive's root (fsdir.c) */
+void excl_set_root(void);
+#endif
+
 #endif /* FS_H */

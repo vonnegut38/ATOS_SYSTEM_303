@@ -129,6 +129,11 @@ launch_entry:
     beq.s   5f
     lea     0x40(%a4),%a5
     .long   0xf0154c00              /* pmove (a5),crp */
+    btst    #1,0x48(%a4)            /* TC.SRE (bit 25): supervisor root too */
+    beq.s   6f
+    lea     0xF8(%a4),%a5
+    .long   0xf0154800              /* pmove (a5),srp */
+6:
     /* TT0 (STE mode): instruction fetches below 16 MB bypass the tree.
        With 256-byte pages every fetch would need its own ATC entry (22 of
        them); code never runs from the I/O pages the tree is there for. */

@@ -1,1 +1,1 @@
-{"log_magic": 68072, "be_log": 68080, "dma_rd": 68272, "dma_wr": 68784, "frames": 12, "prog_frames": 68004, "flips": 864, "be_size": 12, "be_n": 16, "log_len": 1256}
+{"log_magic": 68072, "be_log": 68080, "dma_rd": 68272, "dma_wr": 68784, "frames": 12, "prog_frames": 68004, "flips": 864, "be_size": 12, "be_n": 16, "log_len": 1268}

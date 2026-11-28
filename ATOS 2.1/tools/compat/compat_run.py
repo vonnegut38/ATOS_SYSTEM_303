@@ -77,10 +77,16 @@ def atos(name,d,prg,o,offs):
 offs=json.load(open(W+"/compat_offs.json"))
 for name,d,prg in PROGS:
     if only and name not in only: continue
-    o=OUT+"/"+name; shutil.rmtree(o,ignore_errors=True); os.makedirs(o)
-    t=time.time()
-    try: reference(name,d,prg,o)
-    except Exception as e: open(o+"/ref_error.txt","w").write(repr(e))
+    o=OUT+"/"+name; t=time.time()
+    # .compatnoref: keep the last reference run (it does not depend on ATOS)
+    keep=os.path.exists(W+"/.compatnoref") and os.path.exists(o+"/ref_c.png")
+    if keep:
+        for f in os.listdir(o):
+            if not f.startswith("ref"): os.unlink(o+"/"+f) if os.path.isfile(o+"/"+f) else shutil.rmtree(o+"/"+f)
+    else:
+        shutil.rmtree(o,ignore_errors=True); os.makedirs(o)
+        try: reference(name,d,prg,o)
+        except Exception as e: open(o+"/ref_error.txt","w").write(repr(e))
     try: atos(name,d,prg,o,offs)
     except Exception as e: open(o+"/atos_error.txt","w").write(repr(e))
     print(name,int(time.time()-t),"s",flush=True)

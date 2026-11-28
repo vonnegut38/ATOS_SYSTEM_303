@@ -308,6 +308,12 @@ typedef struct st_mirror_state {
     uint32_t trap_lost;                    /* trapped-page traces that never came (recovered) */
     uint32_t trap_lost_pc;                 /* PC of the access that found one */
     uint8_t  trap_reg, trap_reg_pad[3];    /* register byte of the trapped access (DMA page) */
+    /* ST supervisor protection: a separate PMMU tree for user mode (TC.SRE)
+       with 0-0x7FF and the I/O area 0xFF8000-0xFFFFFF invalid, as the GLUE
+       answers a user-mode access there with a bus error. */
+    uint8_t  user_prot, user_prot_pad[3];
+    uint32_t user_be_n;                    /* user-mode bus errors passed to the program */
+    uint32_t user_be_addr, user_be_pc;     /* the last one */
 } st_mirror_state_t;
 
 #endif

@@ -73,6 +73,10 @@ for name in run["progs"]:
         bad=st+0x10eb0
         r["dma_bad"]=("%08x@%08x x%d"%(rd(mm,bad),rd(mm,bad+4),rd(mm,bad+8))) if rd(mm,bad+8) else ""
         r["trap_lost"]=rd(mm,bad+0x10)
+        if o["log_len"]>=1268:
+            u=st+0x10ecc
+            r["user_prot"]=rd(mm,u)>>24
+            r["user_be"]=("%d, ostatni %08x@%08x"%(rd(mm,u+4),rd(mm,u+8),rd(mm,u+12))) if rd(mm,u+4) else "0"
     # verdict
     if r["ref_crash"]: v="WZORZEC NIE DZIALA"
     elif r["panic"]: v="BLAD (panika)"
@@ -99,7 +103,8 @@ for r in rows:
         "podobienstwo kolorow: %s"%f(r.get("hist_sim")), "klatki VBL: %s"%r.get("frames","-"),
         "dzwiek: %s pakietow, %s bledow, %s spoznionych"%(r.get("snd_sent","-"),r.get("snd_err","-"),r.get("snd_late","-")),
         "bus error poza TOS: "+(", ".join(r.get("be",[])) or "-"), "DMA spoza STE: "+(r.get("dma_bad") or "-"),
-        "utracone sledzenia: %s"%r.get("trap_lost","-"), "dostepy DMA: "+" ".join(r.get("dma",[]))])
+        "utracone sledzenia: %s"%r.get("trap_lost","-"),
+        "ochrona trybu uzytkownika: %s, bledy w trybie uzytkownika: %s"%(r.get("user_prot","-"),r.get("user_be","-")), "dostepy DMA: "+" ".join(r.get("dma",[]))])
     h.append("<tr class='%s'><td><b>%s</b></td><td>%s</td><td><img src='%s/ref_c.png'></td><td><img src='%s/atos_c.png'></td><td>%s</td></tr>"%(cls,n,r["verdict"],n,n,det))
 h.append("</table></body></html>")
 open(OUT+"/raport.html","w").write("\n".join(h))

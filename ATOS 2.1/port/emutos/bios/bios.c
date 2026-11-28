@@ -946,8 +946,11 @@ void biosmain(void)
                 last = i;
         }
         if (last > 0) {
+            extern void excl_set_root(void);
             dir[last] = 0;
             Dsetpath(dir);
+            excl_set_root();    /* the folder is the drive's root now */
+            prg += last + 1;    /* so run the program by its own name */
         }
         /* tell the mirror the program starts now: until then the card keeps
            ATOS's "Starting ..." screen instead of EmuTOS's boot screen */
