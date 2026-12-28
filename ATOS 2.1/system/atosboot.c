@@ -84,9 +84,56 @@ static int32_t probe_tt(void)
     return 0;
 }
 
-/* Supervisor, never returns: copy, PMMU/caches off, RESET, jump. */
+/* _CPU cookie (30, 40, 60); read in supervisor mode by cookie_cpu(). */
+static volatile int32_t cpu_type = 30;
+static int32_t cookie_cpu(void)
+{
+    uint32_t *volatile *p_cookies = (uint32_t *volatile *)0x5a0UL;
+    uint32_t *jar;
+    __asm__ ("" : "+a"(p_cookies));
+    jar = *p_cookies;
+    if (jar)
+        for (; jar[0]; jar += 2)
+            if (jar[0] == 0x5f435055UL) {      /* '_CPU' */
+                cpu_type = (int32_t)jar[1];
+                break;
+            }
+    return 0;
+}
+
+/* Supervisor, never returns: copy, PMMU/caches off, RESET, jump.
+   68030: PMOVE to TC/TT0/TT1.  68040/68060 (Aramis): those opcodes are
+   F-line traps there, so MOVEC to TC/ITT/DTT and CINVA instead. */
 static int32_t takeover(void)
 {
+    if (cpu_type >= 40)
+        __asm__ __volatile__(
+            "move.w  #0x2700,%%sr\n\t"
+            "move.l  %0,%%a0\n\t"
+            "move.l  #0x01000000,%%a1\n\t"
+            "move.l  #65535,%%d0\n"
+            "1:\n\t"
+            "move.l  (%%a0)+,(%%a1)+\n\t"
+            "dbra    %%d0,1b\n\t"
+            ".word   0xf4f8\n\t"             /* cpusha bc: push dirty lines */
+            "moveq   #0,%%d0\n\t"
+            ".long   0x4e7b0002\n\t"         /* movec d0,cacr: caches off */
+            ".word   0xf4d8\n\t"             /* cinva bc */
+            ".long   0x4e7b0003\n\t"         /* movec d0,tc: MMU off */
+            ".long   0x4e7b0004\n\t"         /* movec d0,itt0 */
+            ".long   0x4e7b0005\n\t"         /* movec d0,itt1 */
+            ".long   0x4e7b0006\n\t"         /* movec d0,dtt0 */
+            ".long   0x4e7b0007\n\t"         /* movec d0,dtt1 */
+            ".word   0xf518\n\t"             /* pflusha (040/060) */
+            ".long   0x4e7b0801\n\t"         /* movec d0,vbr */
+            "clr.b   0xfffffa07.w\n\t"
+            "clr.b   0xfffffa09.w\n\t"
+            "clr.l   0x426.w\n\t"
+            "reset\n\t"
+            "lea     0x8000.w,%%sp\n\t"
+            "move.l  0x01000004,%%a0\n\t"
+            "jmp     (%%a0)"
+            :: "r"(image) : "d0", "a0", "a1", "memory");
     __asm__ __volatile__(
         "move.w  #0x2700,%%sr\n\t"
         "move.l  %0,%%a0\n\t"
@@ -155,6 +202,7 @@ void _tos_main(void)
         fail("ATOSBOOT: ATOSBIOS.IMG is not a TT-RAM ATOS BIOS.\r\n");
         return;
     }
+    supexec(cookie_cpu);
     Cconws("ATOSBOOT: starting ATOS...\r\n");
     supexec(takeover);
 }

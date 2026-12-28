@@ -8,6 +8,9 @@ Konfiguracje:
   tf536        Mega ST + TF536 64 MB TT-RAM, dysk IDE,  BIOS ATOS w ROM
   pak3         Mega ST + PAK68/3 16 MB TT-RAM, dysk ACSI, BIOS ATOS w ROM
   pak3-emutos  jak pak3, ale w ROM EmuTOS: start przez \AUTO\ATOSBOOT.PRG
+  st-only      Mega ST + PAK68/3 bez FRAK (68030, 4 MB ST-RAM), pulpit mono
+  st-68000     goly Mega ST: 68000 8 MHz, 4 MB, bez karty i TT-RAM, BIOS ST
+               (regresja: PANIC "illegal instruction" od MOVEC przy starcie)
 Kroki w kazdej: pulpit (w tle HWTEST.TOS w oknie swiata TOS przez
 \\SYSTEM\\WORLD.RUN na kopii obrazu) -> folder GAMES -> FASTER (tryb ST) -> ESC ESC, Y
 (powrot bez resetu) -> DESK > SHUT DOWN (CPU zatrzymany).  Wynik: PASS/FAIL
@@ -38,7 +41,22 @@ CONFIGS = {
     # Mega ST + PAK68/3 without FRAK: 4 MB ST-RAM only.  No TOS world, no ST
     # mode, the desktop stays in mono (8 bpp needs TT-RAM for its buffers).
     "st-only": dict(ttram=0, disk="acsi", rom="BIOS_ROM_E00000.bin", boot=45, st_only=True),
+    # Plain Mega ST: 68000 at 8 MHz, no accelerator, no TT-RAM, no PMMU.  Any
+    # 68020+ instruction on the boot path (MOVEC/PMOVE) ends in a kernel PANIC
+    # here (ksnd_boot -> card030_probe_id, fixed in 077a4b5).  ROM: the ST BIOS
+    # (BIOS_ROM_ST.bin in the release, else build/bios_st.bin).  Steps: boot to
+    # the desktop with the kernel in ST-RAM; SHUT DOWN is skipped (640x400 mono
+    # layout differs from the coordinates used for the card).
+    "st-68000": dict(ttram=0, disk="acsi", rom="BIOS_ROM_ST.bin",
+                     rom_fallback=os.path.join(ROOT, "build/bios_st.bin"),
+                     boot=90, st_only=True, cpu68000=True),
 }
+
+def rom_path(cf):
+    p = os.path.join(R, cf["rom"])
+    if not os.path.exists(p) and cf.get("rom_fallback") and os.path.exists(cf["rom_fallback"]):
+        p = cf["rom_fallback"]
+    return p
 
 def run_config(name, cf):
     img = "/tmp/smoke-%s.img" % name
@@ -52,10 +70,15 @@ def run_config(name, cf):
                    check=True, stdout=subprocess.DEVNULL)
     fifo = "/tmp/smoke.fifo"; out = "/tmp/smoke-%s.out" % name
     if os.path.exists(fifo): os.unlink(fifo)
-    args = ["-c", H + "/hatari.cfg", "--machine", "megast", "--cpulevel", "3", "--cpuclock", "32",
-            "--memsize", "4", "--ttram", str(cf["ttram"]), "--tf536", "off" if cf.get("st_only") else "on", "--graphics-card", "vofa",
-            "--gfx-chip", "et4000", "--monitor", "rgb", "--mmu", "on", "--cpu-exact", "off",
-            "--compatible", "off", "--fast-forward", "off", "--tos", os.path.join(R, cf["rom"]),
+    if cf.get("cpu68000"):
+        hw = ["--machine", "megast", "--cpulevel", "0", "--cpuclock", "8", "--memsize", "4",
+              "--ttram", "0", "--tf536", "off", "--monitor", "mono"]
+    else:
+        hw = ["--machine", "megast", "--cpulevel", "3", "--cpuclock", "32",
+              "--memsize", "4", "--ttram", str(cf["ttram"]), "--tf536", "off" if cf.get("st_only") else "on", "--graphics-card", "vofa",
+              "--gfx-chip", "et4000", "--monitor", "rgb", "--mmu", "on", "--cpu-exact", "off"]
+    args = ["-c", H + "/hatari.cfg"] + hw + [
+            "--compatible", "off", "--fast-forward", "off", "--tos", rom_path(cf),
             "--patch-tos", "false", "--statusbar", "false", "--borders", "false", "--sound", "off",
             "--natfeats", "on", "--confirm-quit", "false", "--cmd-fifo", fifo]
     if cf["disk"] == "ide":
@@ -109,7 +132,12 @@ def run_config(name, cf):
     check("start do pulpitu", bool(pid), "desktop pid=%s" % pid)
     modes = re.findall(r"VOFA-MODE: w=(\d+) h=(\d+) stride=\d+ bpp=(\d+)", open(out, errors="replace").read())
     last = modes[-1] if modes else ("?", "?", "?")
-    if cf.get("st_only"):
+    if cf.get("cpu68000"):
+        sr, pc, _ = regs()
+        check("68000: bez PANIC", bool(pid) and pc != "?", "PC=%s SR=%s" % (pc, sr))
+        ktt = mem("kernel_text_delta") if "kernel_text_delta" in sym else None
+        check("jadro w ST-RAM", ktt == 0, "kernel_text_delta=%s" % ktt)
+    elif cf.get("st_only"):
         check("pulpit mono (brak TT-RAM)", last[2] == "1", "karta %sx%s %s bpp" % last)
         ktt = mem("kernel_text_delta") if "kernel_text_delta" in sym else None
         check("jadro w ST-RAM", ktt == 0, "kernel_text_delta=%s" % ktt)
@@ -152,10 +180,11 @@ def run_config(name, cf):
         c("hatari-event keypress 21", 0.3); time.sleep(8); shot("6-powrot")
         pid2 = mem("kernel_desktop_pid")
         check("ESC ESC, Y: powrot bez resetu", bool(pid2) and pid2 == pid, "pid przed=%s po=%s" % (pid, pid2))
-    clk(16, 8); time.sleep(1.5); clk(40, 135); time.sleep(3); shot("7-shutdown-dialog")
-    clk(432, 292); time.sleep(4); shot("8-shutdown")
-    sr, pc, stp = regs()
-    check("DESK > SHUT DOWN", sr.startswith("27") and stp == "1", "SR=%s STP=%s PC=%s" % (sr, stp, pc))
+    if not cf.get("cpu68000"):
+        clk(16, 8); time.sleep(1.5); clk(40, 135); time.sleep(3); shot("7-shutdown-dialog")
+        clk(432, 292); time.sleep(4); shot("8-shutdown")
+        sr, pc, stp = regs()
+        check("DESK > SHUT DOWN", sr.startswith("27") and stp == "1", "SR=%s STP=%s PC=%s" % (sr, stp, pc))
     # Quit, not SIGKILL: Hatari writes the ACSI image through stdio buffers,
     # and a kill lost the last sectors (the clean bit of FAT copy 2 after the
     # SHUT DOWN commit looked like a disk error).

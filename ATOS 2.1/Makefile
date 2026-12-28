@@ -36,7 +36,7 @@ $(wildcard build/system/*.o) build/system/tos_prg.o build/system/tos_vdi.o build
 # only the app whose .o had been deleted by hand came back PC-relative; the
 # mixed build still failed tools/check_gui_apps.py (SYSINFO).  SHELL_CFLAGS is
 # in here for the same reason.
-STAMP_FLAGS = $(CC) $(CFLAGS) | $(GUI_APP_CFLAGS) | $(SHELL_CFLAGS)
+STAMP_FLAGS = $(CC) $(CFLAGS) | $(GUI_APP_CFLAGS) | $(SHELL_CFLAGS) | KCPU=$(KCPU)
 $(PROFILE_STAMP): FORCE
 	@printf '%s\n' '$(STAMP_FLAGS)' | cmp -s - $@ || printf '%s\n' '$(STAMP_FLAGS)' > $@
 
@@ -57,7 +57,7 @@ LDFLAGS := -nostdlib -nostartfiles -Wl,-T,linker/mste-rom.ld -Wl,-Map,build/bios
 
 OBJ := build/boot/reset.o build/boot/memdetect.o build/boot/exception.o build/boot/ramjump.o build/boot/mmu030.o build/boot/mmu_boot.o build/hw/machine.o \
 	build/hw/memory.o build/hw/shifter.o build/hw/ikbd.o build/hw/rtc.o build/hw/expansion.o build/hw/nova.o build/hw/acsi.o build/hw/ide.o build/hw/block_device.o build/hw/config.o build/hw/nvram.o build/hw/fdc.o build/hw/fat12.o build/hw/psg.o \
-	build/hw/vofa_rom.o build/hw/vofa_et4000_rom.o build/hw/isa_pnp.o build/hw/isa_bus.o \
+	build/hw/vofa_rom.o build/hw/vofa_et4000_rom.o build/hw/isa_pnp.o build/hw/isa_bus.o build/hw/pci_pnp.o build/hw/pci_bus.o \
 	build/diag/tests.o build/system/kernel_blitter.o \
 	build/ui/font.o build/ui/console.o build/ui/post.o build/ui/setup.o \
 	build/ui/diagnostics.o build/ui/hardware.o build/ui/boot.o build/ui/lang.o build/ui/exception_report.o build/main.o
@@ -192,13 +192,13 @@ build/system/STMIRROR.BIN: build/system/st_mirror.bin
 	cp $< $@
 all: build/system/STMIRROR.BIN
 
-build/system/KERNEL.SYS: build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/kernel_hwreport.o build/system/isa_pnp_id.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o build/system/kernel_floppy.o build/system/st_excl.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_hostfs.o build/system/kernel_partition.o build/system/png_icon.o build/ui/font.o linker/kernel-sys.ld tools/patch_boot_checksum.py tools/mk_kreloc.py build/system/kernel_libc.o build/system/world.o build/system/world_jump.o
+build/system/KERNEL.SYS: build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/kernel_hwreport.o build/system/isa_pnp_id.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/emu060.o build/system/kernel_rtc.o build/system/kernel_floppy.o build/system/st_excl.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_hostfs.o build/system/kernel_partition.o build/system/png_icon.o build/ui/font.o linker/kernel-sys.ld tools/patch_boot_checksum.py tools/mk_kreloc.py build/system/kernel_libc.o build/system/world.o build/system/world_jump.o
 	printf '    .section .kreloc,"a"\n    .word 0\n' > build/system/kreloc0.S
 	$(CC) $(ASFLAGS) -c build/system/kreloc0.S -o build/system/kreloc0.o
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/kernel-sys.ld -Wl,--gc-sections -Wl,-q -o build/system/kernel1.elf build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/kernel_hwreport.o build/system/isa_pnp_id.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o build/system/kernel_floppy.o build/system/st_excl.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_hostfs.o build/system/kernel_partition.o build/system/png_icon.o build/system/kernel_libc.o build/system/world.o build/system/world_jump.o build/ui/font.o build/system/kreloc0.o -lgcc
+	$(CC) $(KCFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/kernel-sys.ld -Wl,--gc-sections -Wl,-q -o build/system/kernel1.elf build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/kernel_hwreport.o build/system/isa_pnp_id.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/emu060.o build/system/kernel_rtc.o build/system/kernel_floppy.o build/system/st_excl.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_hostfs.o build/system/kernel_partition.o build/system/png_icon.o build/system/kernel_libc.o build/system/world.o build/system/world_jump.o build/ui/font.o build/system/kreloc0.o -lgcc
 	python3 tools/mk_kreloc.py build/system/kernel1.elf build/system/kreloc.S
 	$(CC) $(ASFLAGS) -c build/system/kreloc.S -o build/system/kreloc.o
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/kernel-sys.ld -Wl,--gc-sections -Wl,-q -o build/system/kernel.elf build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/kernel_hwreport.o build/system/isa_pnp_id.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/kernel_rtc.o build/system/kernel_floppy.o build/system/st_excl.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_hostfs.o build/system/kernel_partition.o build/system/png_icon.o build/system/kernel_libc.o build/system/world.o build/system/world_jump.o build/ui/font.o build/system/kreloc.o -lgcc
+	$(CC) $(KCFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/kernel-sys.ld -Wl,--gc-sections -Wl,-q -o build/system/kernel.elf build/system/kernel_entry.o build/system/kernel_main.o build/system/kernel_memory.o build/system/kernel_exception.o build/system/kernel_module.o build/system/kernel_graphics.o build/system/kernel_theme.o build/system/text_terminal.o build/system/video_driver.o build/system/irq.o build/system/kernel_audio.o build/system/kernel_pcm.o build/system/kernel_sound_nf.o build/system/kernel_sound_nf_probe.o build/system/kernel_hwreport.o build/system/isa_pnp_id.o build/system/pcm_irq.o build/hw/psg.o build/system/desktop_module.o build/system/mod_clock.o build/system/kernel_console.o build/system/kernel_sessions.o build/system/kernel_video.o build/system/kernel_video_boot.o build/system/video_bus.o build/system/emutos_vdi_mono.o build/system/kernel_blitter.o build/system/kernel_surface.o build/system/wm_core.o build/system/wm_blit.o build/system/kernel_wm.o build/system/kernel_game.o build/system/emu060.o build/system/kernel_rtc.o build/system/kernel_floppy.o build/system/st_excl.o $(TOS_OBJS) build/system/kernel_block.o build/system/kernel_fat.o build/system/kernel_hostfs.o build/system/kernel_partition.o build/system/png_icon.o build/system/kernel_libc.o build/system/world.o build/system/world_jump.o build/ui/font.o build/system/kreloc.o -lgcc
 	python3 tools/mk_kreloc.py build/system/kernel.elf build/system/kreloc.S --verify
 	$(OBJCOPY) -O binary build/system/kernel.elf $@
 	python3 tools/patch_boot_checksum.py $@
@@ -2076,3 +2076,114 @@ check: check-tos-form-alert
 # blob (st_mirror.c): both must rebuild when the header changes.  Without it a
 # new field at the end of the state sat past a stale, smaller allocation.
 build/system/st_excl.o build/system/world.o: include/st_mirror.h include/tt_layout.h include/st_kops.h
+
+# ---- Kernel CPU (2026-12-04) ------------------------------------------------
+# The kernel is built for the 68020 and up (-m68020-60: 020/030/040/060 code,
+# -msoft-float: no FPU instructions, so a 030 without 68882 and an LC040 work;
+# no 060-unimplemented instructions).  Multiply/divide become single CPU
+# instructions instead of __mulsi3/__udivsi3 calls.  The last 68000 kernel is
+# frozen in ../ATOS_68000_OSTATNIA_2026-12-04 (KERNEL0.SYS); kernel_entry.S
+# returns to the BIOS on a 68000/010 before any 020 instruction runs, and the
+# BIOS then tries \SYSTEM\KERNEL0.SYS.
+# Objects shared with the ROM BIOS or with TOS .PRG programs stay -m68000.
+KCPU := -m68020-60 -msoft-float
+KCFLAGS := $(patsubst -m68000,$(KCPU),$(CFLAGS))
+KERNEL_SHARED_000 := build/hw/psg.o build/system/kernel_blitter.o build/ui/font.o build/system/tos_start.o
+KERNEL_020_OBJS := build/system/kernel_entry.o \
+	build/system/kernel_main.o \
+	build/system/kernel_memory.o \
+	build/system/kernel_exception.o \
+	build/system/kernel_module.o \
+	build/system/kernel_graphics.o \
+	build/system/kernel_theme.o \
+	build/system/text_terminal.o \
+	build/system/video_driver.o \
+	build/system/irq.o \
+	build/system/kernel_audio.o \
+	build/system/kernel_pcm.o \
+	build/system/kernel_sound_nf.o \
+	build/system/kernel_sound_nf_probe.o \
+	build/system/kernel_hwreport.o \
+	build/system/isa_pnp_id.o \
+	build/system/pcm_irq.o \
+	build/system/desktop_module.o \
+	build/system/mod_clock.o \
+	build/system/kernel_console.o \
+	build/system/kernel_sessions.o \
+	build/system/kernel_video.o \
+	build/system/kernel_video_boot.o \
+	build/system/video_bus.o \
+	build/system/emutos_vdi_mono.o \
+	build/system/kernel_surface.o \
+	build/system/wm_core.o \
+	build/system/wm_blit.o \
+	build/system/kernel_wm.o \
+	build/system/kernel_game.o \
+	build/system/kernel_rtc.o \
+	build/system/kernel_floppy.o \
+	build/system/st_excl.o \
+	build/system/kernel_block.o \
+	build/system/kernel_fat.o \
+	build/system/kernel_hostfs.o \
+	build/system/kernel_partition.o \
+	build/system/png_icon.o \
+	build/system/kernel_libc.o \
+	build/system/world.o \
+	build/system/world_jump.o \
+	build/system/tos_vdi.o \
+	build/system/tos_gdos.o \
+	build/system/tos_prg.o \
+	build/system/tos_entry.o
+$(KERNEL_020_OBJS): CFLAGS := $(KCFLAGS)
+
+# ARABENCH.APP: native twin of aramis_v5/bench/ARABENCH.PRG (RAM ST/TT, GFX broker, PCI FB, disk).
+build/system/arabench.o: system/arabench.c include/gui_app.h include/hw_report.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/ARABENCH.APP: build/system/gui_app_runtime.o build/system/arabench.o build/system/app_math.o linker/app-sys.ld
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/arabench.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/arabench.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# 28.12.2026: PCI video drivers are built for the 68020+ ($(KCPU)): they only run on Aramis 040/060, and
+# -m68000 code pulled libgcc __udivsi3/__umodsi3 in by an absolute JSR the module loader does not relocate
+# (68060 jumped into low RAM - illegal instruction).  With 020+ the division is an inline DIVU.L.
+# RADEON.SYS: ATI Radeon on the Aramis v5 PCI slot (kernel video service v5, loaded from \SYSTEM\DRV).
+build/system/radeon_entry.o: system/radeon_entry.S
+	$(CC) $(ASFLAGS) -c $< -o $@
+build/system/radeon_drv.o: system/radeon_drv.c include/kernel_video_service.h include/kernel_module.h include/radeon_regs.h include/pci_pnp.h
+	$(CC) $(KCFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/RADEON.SYS: build/system/radeon_entry.o build/system/radeon_drv.o linker/radeon-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/radeon-module-sys.ld -Wl,--gc-sections -o build/system/radeon_module.elf build/system/radeon_entry.o build/system/radeon_drv.o -lgcc
+	$(OBJCOPY) -O binary build/system/radeon_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# 25.12.2026: per-family PCI video drivers (\SYSTEM\DRV): RADEON7K.SYS (R100/RV100/RV200), RADEON9K.SYS (RV250/RV280),
+# GF3.SYS (NVIDIA NV20/NV25/NV28).  RADEON.SYS above stays for older kernels.
+build/system/radeon9k_drv.o: system/radeon_drv.c include/kernel_video_service.h include/kernel_module.h include/radeon_regs.h include/pci_pnp.h
+	$(CC) $(KCFLAGS) -DRADEON_FAMILY_9K -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/RADEON7K.SYS: build/system/radeon_entry.o build/system/radeon_drv.o linker/radeon-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/radeon-module-sys.ld -Wl,--gc-sections -o build/system/radeon7k_module.elf build/system/radeon_entry.o build/system/radeon_drv.o -lgcc
+	$(OBJCOPY) -O binary build/system/radeon7k_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+build/system/RADEON9K.SYS: build/system/radeon_entry.o build/system/radeon9k_drv.o linker/radeon-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/radeon-module-sys.ld -Wl,--gc-sections -o build/system/radeon9k_module.elf build/system/radeon_entry.o build/system/radeon9k_drv.o -lgcc
+	$(OBJCOPY) -O binary build/system/radeon9k_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+build/system/gf3_entry.o: system/gf3_entry.S
+	$(CC) $(ASFLAGS) -c $< -o $@
+build/system/gf3_drv.o: system/gf3_drv.c include/kernel_video_service.h include/kernel_module.h include/pci_pnp.h
+	$(CC) $(KCFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/GF3.SYS: build/system/gf3_entry.o build/system/gf3_drv.o linker/gf3-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/gf3-module-sys.ld -Wl,--gc-sections -o build/system/gf3_module.elf build/system/gf3_entry.o build/system/gf3_drv.o -lgcc
+	$(OBJCOPY) -O binary build/system/gf3_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+pci-video-drivers: build/system/RADEON7K.SYS build/system/RADEON9K.SYS build/system/GF3.SYS
+.PHONY: pci-video-drivers
+
+
+# ---- Release set (2026-12-28) -----------------------------------------------
+# Everything a disk image / CF card needs, built by a plain `gmake TOS=1`:
+# PCI video drivers for the Aramis cards, the benchmark, and the \AUTO pair
+# that starts ATOS from a ROM TOS / EmuTOS (ATOSBOOT.PRG + ATOSBIOS.IMG).
+all: pci-video-drivers build/system/RADEON.SYS build/system/ARABENCH.APP \
+     build/system/ATOSBOOT.PRG build/system/ATOSBIOS.IMG

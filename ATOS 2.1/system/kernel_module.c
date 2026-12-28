@@ -412,9 +412,11 @@ int kernel_system_report(system_report_t *out)
  out->st_free=st.free;out->st_largest=st.largest;out->tt_free=tt.free;out->tt_largest=tt.largest;
  out->tt_reserved=tt.reserved;
  out->hardware_report=(report_adapter&128)!=0;out->detected_adapter=report_adapter&127;
- out->detected_chip=report_chip;out->active_video=kvideo_is_vofa()?1:0;
+ {extern int kvideo_pci_active(void);
+ out->detected_chip=report_chip;out->active_video=kvideo_pci_active()?3:(kvideo_is_vofa()?1:0);}
  out->width=g->width;out->height=g->height;out->planes=g->planes;out->blitter=g->capabilities;
- out->output_width=g->width;out->output_height=kvideo_is_vofa()?480:g->height;
+ {extern int kvideo_pci_active(void);
+ out->output_width=g->width;out->output_height=(kvideo_is_vofa()&&!kvideo_pci_active())?480:g->height;}
  out->bus=1;out->device=kblock_device();
  if(module_services&&module_services->disk_known){
   /* The ROM already queried the boot device (ACSI INQUIRY / ATA IDENTIFY); the

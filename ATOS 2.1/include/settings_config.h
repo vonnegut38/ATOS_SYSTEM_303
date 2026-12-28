@@ -18,7 +18,7 @@ static inline int settings_parse_mode(const char *s,unsigned *w,unsigned *h,unsi
         if(i<2&&s[j++]!='x')return 0;
     }
     if(s[j]&&!(s[j]=='\r'&&!s[j+1]))return 0;
-    if(!v[0]||!v[1]||(v[2]!=1&&v[2]!=4&&v[2]!=8&&v[2]!=16))return 0;
+    if(!v[0]||!v[1]||(v[2]!=1&&v[2]!=4&&v[2]!=8&&v[2]!=16&&v[2]!=32))return 0;
     *w=v[0];*h=v[1];*d=v[2];return 1;
 }
 /* Replace all RES lines; retain every other byte, including unknown keys.

@@ -126,7 +126,11 @@ void ksessions_mouse_inject(int32_t x,int32_t y,uint32_t buttons)
      ++kdbg_inject_ring_n;}
     {uint32_t prev=mouse_buttons;mouse_x=x;mouse_y=y;mouse_buttons=buttons;
      if((buttons&1u)&&!(prev&1u)){mouse_press_x=x;mouse_press_y=y;mouse_press_pending=1u;++kdbg_press_set;}
-     if((buttons&3u)!=(prev&3u))mouse_q_push(buttons,x,y,1u);}
+     if((buttons&3u)!=(prev&3u))mouse_q_push(buttons,x,y,1u);
+     /* Motion with a button held (drag) is queued too, like handle_mouse()
+        does for the real mouse - otherwise a scripted drag inside an app
+        window never reached the application (file drag & drop tests). */
+     else if(buttons&3u)mouse_q_push(buttons,x,y,0u);}
 }
 /* Peek the oldest queued event WITHOUT consuming it: the caller must confirm
    the real recipient has mailbox room first, so a full client mailbox can never

@@ -69,6 +69,7 @@ __asm__(
     "    movem.l (%sp)+,%d2/%a2-%a3\n"
     "    rts\n");
 
+extern uint8_t kernel_cpu_type;                /* kernel_entry.S: 0 = 68000 ... 4 = 68040 */
 uint32_t card030_probe_id(void)
 {
     extern uint8_t kernel_cpu_type;            /* kernel_entry.S: 0 = 68000 ... 3 = 68030 */
@@ -104,6 +105,13 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     int32_t rc;
 
     kdbg_excl_stage = 1u;
+    /* The mirror (st_mirror_entry.S) saves and maps through the 68030 PMMU
+       (PMOVE TC/CRP/TT0).  A 68040 has no PMOVE: refuse here - the TOS world
+       then falls back to its window - instead of the line-F PANIC. */
+    if (kernel_cpu_type != 3u) {
+        kdbg_excl_stage = 6u; kdbg_excl_err = (uint32_t)-0x3ea;
+        return -0x3ea;                       /* ATOS_ERR_NEEDS_030 */
+    }
     if (!g_tt.profile)
         return -0x3e9;                       /* < 16 MB TT-RAM (ATOS_ERR_NEEDS_TT) */
     if (kfat_stat_path(ST_MIRROR_FILE, &size, &attr) != FAT_FILE_FOUND ||
@@ -160,9 +168,12 @@ int32_t st_excl_start(uint32_t bootdrive, const char *prg)
     ops.dbg_stage = &kdbg_excl_stage; ops.dbg_err = &kdbg_excl_err;
     ops.dbg_blob = &kdbg_excl_blob; ops.dbg_state = &kdbg_excl_state; ops.dbg_vbr = &kdbg_excl_vbr;
     ops.dbg_snap = kdbg_excl_snap;
-    __asm__ __volatile__(".long 0x4e7a0002\n\t"      /* movec cacr,d0 */
-                         "or.l #0x0808,%%d0\n\t"     /* fresh code: clear both caches */
-                         ".long 0x4e7b0002" ::: "d0", "memory");
+    if (kernel_cpu_type >= 4u)                         /* 040/060: push + invalidate */
+        __asm__ __volatile__(".word 0xf4f8" ::: "memory");   /* cpusha bc */
+    else
+        __asm__ __volatile__(".long 0x4e7a0002\n\t"      /* movec cacr,d0 */
+                             "or.l #0x0808,%%d0\n\t"     /* fresh code: clear both caches */
+                             ".long 0x4e7b0002" ::: "d0", "memory");
     rc = ((st_setup_t)(void *)(mod + ST_MIRROR_OFF_SETUP))(&ops, mod, size, bootdrive, prg);
     (void)kmem_free(mod, KMEM_OWNER_KERNEL);
     return rc;

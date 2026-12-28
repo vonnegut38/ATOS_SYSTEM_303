@@ -21,5 +21,20 @@ typedef struct {
        printable name for the boot log. */
     uint8_t (*dac_type)(void);
     const char *(*dac_name)(uint8_t);
+    /* v5 (22.12.2026): adapters on the PCI bus (RADEON.SYS) - their own mode
+       list and a linear framebuffer anywhere in the CPU's address space.  A v4
+       driver (VOFA.SYS) publishes a smaller struct; the kernel reads these
+       fields only when version >= 5 and size covers them. */
+    int (*attach)(const void *pci);              /* pci_pnp_result_t *; <0 = no card for this driver */
+    uintptr_t (*fb_base)(void);                  /* CPU address of the scanout (offset 0 of the mode) */
+    int (*mode_count)(void);
+    /* index -> geometry, depth (8/16/32) and refresh; <0 past the end */
+    int (*mode_get)(uint8_t index,uint16_t *width,uint16_t *height,uint8_t *bpp,uint16_t *hz);
+    int (*mode_find)(uint16_t width,uint16_t height,uint8_t bpp);
+    const char *(*adapter_name)(void);           /* boot log, SYSINFO */
+    const char *(*monitor_name)(void);           /* from EDID, or "NO EDID" */
 } kernel_video_service_t;
+#define KERNEL_VIDEO_VERSION_PCI 5u
+/* size of a v4 service: what an older VOFA.SYS publishes */
+#define KERNEL_VIDEO_V4_SIZE ((uint16_t)__builtin_offsetof(kernel_video_service_t,attach))
 #endif

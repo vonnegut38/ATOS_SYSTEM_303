@@ -144,7 +144,7 @@ int app_main(void)
     gui_pid=lookup("SYSTEM.GUI");if(gui_pid<0)return 1;
     {int32_t v=gfx(GFX_VIDEO_MODE,0,0,0);
      if(v>0){scrw=(uint16_t)((uint32_t)v>>16);scrh=(uint16_t)((uint32_t)v&0xffffu);}
-     chunky=(uint8_t)(gfx(35u,0,0,0)==8u);}
+     chunky=(uint8_t)(gfx(35u,0,0,0)>=8);   /* 8, 16 and 32 bpp all draw into an 8 bpp chunky frame */}
     if(!chunky)return 1;
     if(gui_op(GUI_BEGIN_KEYS)==0){
         if(gfx(GFX_DESKTOP,0,0,0)==0)fullscreen=1;

@@ -1,0 +1,67 @@
+ATOS 2.1-beta3 - instrukcja dla testera
+=======================================
+
+To jest BETA. Zrob kopie swoich danych, zanim podlaczysz do komputera
+karte/dysk z danymi. ATOS zapisuje na dysk C: (FAT16).
+
+1. Co jest potrzebne
+--------------------
+Atari Mega ST z akceleratorem 68030, 68040 albo 68060:
+  a) TF536 (68030, 64 MB ALT-RAM) + karta ET4000 (VOFA) + dysk IDE/CF
+  b) PAK68/3 + FRAK/1 (16 MB TT-RAM) + ET4000 + dysk ACSI / ACSI2STM
+  c) PAK68/3 bez FRAK (4 MB ST-RAM) + ACSI: pulpit mono, bez okna TOS
+     i trybu ST
+  d) Aramis 060 (68060, 64 MB SDRAM) + plytka PCI: Radeon 7000/9000/9200
+     albo GeForce3 + dysk IDE/CF  - SPRAWDZONE TYLKO W EMULATORZE
+  e) Aramis 040 (68040/LC040) - jak d), tylko emulator
+Mega ST bez akceleratora (68000): obsluga zamknieta, startuje zamrozone
+jadro KERNEL0.SYS (wersja z 04.12.2026).
+Tryb ST na pelnym ekranie (gry) tylko na 68030.
+
+2. Pliki wydania
+----------------
+ATOS21_beta3_IDE_ACSI.img   obraz dysku 768 MB (C: 256 MB, D: 512 MB),
+                            ten sam dla IDE/CF i ACSI
+bios_mste.bin               BIOS ATOS do EPROM (0xE00000, 256 KB) albo do
+                            slotu 1 Flasha karty Aramis
+ATOSBOOT.PRG, ATOSBIOS.IMG  start spod TOS/EmuTOS (sa tez na obrazie w C:\AUTO)
+Nagranie obrazu na CF/SD 1:1 (dd, balenaEtcher). ACSI2STM: karta SD do 1 GB.
+
+3. Sposoby startu
+-----------------
+A) BIOS ATOS w EPROM/Flash: wlacz komputer - BIOS startuje ATOS z C:.
+   Klawisz w odliczaniu = menu BIOS-u; B = start z KERNEL.BAK.
+B) TOS lub EmuTOS w ROM: TOS uruchamia C:\AUTO\ATOSBOOT.PRG, ten laduje
+   ATOSBIOS.IMG do TT/ALT-RAM, robi RESET i startuje BIOS ATOS.
+   Alternate przytrzymany przy starcie = zostan w TOS.
+   Powrot do TOS: DESK > SHUT DOWN, wylacz i wlacz komputer (albo restart
+   z wcisnietym Alternate).
+C) Karta Aramis: loader Flasha - 1 ATOS BIOS, 2 EmuTOS (z PCI),
+   3 TOS 2.06 (wgrywasz sam), R Recovery. Po 2 s startuje ostatni wybor.
+   EmuTOS -> C:\AUTO\ATOSBOOT.PRG -> ATOS, jak w B).
+Alt przy wlaczaniu = obraz na monitorze Shiftera.
+
+4. Wylaczanie
+-------------
+DESK > SHUT DOWN...   bezpieczne zamkniecie
+DESK > RESTART... / Ctrl+Alt+Del   restart
+Po resecie lub zaniku zasilania BIOS robi DISK CHECK dysku C:.
+
+5. Menu, skroty, pliki SLV/TOS.CFG
+----------------------------------
+Bez zmian od beta2 - patrz BETA2-CZYTAJ.TXT, rozdzialy 4-5a.
+Nowe: prawy przycisk przy przeciaganiu = menu COPY HERE / MOVE HERE;
+kilka okien plikow naraz.
+
+6. Znane ograniczenia
+---------------------
+- Karta Aramis i PCI sprawdzone tylko w Hatari (plytki przed produkcja).
+- 040/060: brak MMU w jadrze, tryb ST tylko na 68030.
+- Ekran bledu (PANIC) moze byc nieczytelny na karcie PCI 8 bpp.
+- AES/VDI w oknie niepelne; reszta jak w BETA2-CZYTAJ.TXT, rozdzial 6.
+
+7. Zglaszanie bledow
+--------------------
+Podaj konfiguracje (karta CPU, pamiec, grafika, dysk), sposob startu
+(A/B/C), co robiles i co sie stalo; zdjecie ekranu bardzo pomaga.
+Sprawdzenie dysku na PC/Mac: python3 tools/fat_fsck.py obraz.img

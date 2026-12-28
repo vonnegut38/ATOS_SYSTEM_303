@@ -95,8 +95,13 @@ typedef struct {
     const void *isa_pnp;         /* isa_pnp_result_t of the ROM's PnP scan */
     uint8_t bios_in_ttram;       /* 1 = loaded from \AUTO into TT-RAM */
     uint8_t isa_state;           /* enum isa_pnp_state */
-    uint16_t reserved21;
+    uint16_t boot_flags;         /* BOOT_FLAG_*: set by start_kernel (0 on older ROMs) */
+    /* Appended 22.12.2026 (Aramis v5 PCI option), read only when size covers them. */
+    const void *pci_pnp;         /* pci_pnp_result_t of the ROM's PCI scan (hw/pci_bus.c) */
+    uint8_t pci_state;           /* enum PCI_STATE_* (include/pci_bus.h) */
+    uint8_t pci_pad[3];
 } boot_handoff_t;
+#define BOOT_FLAG_BACKUP 1u      /* the kernel running is \SYSTEM\KERNEL.BAK */
 #define BOOT_HANDOFF_MIN_SIZE 132u   /* v20 as first shipped */
 
 /* MC68000 faults on unaligned longword access. Keep every 32-bit handoff
@@ -109,7 +114,8 @@ typedef struct {
 _Static_assert(offsetof(boot_handoff_t,st_ram_bytes)==22u,"boot handoff RAM alignment");
 _Static_assert(offsetof(boot_handoff_t,console_clear)==30u,"boot handoff callback alignment");
 _Static_assert(offsetof(boot_handoff_t,bios_base)==132u,"boot handoff v20 tail");
-_Static_assert(sizeof(boot_handoff_t)==148u,"boot handoff ABI size");
+_Static_assert(offsetof(boot_handoff_t,pci_pnp)==148u,"boot handoff PCI tail");
+_Static_assert(sizeof(boot_handoff_t)==156u,"boot handoff ABI size");
 #endif
 
 #endif

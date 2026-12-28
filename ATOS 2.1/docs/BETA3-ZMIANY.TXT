@@ -1,0 +1,29 @@
+ATOS 2.1-beta3 (2026-12-28)
+- PCI na kartach Aramis 040/060 (mostek PLX 9054, 3 sloty): BIOS wykrywa
+  mostek i robi PCI Plug and Play, jadro laduje sterownik karty z
+  \SYSTEM\DRV: RADEON7K.SYS (Radeon 7000/VE, R100/RV100/RV200),
+  RADEON9K.SYS (Radeon 9000/9200, RV250/RV280), GF3.SYS (GeForce3/4 Ti)
+- 68060: emulacja brakujacych instrukcji calkowitych (64-bitowe MUL/DIV,
+  MOVEP - wektor 61, system/emu060.c), cache 040/060 (CPUSHA)
+- 68040: wykrywanie LC/EC040 w BIOS-ie, kod jadra w TT/ALT-RAM takze na 040
+- ATOSBOOT.PRG (start spod TOS/EmuTOS) dziala tez na 68040/68060
+- ARABENCH.APP: test wydajnosci CPU/pamieci/PCI
+- SYSINFO: model karty PCI, odswiezenie po benchmarku
+- jadro tylko dla 68020+ (030/040/060, takze bez FPU); 68000/68010:
+  BIOS laduje zamrozone jadro \SYSTEM\KERNEL0.SYS (ostatnia wersja 68000,
+  04.12.2026)
+- jadro A/B: po 30 s pracy pulpitu jadro zapisuje sie jako
+  \SYSTEM\KERNEL.BAK; gdy KERNEL.SYS jest uszkodzony, BIOS bierze kopie;
+  klawisz B w menu BIOS-u = start z KERNEL.BAK
+- zapis plikow odporny na reset/zanik zasilania (nowa tresc w wolnych
+  klastrach, przelaczenie jednym zapisem sektora)
+- tryb ST (pelny ekran) na 040/060: komunikat "ST MODE NEEDS A 68030",
+  program TOS idzie do okna
+- pulpit: wiele okien plikow naraz, przeciaganie prawym przyciskiem z menu
+  COPY HERE / MOVE HERE, nowy wyglad, czcionka UI 8x16 z malymi literami
+- szybsze rysowanie: kopiowanie MOVEM.L, wysylka na karte tylko zmienionych
+  slow, dock nie odrysowuje sie przy zmianie okna, statystyki raz na takt
+- sterowniki PCI budowane dla 68020+ (wczesniej -m68000 + libgcc z
+  bezwzglednym JSR: 68060 trafial w nielegalna instrukcje przy starcie)
+
+Poprzednia wersja: BETA2-ZMIANY.TXT

@@ -149,5 +149,10 @@ typedef struct {
     int (*dirty_get)(uint8_t index,kgfx_rect_t *rectangle);
 } kgfx_service_t;
 const kgfx_service_t *kgfx_get_service(void);
+/* UI font glyph (8x16) for code; classic EmuTOS glyph when kgfx_ui_font==0. */
+const uint8_t *kgfx_ui_glyph(uint8_t code);
+extern uint8_t kgfx_ui_font;
+/* Title-case display form of an all-uppercase label (see kernel_graphics.c). */
+void kgfx_ui_label(const char *in,char *out,unsigned max);
 
 #endif

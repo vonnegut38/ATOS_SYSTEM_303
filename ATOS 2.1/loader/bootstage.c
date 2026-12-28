@@ -1,3 +1,4 @@
+#include "pci_pnp.h"
 #include "boot_protocol.h"
 #include "config.h"
 #include "console.h"
@@ -115,14 +116,46 @@ static int read_kernel_header(const boot_file_t *f,kernel_header_t *h)
     return 1;
 }
 
+/* KERNEL.SYS is built for the 68020+.  On a 68000/010 its entry returns at
+   once, and the frozen 68000 kernel \SYSTEM\KERNEL0.SYS is used instead (also
+   tried first there, so an old-CPU machine does not load the big kernel). */
+static void start_kernel_file(const char kernel_name[11],const char *shown);
+/* A/B kernel.  KERNEL.BAK is the last kernel that ran the desktop for 30 s
+   (the kernel promotes itself, see kernel_ab_tick).  It is used when the
+   user asks for it (B in the BIOS countdown/menu) or when KERNEL.SYS is
+   missing, damaged or refuses to start; a return from start_kernel_file()
+   always means that file did not take over. */
+static uint8_t boot_backup_requested;
+void boot_select_backup(void){boot_backup_requested=1u;}
 static void start_kernel(void)
 {
-    static const char kernel_name[11]={'K','E','R','N','E','L',' ',' ','S','Y','S'};
+    static const char k020[11]={'K','E','R','N','E','L',' ',' ','S','Y','S'};
+    static const char k000[11]={'K','E','R','N','E','L','0',' ','S','Y','S'};
+    static const char kbak[11]={'K','E','R','N','E','L',' ',' ','B','A','K'};
+    if(g_system.cpu_type<CPU_68020){
+        start_kernel_file(k000,"KERNEL0.SYS");
+        post_status_line();
+        console_puts("ATOS NEEDS A 68020/030+ (KERNEL0.SYS FOR 68000 MISSING)  ");
+        return;
+    }
+    if(!boot_backup_requested){
+        handoff.boot_flags=0;
+        start_kernel_file(k020,"KERNEL.SYS");
+    }
+    handoff.boot_flags=BOOT_FLAG_BACKUP;
+    start_kernel_file(kbak,"KERNEL.BAK");
+    handoff.boot_flags=0;
+    post_status_line();
+    console_puts(boot_backup_requested?"KERNEL.BAK NOT USABLE           ":
+                 "KERNEL.SYS AND KERNEL.BAK NOT USABLE   ");
+}
+static void start_kernel_file(const char kernel_name[11],const char *shown)
+{
     static const char kernel_magic[8]={'A','S','Y','S','K','E','R','N'};
     boot_file_t file;uint32_t entry;kernel_header_t hdr;
-    post_draw_progress(5u,"LOADING KERNEL.SYS");
+    post_draw_progress(5u,shown[6]=='0'?"LOADING KERNEL0.SYS":shown[7]=='B'?"LOADING KERNEL.BAK":"LOADING KERNEL.SYS");
     if(locate_system_file(active_id,g_system.acsi_part_start[active_part],kernel_name,&file)!=1){
-        post_status_line();console_puts("KERNEL.SYS NOT FOUND        ");return;
+        post_status_line();console_puts(shown);console_puts(" NOT FOUND        ");return;
     }
     if(!read_kernel_header(&file,&hdr)){
         post_status_line();console_puts("KERNEL HEADER READ FAILED   ");return;
@@ -264,7 +297,7 @@ void boot_stage2_run(void)
     handoff.blitter_present=g_system.blitter_present;
     handoff.blitter_enabled=g_system.blitter_enabled;
     result=locate_system_file(id,g_system.acsi_part_start[part],boot_name,&file);
-    if(result==1&&load_image(&file,boot_magic,BOOT_IMAGE_VERSION,0x00008000UL,0x00008000UL,&entry)){post_draw_progress(5u,"STARTING BOOT.SYS");active_id=id;active_part=part;handoff.magic=BOOT_HANDOFF_MAGIC;handoff.version=BOOT_HANDOFF_VERSION;handoff.size=sizeof(handoff);handoff.machine_type=g_system.machine_type;handoff.cpu_type=g_system.cpu_type;handoff.fpu_type=g_system.fpu_type;handoff.clock_mhz=g_system.clock_mhz;handoff.clock_known=g_system.clock_known;handoff.reserved0=(uint8_t)(0x80u|g_system.nova_adapter);handoff.reserved1=g_system.nova_chipset;handoff.netusbee_ethernet=g_system.netusbee_ethernet;handoff.netusbee_usb=g_system.netusbee_usb;handoff.video_mode=g_system.video_mode;handoff.boot_acsi_id=id;handoff.boot_partition=part;handoff.blitter_present=g_system.blitter_present;handoff.blitter_enabled=g_system.blitter_enabled;handoff.st_ram_bytes=g_system.ram_bytes;handoff.tt_ram_bytes=g_system.tt_ram_bytes;handoff.boot_progress=post_boot_progress;handoff.console_clear=console_clear;handoff.console_puts=console_puts;handoff.console_put_u32=console_put_u32;handoff.start_kernel=start_kernel;handoff.load_module=load_module_service;handoff.acsi_read_sector=acsi_read_sector;handoff.console_text_copy=console_text_copy;handoff.nova_initialized=g_system.nova_initialized;handoff.card_video_mode=(g_system.nova_initialized&&g_config.video_mode==CFG_MODE_640)?CFG_MODE_800:g_config.video_mode;handoff.video_force_shifter=g_system.video_force_shifter;handoff.reset=bios_reset;handoff.video_boot_ok=bios_video_boot_ok;handoff.acsi_write_sector=acsi_write_sector;handoff.floppy_mount=fat12_mount;handoff.floppy_dir=fat12_dir;handoff.floppy_read_file=fat12_read_file;{extern char __rom_start[];extern const char g_bios_version[];handoff.bios_base=(uint32_t)(uintptr_t)__rom_start;handoff.bios_version=g_bios_version;handoff.bios_in_ttram=(uint8_t)(handoff.bios_base>=0x01000000UL);handoff.isa_pnp=&g_isa_pnp;handoff.isa_state=g_isa_pnp_state;handoff.reserved21=0;}
+    if(result==1&&load_image(&file,boot_magic,BOOT_IMAGE_VERSION,0x00008000UL,0x00008000UL,&entry)){post_draw_progress(5u,"STARTING BOOT.SYS");active_id=id;active_part=part;handoff.magic=BOOT_HANDOFF_MAGIC;handoff.version=BOOT_HANDOFF_VERSION;handoff.size=sizeof(handoff);handoff.machine_type=g_system.machine_type;handoff.cpu_type=g_system.cpu_type;handoff.fpu_type=g_system.fpu_type;handoff.clock_mhz=g_system.clock_mhz;handoff.clock_known=g_system.clock_known;handoff.reserved0=(uint8_t)(0x80u|g_system.nova_adapter);handoff.reserved1=g_system.nova_chipset;handoff.netusbee_ethernet=g_system.netusbee_ethernet;handoff.netusbee_usb=g_system.netusbee_usb;handoff.video_mode=g_system.video_mode;handoff.boot_acsi_id=id;handoff.boot_partition=part;handoff.blitter_present=g_system.blitter_present;handoff.blitter_enabled=g_system.blitter_enabled;handoff.st_ram_bytes=g_system.ram_bytes;handoff.tt_ram_bytes=g_system.tt_ram_bytes;handoff.boot_progress=post_boot_progress;handoff.console_clear=console_clear;handoff.console_puts=console_puts;handoff.console_put_u32=console_put_u32;handoff.start_kernel=start_kernel;handoff.load_module=load_module_service;handoff.acsi_read_sector=acsi_read_sector;handoff.console_text_copy=console_text_copy;handoff.nova_initialized=g_system.nova_initialized;handoff.card_video_mode=(g_system.nova_initialized&&g_config.video_mode==CFG_MODE_640)?CFG_MODE_800:g_config.video_mode;handoff.video_force_shifter=g_system.video_force_shifter;handoff.reset=bios_reset;handoff.video_boot_ok=bios_video_boot_ok;handoff.acsi_write_sector=acsi_write_sector;handoff.floppy_mount=fat12_mount;handoff.floppy_dir=fat12_dir;handoff.floppy_read_file=fat12_read_file;{extern char __rom_start[];extern const char g_bios_version[];handoff.bios_base=(uint32_t)(uintptr_t)__rom_start;handoff.bios_version=g_bios_version;handoff.bios_in_ttram=(uint8_t)(handoff.bios_base>=0x01000000UL);handoff.isa_pnp=&g_isa_pnp;handoff.isa_state=g_isa_pnp_state;{extern pci_pnp_result_t g_pci_pnp;extern uint8_t g_pci_state;handoff.pci_pnp=&g_pci_pnp;handoff.pci_state=g_pci_state;}handoff.boot_flags=0;}
 handoff.disk_known=0;handoff.disk_name[0]=0;handoff.disk_sectors=0;handoff.disk_sector_bytes=0;
 handoff.acsi_devices=g_system.acsi_devices;handoff.ide_units=g_system.ide_units;
 if(id==BLOCK_FLOPPY_ID)handoff.disk_known=1;   /* floppy: identity known, no model */

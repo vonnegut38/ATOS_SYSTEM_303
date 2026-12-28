@@ -68,7 +68,8 @@ const void *kernel_find_service(uint32_t id,uint16_t minimum_version)
     so a new one cannot silently shift the vtable. */
  static const kernel_video_service_t service={KERNEL_VIDEO_MAGIC,KERNEL_VIDEO_VERSION,
   (uint16_t)sizeof(kernel_video_service_t),vofa_et4000_init,test_set_mode,
-  test_mode_info,test_mode_index,0,0,0};
+  test_mode_info,test_mode_index,0,0,0,
+  0,0,0,0,0,0,0};   /* v5 (PCI card) members: not a PCI driver */
  (void)id;(void)minimum_version;return &service;}
 static void run(uint8_t mode,uint8_t cpu,uint32_t ram,const kernel_timer_service_t *t)
 {logtext[0]=0;probes=activations=0;mode_sets=0;kvideo_boot(mode,cpu,ram,t);}

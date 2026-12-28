@@ -5,6 +5,7 @@
 #include "fdc.h"
 #include "fat12.h"
 #include "isa_pnp.h"
+#include "pci_bus.h"
 
 static uint8_t fdc_sector[512];
 
@@ -43,6 +44,25 @@ void hardware_inventory_run(void)
     console_puts(g_system.netusbee_ethernet ? "RTL8019 PRESENT\n" : "NOT PRESENT\n");
     console_puts("NETUSBEE USB  ");
     console_puts(g_system.netusbee_usb ? "ISP1160 PRESENT\n" : "NOT PRESENT\n");
+    console_puts("PCI           ");             /* Aramis v5 PCI option (hw/pci_bus.c) */
+    if(g_pci_state==PCI_STATE_DEVICES){
+        static const char h[]="0123456789ABCDEF";unsigned i,k;
+        console_put_u32(g_pci_pnp.nfuncs);console_puts(" DEVICE(S) BEHIND THE PLX 9054\n");
+        for(i=0;i<g_pci_pnp.nfuncs;++i){
+            const pci_func_t *f=&g_pci_pnp.func[i];char t[10];int j;
+            console_puts("  ");t[0]=h[(f->dev>>4)&15u];t[1]=h[f->dev&15u];t[2]='.';t[3]=h[f->fn&7u];t[4]=' ';t[5]=0;console_puts(t);
+            for(j=3;j>=0;--j){t[3-j]=h[(f->vendor>>(4*j))&15u];}
+            t[4]=':';t[5]=0;console_puts(t);
+            for(j=3;j>=0;--j){t[3-j]=h[(f->device>>(4*j))&15u];}
+            t[4]=' ';t[5]=0;console_puts(t);
+            console_puts(pci_class_name(f->class_rev));
+            for(k=0;k<f->nranges&&k<3u;++k){console_puts(f->range[k].is_io?" IO ":" MEM ");
+                for(j=7;j>=0;--j){t[7-j]=h[(f->range[k].cpu_base>>(4*j))&15u];}
+                t[8]=0;console_puts(t);}
+            if(f->problem)console_puts(" NO ROOM");
+            console_putc('\n');
+        }
+    }else console_puts(g_pci_state==PCI_STATE_EMPTY?"PLX 9054, NO CARD\n":"NO PCI OPTION\n");
     console_puts("ISA PNP       ");
     if(g_isa_pnp_state==ISA_PNP_STATE_NO_BUS||g_isa_pnp_state==ISA_PNP_STATE_NOT_RUN)console_puts("NO ISA BUS\n");
     else if(!g_isa_pnp.ncards)console_puts("VOFA BUS, NO PNP CARDS\n");

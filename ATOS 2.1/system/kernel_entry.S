@@ -11,15 +11,26 @@
     .section .text.startup,"ax"
     .globl kernel_entry
 kernel_entry:
-    /* Kernel code to TT-RAM (linker/kernel-sys.ld).  Only with a 68020/030
-       (cache handling below) and at least 4 MB of TT-RAM - an ST with a 030
-       card and ST-RAM alone keeps running the code from ST-RAM.  Handoff:
+    /* This kernel is compiled for the 68020+ (Makefile KCPU).  On a 68000 or
+       68010 (handoff cpu_type < 2) return to the BIOS with d0 = -1 before any
+       020 instruction runs: the BIOS then tries \SYSTEM\KERNEL0.SYS, the
+       frozen 68000 kernel.  This file is assembled for the 68000. */
+    move.l 4(%sp),%a0
+    cmpi.b #2,9(%a0)
+    bhs.s 0f
+    moveq #-1,%d0
+    rts
+0:
+    /* Kernel code to TT/ALT-RAM (linker/kernel-sys.ld).  With a 68020/030/040
+       (cache handling below) and at least 4 MB of TT/ALT-RAM - an ST with a
+       030 card and ST-RAM alone keeps running the code from ST-RAM.  Handoff:
        cpu_type at +9, tt_ram_bytes at +26 (kernel_main.c checks both). */
     move.l 4(%sp),%a0
     move.b 9(%a0),%d0
+    move.b %d0,%d7                     /* cpu_type, for the cache step */
     cmpi.b #2,%d0
     blo 9f
-    cmpi.b #3,%d0
+    cmpi.b #4,%d0
     bhi 9f
     cmpi.l #0x00400000,26(%a0)
     blo 9f
@@ -69,8 +80,14 @@ kernel_entry:
     move.l %d4,%d0
     add.l %d6,%d0
     move.l %d0,kernel_tt_text_hi
+    cmpi.b #4,%d7
+    bhs.s 8f
     moveq #9,%d0
-    .word 0x4e7b,0x0002                /* movec d0,cacr: I-cache on + clear it */
+    .word 0x4e7b,0x0002                /* 020/030: movec d0,cacr: I-cache on + clear it */
+    bra.s 9f
+8:  .word 0xf4f8                       /* 040: cpusha bc - the copied code leaves the
+                                          (copyback) D-cache for RAM, stale lines
+                                          leave the I-cache; CACR stays as set */
 9:
     lea __bss_start,%a0
     lea __bss_end,%a1
@@ -130,6 +147,12 @@ kernel_exception_install:
     move.l #kernel_trap13,180
     move.l #kernel_trap14,184
     move.l #kernel_trap15,188
+    /* 68060: vector 61 = unimplemented integer instruction (64-bit MUL/DIV,
+       MOVEP); system/emu060.c emulates them like Motorola's 060SP. */
+    cmpi.b #5,kernel_cpu_type      /* CPU_68060 */
+    bne.s 2f
+    move.l #kernel_unimp_int,0xf4
+2:
     rts
 
     .globl kernel_preemption_enable
@@ -360,6 +383,41 @@ kernel_fault:
     kernel_unhandled_trap kernel_trap13,45
     kernel_unhandled_trap kernel_trap14,46
     kernel_unhandled_trap kernel_trap15,47
+    kernel_unhandled_trap kernel_unimp_fault,61
+
+    /* 68060 unimplemented integer instruction: format 0 frame (SR, PC of the
+       instruction, vector word).  d0-a6 and the interrupted a7 go to the C
+       emulator as r[16]; on success the registers come back and RTE resumes
+       after the instruction, otherwise it is reported like any fault. */
+    .extern emu060_unimp
+kernel_unimp_int:
+    lea -64(%sp),%sp
+    movem.l %d0-%d7/%a0-%a6,(%sp)
+    lea 64(%sp),%a0
+    btst #5,(%a0)
+    bne.s 1f
+    move.l %usp,%a1
+    bra.s 2f
+1:  lea 8(%a0),%a1
+2:  move.l %a1,60(%sp)
+    pea 2(%a0)
+    pea (%a0)
+    pea 8(%sp)
+    jsr emu060_unimp
+    lea 12(%sp),%sp
+    tst.l %d0
+    beq.s 4f
+    lea 64(%sp),%a0
+    btst #5,(%a0)
+    bne.s 3f
+    move.l 60(%sp),%a1
+    move.l %a1,%usp
+3:  movem.l (%sp),%d0-%d7/%a0-%a6
+    lea 64(%sp),%sp
+    rte
+4:  movem.l (%sp),%d0-%d7/%a0-%a6
+    lea 64(%sp),%sp
+    bra kernel_unimp_fault
 
 kernel_try_user_fault:
     /* BSR adds four bytes before the hardware SR. A supervisor fault must

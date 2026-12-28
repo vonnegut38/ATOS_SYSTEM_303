@@ -65,12 +65,15 @@ typedef enum {
 int probe_read8(uint32_t address, uint8_t *value);
 int probe_read16(uint32_t address, uint16_t *value);
 int probe_read32(uint32_t address, uint32_t *value);
+int probe_write32(uint32_t address, uint32_t value);
 int probe_write8(uint32_t address, uint32_t value);
 int probe_rw32(uint32_t address);
 int cpu_probe_vbr(void);
 int cpu_probe_extb(void);
 int cpu_probe_tc(void);
 int cpu_probe_urp(void);
+int cpu_probe_itt(void);
+int cpu_probe_040_cacr(void);
 int cpu_probe_pcr(void);
 int cpu_probe_030_cacr(void);
 void exception_install(void);

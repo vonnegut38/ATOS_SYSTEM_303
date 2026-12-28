@@ -11,6 +11,8 @@ extern void kernel_ikbd_poll_capture(void);
 #include "kgfx_mono.h"
 #include "st_raster.h"
 #include "font8.h"
+extern uint8_t wm_blit_misaligned_ok;   /* 68020+: misaligned longs are fine */
+#define CHUNKY_UNALIGNED_OK wm_blit_misaligned_ok
 #include "chunky_raster.h"
 #include "kernel_blitter.h"
 #include "kernel_wm.h"
@@ -59,6 +61,36 @@ void kgfx_icons_small_px(uint16_t px){if(px==16u||px==32u)icon_small_px=px;}
 uint16_t kgfx_icons_small_size(void){return icon_small_px;}
 /* 1 = etykiety ikon pulpitu z ciemnym cieniem 1 px (jasna tapeta-obraz). */
 uint8_t kgfx_label_shadow;
+/* UI font (include/ui_font16.inc): mixed-case 8x16 in the same cell as the
+   EmuTOS system font, used by the colour (8 bpp) desktop, its windows and the
+   window titles.  Mono keeps the EmuTOS font (EmuDesk look).  LOOK.CFG FONT=0
+   switches back to the classic font. */
+#include "ui_font16.inc"
+uint8_t kgfx_ui_font=1u;
+/* Display form of an all-uppercase 8.3 label (FAT names, "MY ATARI") for the
+   UI font: words of 4+ characters and "MY" become Title case ("ARKANOID" ->
+   "Arkanoid", "PRE2" -> "Pre2"); shorter words stay as they are, because they
+   are usually acronyms (TOS, RAM, USB).  A label that already has a lowercase
+   letter is kept verbatim.  Display only: the name itself never changes. */
+void kgfx_ui_label(const char *in,char *out,unsigned max)
+{
+    unsigned i=0,j,start,lower=0;
+    if(!max)return;
+    for(j=0;in[j];++j)if(in[j]>='a'&&in[j]<='z'){lower=1;break;}
+    while(in[i]&&i+1u<max){
+        start=i;
+        while(in[i]&&in[i]!=' '&&i+1u<max){out[i]=in[i];++i;}
+        if(kgfx_ui_font&&!lower&&out[start]>='A'&&out[start]<='Z'&&((i-start)>=4u||((i-start)==2u&&out[start]=='M'&&out[start+1]=='Y')))
+            for(j=start+1u;j<i;++j)if(out[j]>='A'&&out[j]<='Z')out[j]=(char)(out[j]+32);
+        while(in[i]==' '&&i+1u<max){out[i]=' ';++i;}
+    }
+    out[i]=0;
+}
+const uint8_t *kgfx_ui_glyph(uint8_t code)
+{
+    if(kgfx_ui_font&&code>=32u&&code<=126u)return ui_font16[code-32u];
+    return emutos_system_font[code];
+}
 /* Tapeta-obraz (wzor 5): piksele 8 bpp z \SYSTEM\WALL.DAT, indeksy palety
    absolutne (dzielona paleta ikon 20..235), skalowane do ekranu. */
 static const uint8_t *wall_img;static uint16_t wall_w,wall_h;
@@ -86,6 +118,7 @@ static int16_t cursor_x,cursor_y;
 static uint8_t cursor_width,cursor_height,cursor_is_visible;
 static volatile uint8_t *desktop_framebuffer;
 static volatile uint8_t *desktop_backbuffer;
+static uint32_t desktop_capacity=KGFX_MAX_FRAME_BYTES;   /* see desktop_grow() */
 static uint8_t desktop_is_active,desktop_hidden;
 static uint16_t console_palette[16];
 /* The buffer kvideo_flush() copies into the adapter. While the text console
@@ -343,7 +376,10 @@ static cursor_guard_t cursor_guard_begin(int32_t x,int32_t y,int32_t width,int32
 {
     kgfx_overlay_hide();
     cursor_guard_t guard;guard.x=cursor_x;guard.y=cursor_y;guard.active=0;
-    if(cursor_intersects(x,y,width,height)){guard.active=1;kgfx_cursor_hide();}
+    /* A batch into a window surface (kgfx_offscreen) never touches the screen,
+       and its coordinates are surface-relative: hiding the on-screen pointer
+       for it only cost a save-under restore + redraw per drawing call. */
+    if(!kgfx_offscreen&&cursor_intersects(x,y,width,height)){guard.active=1;kgfx_cursor_hide();}
     return guard;
 }
 
@@ -1094,22 +1130,41 @@ void kgfx_copy_rect(int32_t sx,int32_t sy,int32_t width,int32_t height,int32_t d
     mark_dirty(dx,dy,width,height);cursor_guard_end(guard);
 }
 
+uint32_t kdbg_text_cyc[4];   /* probe (hires units): [0] setup, [1] glyph loop, [2] glyphs */
 void kgfx_text(int32_t x,int32_t y,const char *text,uint8_t foreground,
                uint8_t background,int opaque)
 {
+    extern uint32_t kernel_user_hires_clock(void);
+    uint32_t tp0=kernel_user_hires_clock(),tp1;
     surface_t surface;cursor_guard_t guard;int32_t origin=x;uint16_t row;uint8_t bits,bit;
     const uint8_t *glyph;if(!text)return;
-    kgfx_overlay_hide();guard.x=cursor_x;guard.y=cursor_y;guard.active=cursor_is_visible;
+    kgfx_overlay_hide();guard.x=cursor_x;guard.y=cursor_y;
+    /* Text into a window surface: the pointer is not in it (see cursor_guard_begin).
+       Hiding and re-showing it for every string was most of the cost of a
+       file list (~7 ms per line in Hatari). */
+    guard.active=(uint8_t)(cursor_is_visible&&!kgfx_offscreen);
     if(guard.active)kgfx_cursor_hide();
     surface=active_surface();
-    while(*text){if(*text=='\n'){x=origin;y+=16;text++;continue;}{
+    tp1=kernel_user_hires_clock();kdbg_text_cyc[0]+=tp1-tp0;
+    {
+    /* Per line, not per glyph: the row address (a __mulsi3 call on the
+       68000 build) and the font choice. */
+    const uint32_t pitch=(uint32_t)surface.line_words*2u;
+    volatile uint8_t *line=0;int line_ok=0;
+    const uint8_t (*ui)[16]=(desktop_is_active&&surface.chunky&&kgfx_ui_font)?ui_font16:0;
+    while(*text){if(*text=='\n'){x=origin;y+=16;text++;line=0;continue;}{
         uint8_t code=(uint8_t)*text++;
-        glyph=(desktop_is_active&&code!=0xf6u&&code!=0xf7u)?
-            emutos_system_font[code]:font_glyph((char)code,1u);
+        if(ui&&code>=32u&&code<=126u)glyph=ui[code-32u];
+        else glyph=(desktop_is_active&&code!=0xf6u&&code!=0xf7u)?
+            (surface.chunky?kgfx_ui_glyph(code):emutos_system_font[code]):font_glyph((char)code,1u);
     }
-        if(surface.chunky&&x>=0&&y>=0&&x+8<=graphics.width&&y+16<=graphics.height)
-            chunky_glyph((volatile uint8_t *)surface.words+(uint32_t)y*surface.line_words*2u+x,
-                (uint32_t)surface.line_words*2u,glyph,foreground,background,opaque);
+        ++kdbg_text_cyc[2];
+        if(surface.chunky&&!line){
+            line_ok=(y>=0&&y+16<=graphics.height);
+            line=(volatile uint8_t *)surface.words+(uint32_t)(line_ok?y:0)*pitch;
+        }
+        if(surface.chunky&&line_ok&&x>=0&&x+8<=graphics.width)
+            chunky_glyph(line+x,pitch,glyph,foreground,background,opaque);
         else if(!surface.chunky&&surface.planes==1u&&x>=0&&y>=0&&x+8<=graphics.width&&y+16<=graphics.height)
             mono_glyph(surface.words,surface.line_words,(uint16_t)x,(uint16_t)y,glyph,foreground,background,opaque);
         else for(row=0;row<16u;++row){bits=glyph[row];for(bit=0;bit<8u;++bit){
@@ -1118,6 +1173,8 @@ void kgfx_text(int32_t x,int32_t y,const char *text,uint8_t foreground,
                 else if(opaque)surface_pixel_set(&surface,(uint16_t)px,(uint16_t)py,background);}}}
         mark_dirty(x,y,8,16);x+=8;
     }
+    }
+    kdbg_text_cyc[1]+=kernel_user_hires_clock()-tp1;
     cursor_guard_end(guard);
 }
 
@@ -1319,6 +1376,31 @@ int kgfx_video_reconfigure(uint16_t width,uint16_t height)
     return kgfx_video_reconfigure_format(width,height,1u);
 }
 int32_t kdbg_mode_result=777;   /* diagnostics: last kgfx_video_reconfigure_format step */
+/* Bytes the pinned desktop frame (and back buffer) can hold.  It starts at
+   KGFX_MAX_FRAME_BYTES; a PCI card's larger modes (1280x1024 and up, 22.12.2026)
+   move both buffers to bigger TT-RAM blocks before the card is reprogrammed. */
+static int desktop_grow(uint32_t bytes)
+{
+    volatile uint8_t *nf,*nb=0;
+    if(bytes<=desktop_capacity)return 0;
+    if(!desktop_framebuffer)return -1;
+    bytes=(bytes+255u)&~255u;
+    nf=(volatile uint8_t *)kmem_alloc(bytes,256u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE|KMEM_SUPERVISOR,1);
+    if(!nf)return -1;
+    if(desktop_backbuffer){
+        nb=(volatile uint8_t *)kmem_alloc(bytes,256u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE|KMEM_SUPERVISOR,1);
+        if(!nb){(void)kmem_free((void *)nf,KMEM_OWNER_KERNEL);return -1;}
+        (void)kmem_pin((void *)nb,KMEM_OWNER_KERNEL);
+    }
+    (void)kmem_pin((void *)nf,KMEM_OWNER_KERNEL);
+    kgfx_cursor_hide();kgfx_overlay_hide();
+    if(graphics.framebuffer==desktop_framebuffer)graphics.framebuffer=nf;
+    (void)kmem_release((void *)desktop_framebuffer,KMEM_OWNER_KERNEL);
+    desktop_framebuffer=nf;
+    if(desktop_backbuffer){(void)kmem_release((void *)desktop_backbuffer,KMEM_OWNER_KERNEL);desktop_backbuffer=nb;}
+    desktop_capacity=bytes;
+    return 0;
+}
 int kgfx_video_reconfigure_format(uint16_t width,uint16_t height,uint8_t bpp)
 {
     int result;
@@ -1329,7 +1411,7 @@ int kgfx_video_reconfigure_format(uint16_t width,uint16_t height,uint8_t bpp)
     if(!kvideo_is_vofa())return -0x3f3;
     /* Reject a mode the pinned desktop framebuffer cannot hold, BEFORE the
        card is reprogrammed (1024x768x256 needs 786432 bytes). */
-    if(bytes>KGFX_MAX_FRAME_BYTES)return -0x3f4;
+    if(bytes>desktop_capacity&&desktop_grow(bytes)<0)return -0x3f4;
 #if CONFIG_WM
     /* Reserve all backing stores before changing the adapter. */
     if(kernel_wm_prepare_mode(width,height,bpp)<0)return -0x3f4;
@@ -1407,7 +1489,7 @@ static void theme_icon(const surface_t *s,int32_t cx,int32_t cy,int32_t cw,int32
                 (data[y*2+(x>>4)]&bit)?(invert?paper:ink):(invert?ink:paper));
     }
     for(k=0;k<(int32_t)len;k++){
-        glyph=emutos_system_font[(uint8_t)label[k]];
+        glyph=s->chunky?kgfx_ui_glyph((uint8_t)label[k]):emutos_system_font[(uint8_t)label[k]];
         for(y=0;y<16;y++)for(x=0;x<8;x++){
             int32_t px=label_x+k*8+x,py=iy+32+y;
             if(px<cx||py<cy||px>=cx+cw||py>=cy+ch)continue;
@@ -1520,7 +1602,15 @@ static void icon_blit(const surface_t *s,int32_t x,int32_t y,const icon_color_t 
             if(b==b1-1)m&=rm;
             if(!m)continue;
             sp=prow+(b<<3);dp=row+(b<<3);
-            if(m==0xffu){
+            if(m==0xffu&&(CHUNKY_UNALIGNED_OK||!(((uintptr_t)sp|(uintptr_t)dp)&3u))){
+                /* Eight opaque pixels as two longs: a per-byte modular add of
+                   the palette base (no carry between pixels), so the result
+                   is bit-identical to the byte loop below. */
+                const uint32_t B=(uint32_t)ICON_PAL_BASE*0x01010101u;
+                uint32_t v0=*(const uint32_t *)(const void *)sp,v1=*(const uint32_t *)(const void *)(sp+4);
+                *(volatile uint32_t *)(void *)dp=((v0&0x7f7f7f7fu)+(B&0x7f7f7f7fu))^((v0^B)&0x80808080u);
+                *(volatile uint32_t *)(void *)(dp+4)=((v1&0x7f7f7f7fu)+(B&0x7f7f7f7fu))^((v1^B)&0x80808080u);
+            }else if(m==0xffu){
                 dp[0]=(uint8_t)(ICON_PAL_BASE+sp[0]);dp[1]=(uint8_t)(ICON_PAL_BASE+sp[1]);
                 dp[2]=(uint8_t)(ICON_PAL_BASE+sp[2]);dp[3]=(uint8_t)(ICON_PAL_BASE+sp[3]);
                 dp[4]=(uint8_t)(ICON_PAL_BASE+sp[4]);dp[5]=(uint8_t)(ICON_PAL_BASE+sp[5]);
@@ -1543,7 +1633,8 @@ void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
         if(!ic->mask||!ic->pixels)return;
     }else
         ic=&icon_color_table[id];
-    if(label){while(label[len]&&len<12u)++len;}
+    char shown[13];
+    if(label){kgfx_ui_label(label,shown,sizeof shown);label=shown;while(label[len]&&len<12u)++len;}
     w=(int32_t)(len*8u);
     s=active_surface();
     if(!s.chunky)return;              /* mono: the ink/paper path still applies */
@@ -1562,7 +1653,14 @@ void kgfx_icon_color(int32_t x,int32_t y,uint8_t id,const char *label)
          int32_t o=pass?0:1;uint8_t col=(uint8_t)(pass?1u:0u);
          for(k=0;k<(int32_t)len;k++){
              int32_t gx=lx+k*8+o,gy=ly+o;volatile uint8_t *row;
-             glyph=emutos_system_font[(uint8_t)label[k]];
+             glyph=kgfx_ui_glyph((uint8_t)label[k]);
+             if(gx>=cx&&gx+8<=cx+cw&&gy>=cy&&gy+16<=cy+ch){
+                 /* Wholly inside the clip (the usual case): the masked glyph
+                    writer, not 128 tested pixels per pass. */
+                 chunky_glyph((volatile uint8_t *)s.words+(uint32_t)gy*(uint32_t)s.line_words*2u+(uint32_t)gx,
+                              (uint32_t)s.line_words*2u,glyph,col,0u,0);
+                 continue;
+             }
              row=(volatile uint8_t *)s.words+(uint32_t)gy*(uint32_t)s.line_words*2u;
              for(py=0;py<16u;py++,row+=(uint32_t)s.line_words*2u){
                  uint8_t bits=glyph[py];int32_t ty=gy+(int32_t)py;
@@ -1932,7 +2030,7 @@ static void kgfx_draw_batch_inner(const gui_draw_t *list,uint32_t count)
        so WM application windows stayed blank. */
     use_backbuffer=(target==desktop_framebuffer)||!kernel_wm_enabled();
     if(use_backbuffer&&!desktop_backbuffer){
-        desktop_backbuffer=(volatile uint8_t *)kmem_alloc(KGFX_MAX_FRAME_BYTES,256u,KMEM_OWNER_KERNEL,
+        desktop_backbuffer=(volatile uint8_t *)kmem_alloc(desktop_capacity,256u,KMEM_OWNER_KERNEL,
             KMEM_READ|KMEM_WRITE|KMEM_SUPERVISOR,1);   /* TT-RAM, jak ramka */
         if(desktop_backbuffer)kmem_pin((void *)desktop_backbuffer,KMEM_OWNER_KERNEL);
     }

@@ -1481,8 +1481,13 @@ static void world_kill_try(void)
         return;					/* not the program's own code */
     if (stub[0] != 0x4267u) {			/* clr.w -(sp); trap #1; bra.s * */
         stub[0] = 0x4267u; stub[1] = 0x4E41u; stub[2] = 0x60FEu;
-        __asm__ __volatile__("dc.l 0x4e7a0002\n\tor.w #0x0808,%%d0\n\tdc.l 0x4e7b0002"
-                             ::: "d0", "memory");	/* movec cacr: clear both caches */
+        {extern uint8_t kernel_cpu_type;
+         if (kernel_cpu_type >= 4u)		/* 040/060: CACR has no clear bits */
+             __asm__ __volatile__(".word 0xf4f8" ::: "memory");	/* cpusha bc */
+         else
+             __asm__ __volatile__("dc.l 0x4e7a0002\n\tor.w #0x0808,%%d0\n\tdc.l 0x4e7b0002"
+                                  ::: "d0", "memory");	/* movec cacr: clear both caches */
+        }
     }
     *(uint32_t *)(uintptr_t)(frame + 2) = WORLD_KILL_STUB;
     /* Served here: withdraw the AES-side request too.  Left set, it killed

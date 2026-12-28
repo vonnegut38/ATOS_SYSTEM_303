@@ -1,75 +1,308 @@
-# ATOS 2.1 — system dla Atari ST/TT (m68000, TF536, ET4000/VOFA)
+# ATOS 2.1 — system operacyjny dla Atari Mega ST z akceleratorem 68030 / 68040 / 68060
 
-Własny system operacyjny: jądro, kompozytor okien, pulpit i zestaw aplikacji.
-Uruchamiany na Atari ST/TT (emulator Hatari albo sprzęt z TF536) z kartą ET4000/VOFA.
-**Aktualna linia projektu to `ATOS 2.1/`** — poprzednie etapy (ATOS v10 na źródłach
-EmuTOS, `files-pasted-by-the-user-projekt/`, `atari-030-port/`) zostają w repo jako
-archiwum.
+**Wersja: 2.1-beta3 (28.12.2026)** · licencja GPL-2.0-or-later · sprzęt kart Aramis: CC BY-NC-SA 4.0
+([osobne repozytorium](https://github.com/vonnegut38/aramis060))
 
-- **Punkt wejścia / stan projektu:** [PRZEKAZANIE-2026-10-17.txt](PRZEKAZANIE-2026-10-17.txt)
-  (co działa, co jest otwarte, jak testować; punkty 10a–10ad z ostatnich sesji).
-- **Target:** Mega ST4 (4 MB ST-RAM) + TF536 (64 MB TT-RAM, IDE) + ET4000 przez VOFA w MegaBus + VGA.
-- **Priorytety:** szybkość, bezpieczeństwo, kompatybilność z TOS, nowoczesny wygląd, miejsce na dysku.
+ATOS to własny system dla Atari Mega ST z kartą procesorową: BIOS w ROM/Flash, jądro z
+wielozadaniowością, kompozytor okien, pulpit w 256 kolorach, zestaw aplikacji, „świat TOS”
+(EmuTOS uruchamiany w oknie lub na pełnym ekranie) do starych programów oraz – od tej wersji –
+obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/060**.
 
-## Mapa repozytorium
+![Pulpit ATOS 2.1-beta3 na Aramis 060 + Radeon 9000](docs/zrzuty/10_pulpit_060_radeon.png)
 
-| Ścieżka | Co to jest |
+> **Stan prac (28.12.2026):** system działa w emulatorze Hatari we wszystkich konfiguracjach
+> opisanych niżej i był wcześniej uruchamiany na TF536. **Wersja z PCI (Aramis 060) jest
+> sprawdzona tylko w emulatorze** – płytki Aramis są przed pierwszym zamówieniem.
+> To jest **beta**: przed podłączeniem dysku z danymi zrób kopię.
+
+---
+
+## Spis treści
+1. [Zrzuty ekranu i zdjęcia](#zrzuty-ekranu-i-zdjęcia)
+2. [Na czym to działa](#na-czym-to-działa)
+3. [Jak to działa](#jak-to-działa)
+4. [Postęp prac](#postęp-prac)
+5. [Kompilacja](#kompilacja)
+6. [Obraz dysku i karta CF/SD](#obraz-dysku-i-karta-cfsd)
+7. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
+8. [Konfiguracja](#konfiguracja)
+9. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
+10. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
+
+---
+
+## Zrzuty ekranu i zdjęcia
+
+| | |
 |---|---|
-| `ATOS 2.1/` | **bieżące źródła**: jądro (`system/`), sterowniki (`hw/`), bootloader, UI (`ui/`), aplikacje, testy hostowe (`tests/`), narzędzia (`tools/`), `Makefile` |
-| `ATOS 2.1/tests/` | testy hostowe — m.in. ikony 32/48/64 (`test_icons_dat_v5.py`, `test_icons_decoders.py`), tapeta CUSTOM (`test_wallpaper_custom.py`), tryby 4/16 bpp, kompozytor, WM |
-| `display-demo/` | harnessy emulatorowe (`stress_atos.py`, `stress_display.py`, `stress_sessions.py`, `stress_console.py`, `test-icons-size.py`, `test-wall-custom.py`), raporty i zrzuty dowodowe |
-| `PRZEKAZANIE-2026-10-17.txt` | kanoniczny opis stanu i przepis uruchomienia (sekcja 5) |
-| `HANDOFF-20261014.txt`, `NAPRAWA-TRAP-4BPP-20261017.txt`, `ANALIZA-MAGIC-DRAG-20261018.txt` | historia i analizy konkretnych zmian |
-| `files-pasted-by-the-user-projekt/`, `atari-030-port/`, `commander*/` | archiwum wcześniejszej linii (ATOS v10 na EmuTOS, fork Hatari, Commander) |
+| ![Pulpit na 68030 + ET4000](docs/zrzuty/01_pulpit_030_et4000.png)<br>Pulpit, Mega ST + TF536 (68030) + ET4000, 800×600×256 | ![Okna plików](docs/zrzuty/02_okna_plikow.png)<br>Kilka okien plików naraz (My Atari, TOS) |
+| ![Atari Commander](docs/zrzuty/03_atari_commander.png)<br>Atari Commander – dwupanelowy menedżer plików | ![Menedżer procesów](docs/zrzuty/04_menedzer_procesow.png)<br>Menedżer procesów (Task Manager) |
+| ![Sysinfo 68030](docs/zrzuty/05_sysinfo_030.png)<br>Sysinfo na 68030 z ET4000 (VOFA) | ![Settings](docs/zrzuty/06_settings.png)<br>Ustawienia – tryby ekranu |
+| ![Modplay](docs/zrzuty/07_modplay.png)<br>Modplay – odtwarzacz MOD/S3M/XM | ![Plasma](docs/zrzuty/08_plasma.png)<br>Demo Plasma w oknie |
+| ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – gra w oknie, 256 kolorów | ![Pulpit na 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Pulpit na Aramis 060 + PCI Radeon 9000 |
+| ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS z PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS z obsługą PCI na Aramis 060 (start → ATOSBOOT → ATOS) |
 
-## Budowanie
+Zrzuty pochodzą z emulatora Hatari z modelem naszego sprzętu (test `tools/release_test.py`).
 
-Wymagania: `m68k-elf-gcc` (albo `m68k-linux-gnu-gcc`), `python3` + Pillow.
-Dla emulatora: `cmake` + `ninja` (tylko przy przebudowie Hatari).
+Rendery płytek Aramis 060 (Blender z plików KiCad; szczegóły w repozytorium
+[aramis060](https://github.com/vonnegut38/aramis060)):
+
+| | |
+|---|---|
+| ![Aramis 060 – widok ogólny](docs/zrzuty/aramis_1_overview.jpg) | ![68060 na płytce](docs/zrzuty/aramis_2_68060.jpg) |
+| ![Taśmy połączeniowe](docs/zrzuty/aramis_3_tasmy.jpg) | ![Płytka CPU z góry](docs/zrzuty/aramis_4_cpu_gora.jpg) |
+| ![Płytka 3× PCI](docs/zrzuty/aramis_5_pci.jpg) | |
+
+---
+
+## Na czym to działa
+
+| Konfiguracja | Procesor | Pamięć | Grafika | Dysk | Stan |
+|---|---|---|---|---|---|
+| Mega ST + **TF536** | 68030 50 MHz (bez FPU) | 4 MB ST + 64 MB ALT-RAM | ET4000 przez adapter **VOFA** (MegaBus), 800×600×256 | IDE / **CF** | działa (Hatari, wcześniejsze testy na sprzęcie) |
+| Mega ST + **PAK68/3 + FRAK/1** | 68030 | 4 MB ST + 16 MB TT-RAM | ET4000 / VOFA | **ACSI** (np. ACSI2STM, karta SD) | działa w Hatari |
+| Mega ST + PAK68/3 **bez FRAK** | 68030 | tylko 4 MB ST | Shifter mono 640×400 | ACSI | działa, pulpit mono, bez trybu ST |
+| Mega ST + **Aramis 060** + płytka 3× PCI | 68060 50 MHz | 4 MB ST + 64 MB SDRAM | **PCI**: Radeon 7000/9000/9200, GeForce3 | IDE / CF | **tylko emulator** (płytka przed produkcją) |
+| Mega ST + Aramis 040 | 68040 / 68LC040 | jak wyżej | PCI / ET4000 | IDE / CF | emulator; projekt 040 zastąpiony przez 060 |
+| Mega ST **bez akceleratora (68000)** | 68000 8 MHz | 4 MB ST | Shifter mono | ACSI | **zamknięte** – ostatnia wersja: `KERNEL0.SYS` (patrz niżej) |
+
+Uwagi:
+- Jądro jest kompilowane dla **68020 i nowszych** (`-m68020-60 -msoft-float`): działa na 030, 040,
+  060, także bez FPU (TF536 nie ma FPU, 68LC040/LC060 też nie).
+- **68000:** obsługa zamknięta 04.12.2026. BIOS na 68000/68010 sam ładuje zamrożone jądro
+  `\SYSTEM\KERNEL0.SYS` (jest w obrazie wydania); nowe funkcje są już tylko dla 030+.
+- Pełnoekranowy **tryb ST** (gry ST/STE) wymaga **68030** (używa PMMU 030). Na 040/060
+  programy TOS uruchamiają się w oknie.
+- Monitor: VGA na karcie ET4000/PCI. Gdy karta nie daje obrazu, przytrzymaj **Alt** przy
+  włączaniu – obraz wraca na monitor Shiftera.
+
+---
+
+## Jak to działa
+
+```
+ włączenie / reset
+        │
+        ▼
+ ┌──────────────┐  albo: TOS/EmuTOS w ROM → C:\AUTO\ATOSBOOT.PRG → ATOSBIOS.IMG do TT-RAM → reset
+ │  BIOS ATOS   │  albo: loader Flasha Aramis → menu 1 ATOS BIOS / 2 EmuTOS / 3 TOS / R Recovery
+ │  (ROM/Flash) │
+ └──────┬───────┘  POST: CPU, pamięć, grafika (ET4000 / PCI PnP), zegar, klawiatura, dysk, ISA PnP
+        ▼
+   \SYSTEM\BOOT.SYS ──► \SYSTEM\KERNEL.SYS  (68000: KERNEL0.SYS, awaryjnie: KERNEL.BAK)
+        ▼
+   jądro: procesy i wiadomości, pamięć ST/TT, FAT16 (zapis odporny na reset), sterowniki
+   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, dźwięk, USB), kompozytor okien
+        ▼
+   usługi INIT / GFX / GUI ──► DESKTOP.APP (pulpit, okna plików, dock) + aplikacje .APP
+        ▼
+   „świat TOS”: EmuTOS w RAM (WORLD.IMG / STTOS.IMG) – programy TOS/GEM w oknie
+   albo na pełnym ekranie w trybie ST (tylko 68030)
+```
+
+Najważniejsze cechy:
+- **Kompozytor okien** w jądrze: każde okno ma własny bufor, odświeżane są tylko zmienione
+  obszary, wysyłka na kartę porównuje z kopią ekranu i zapisuje tylko zmienione słowa
+  (szybkie pętle `movem.l` / `cmpm.l`).
+- **Pulpit**: kilka okien plików naraz, przeciąganie (lewy przycisk = kopiuj, Alt = przenieś,
+  prawy = menu „Copy here / Move here”), dock, motywy, czcionka UI 8×16 z małymi literami.
+- **Jądro A/B**: po 30 s pracy pulpitu jądro zapisuje się jako `\SYSTEM\KERNEL.BAK`. Gdy
+  `KERNEL.SYS` jest uszkodzony, BIOS sam bierze kopię; klawisz **B** w menu BIOS-u też.
+- **Zapis plików odporny na reset**: nowa treść trafia do wolnych klastrów, wpis katalogu
+  przełącza się jednym zapisem sektora – po zaniku zasilania plik jest kompletny (stary albo nowy).
+- **PCI (Aramis)**: BIOS wykrywa mostek PLX 9054, robi PCI Plug and Play i przekazuje wynik
+  jądru; jądro ładuje sterownik karty z `\SYSTEM\DRV` (Radeon R100–RV280, GeForce3/4 Ti).
+- **Pomiary wbudowane**: jądro prowadzi statystyki (`atos_stats`) i opis ekranu (`atos_ui`),
+  z których korzystają testy automatyczne (`tools/atosctl.py`, `tools/atos_perf.py`).
+
+---
+
+## Postęp prac
+
+**Gotowe (działa w Hatari, testy automatyczne):**
+- BIOS z POST, menu, kontrolą dysku po nieczystym zamknięciu, ISA PnP i PCI PnP
+- start z ROM, z `\AUTO` pod TOS/EmuTOS (68030/040/060), z Flasha Aramis
+- jądro 020+, kopia `KERNEL.BAK` i powrót do niej, `KERNEL0.SYS` dla 68000
+- pulpit 256 kolorów, wiele okien, drag & drop, nowy wygląd, szybkie przełączanie okien
+- świat TOS w oknie (EmuTOS), tryb ST dla gier (68030), pliki `TOS.CFG` / `.SLV`
+- sterowniki PCI: Radeon 7000/9000/9200, GeForce3; ARABENCH (test wydajności)
+- aplikacje: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
+
+**W toku / do zrobienia:**
+- pierwsze uruchomienie na prawdziwej karcie **Aramis 060** (płytki przed zamówieniem)
+- MMU 68040/68060 i ramki wyjątków formatu 7 (dziś start bez MMU)
+- tryb ST (pełny ekran) na 040/060 – dziś tylko 030
+- ekran awaryjny (PANIC) czytelny na karcie 8 bpp
+- AES/VDI w oknie są niepełne – część programów GEM działa lepiej w trybie ST
+
+Szczegóły: `ATOS 2.1/CEL-SPRZETOWY.md` (wymagania 030/040/PCI), `ATOS 2.1/docs/BETA3-ZMIANY.TXT`.
+
+---
+
+## Kompilacja
+
+Wymagania:
+- **m68k-elf-gcc** (binutils + gcc dla `m68k-elf`, z multilib 68000 i 68020), np. z Homebrew
+  albo zbudowany ze źródeł;
+- **GNU make 4.x** (`gmake` na macOS – systemowe `make` 3.81 nie wystarczy);
+- **python3** (+ Pillow do ikon), do narzędzi obrazu wystarczy sam Python.
 
 ```bash
 cd "ATOS 2.1"
-make TOS=1 -j8          # TOS=1: warstwa GEMDOS/BIOS/XBIOS (obraz demo używa TOS=1)
+gmake TOS=1 -j8          # BIOS, jądro, aplikacje, sterowniki PCI, ATOSBOOT.PRG + ATOSBIOS.IMG
+gmake check              # testy hosta (FAT, kompozytor, grafika, wideo...)
 ```
 
-Wynik: `build/system/KERNEL.SYS`, `DESKTOP.APP`, `SETTINGS.APP`, `GFX.APP`, `VOFA.SYS`
-oraz `ICONS.DAT` (format v5 — sekcje ikon 32/48/64 generowane z `system/ICONS/*.png`).
+Najważniejsze wyniki w `ATOS 2.1/build/`:
 
-Komplet do wgrania na obraz FAT16 (6 plików: KERNEL.SYS, GFX.APP, DESKTOP.APP,
-SETTINGS.APP, VOFA.SYS→ET4000.SYS, ICONS.DAT) — `PRZEKAZANIE`, punkt 6.
+| Plik | Co to jest |
+|---|---|
+| `bios_mste.bin` | BIOS ATOS 256 KB pod `$E00000` (EPROM TF536 / slot 1 Flasha Aramis) |
+| `bios_mste_hi.bin`, `_lo.bin` | ten sam BIOS rozdzielony na dwa układy |
+| `atos-bios-tf536-st-dual.bin` | podwójny ROM: BIOS ST + BIOS TF536 (2 banki) |
+| `system/KERNEL.SYS` | jądro (68020+) |
+| `system/ATOSBOOT.PRG`, `ATOSBIOS.IMG` | start ATOS spod TOS/EmuTOS (`C:\AUTO`) |
+| `system/*.APP`, `*.SYS` | aplikacje, usługi, sterowniki (`RADEON7K.SYS`, `RADEON9K.SYS`, `GF3.SYS`...) |
 
-Uwaga: build wymaga `gmake`/GNU make 4.x (cele grupowe `&:`); `make` 3.81 tego nie obsłuży.
+EmuTOS używany w świecie TOS (`WORLD.IMG`, `STTOS.IMG`) budujesz ze źródeł EmuTOS z łatkami z
+`ATOS 2.1/port/` (wersja upstream w `port/UPSTREAM`, skrypt `tools/vendor_emutos.sh`).
 
-## Testy
+---
 
+## Obraz dysku i karta CF/SD
+
+### Gotowy obraz
+W [Releases](https://github.com/vonnegut38/ATOS_SYSTEM_303/releases) jest
+`ATOS21_beta3_IDE_ACSI.img.zip` – obraz 768 MB (C: 256 MB, D: 512 MB, partycje AHDI/FAT16).
+**Ten sam obraz pasuje do IDE/CF (TF536, Aramis) i ACSI (PAK68/3, ACSI2STM).** Zawiera tylko
+ATOS, nasze programy i EmuTOS (GPL) – bez TOS Atari i bez gier komercyjnych.
+
+### Własny obraz
 ```bash
 cd "ATOS 2.1"
-make check-graphics     # ikony (format v5, dekodery), tapeta CUSTOM, EmuTOS planar/mono
-make check-video        # tryby 1/4/8/16 bpp, guard zmiany trybu, warstwa wideo
-make check              # pełny zestaw testów hostowych
+gmake TOS=1 -j8
+python3 tools/mk_release_image.py --source <obraz-z-poprzedniej-wersji.img> \
+        --build build --out ATOS21.img --version 2.1-beta3 \
+        --changes docs/BETA3-ZMIANY.TXT --readme docs/BETA3-CZYTAJ.TXT
+python3 tools/fat_fsck.py ATOS21.img          # musi być: 0 błędów
 ```
+`--source` to obraz poprzedniej wersji (np. beta3 z Releases): narzędzie bierze z niego
+**tylko** pliki z białej listy (system, nasze aplikacje, ikony), resztę podmienia świeżymi plikami
+z `build/`, tworzy nowe partycje i sprawdza wynik. Do wgrania całego katalogu na istniejący obraz
+służy `tools/install_tree.py <obraz.img> <katalog-w-obrazie> <katalog-na-dysku>`; po każdej zmianie
+warto sprawdzić obraz przez `tools/fat_fsck.py`.
 
-Testy emulatorowe (Hatari + obraz `display-demo/demo-guard.img`):
+### Nagranie na kartę
+Obraz nagrywa się **1:1 na całą kartę** (nie na partycję):
+- macOS: `diskutil list` → `diskutil unmountDisk /dev/diskN` → `sudo dd if=ATOS21_beta3_IDE_ACSI.img of=/dev/rdiskN bs=4m`
+- Linux: `sudo dd if=ATOS21_beta3_IDE_ACSI.img of=/dev/sdX bs=4M conv=fsync`
+- Windows/macOS/Linux: **balenaEtcher**
 
+Karta musi mieć **co najmniej 1 GB**. Dla **TF536 i Aramis** – karta **CF w trybie IDE**
+(adapter CF→IDE 40/44 pin); dla **ACSI2STM** – karta SD **do 1 GB** (ACSI z komendami 6-bajtowymi).
+Po nagraniu sprawdź na komputerze: `python3 tools/fat_fsck.py /dev/rdiskN` (opcjonalnie).
+
+---
+
+## Uruchomienie
+
+### A. BIOS ATOS w ROM / EPROM (TF536)
+Wypal `bios_mste.bin` do EPROM-u (`$E00000`, 256 KB; dwa układy: `_hi` / `_lo`) i włącz
+komputer. BIOS pokazuje listę POST i po 2 s startuje ATOS z dysku C:.
+- dowolny klawisz w odliczaniu = menu BIOS-u (F1 setup, F3 lista sprzętu, ...);
+- **B** w menu = start poprzedniego jądra (`KERNEL.BAK`);
+- **Alt** przy włączaniu = obraz na monitor Shiftera (gdy karta nie pokazuje obrazu).
+
+### B. Z TOS lub EmuTOS w ROM (bez wymiany EPROM-u) – „z restartem”
+1. Włącz komputer z TOS/EmuTOS. TOS uruchamia `C:\AUTO\ATOSBOOT.PRG`
+   (oryginalny TOS potrzebuje sterownika dysku – inaczej użyj dyskietki startowej).
+2. `ATOSBOOT` wczytuje `C:\AUTO\ATOSBIOS.IMG` (BIOS ATOS zlinkowany pod TT-RAM `$01000000`),
+   kopiuje go do TT/ALT-RAM, wyłącza cache, MMU i przerwania, **robi reset** i skacze do BIOS-u.
+   Działa na 68030 (PMMU) oraz 68040/68060 (MOVEC TC/TT).
+3. Od tej chwili komputer startuje jak z BIOS-em ATOS w ROM.
+- **Alternate przytrzymany przy starcie** = zostań w TOS/EmuTOS.
+- Powrót do TOS: **Desk > Shut down** albo **Restart** w ATOS, a potem wyłącz/włącz komputer albo
+  zrestartuj z Alternate przytrzymanym (BIOS w TT-RAM nie przeżywa wyłączenia zasilania).
+- EmuTOS w ROM widzi dysk IDE/ACSI sam; dyskietkę uruchomisz klawiszem **A** na ekranie EmuTOS.
+
+### C. Karta Aramis 060 (Flash z loaderem)
+Po włączeniu loader pokazuje menu: **1** ATOS BIOS, **2** EmuTOS (z PCI), **3** TOS 2.06,
+**R** Recovery (chroniony EmuTOS). Po 2 s startuje **ostatnio wybrany** system; klawisz 1/2/3
+zmienia domyślny. Zworka J11 2–3 = Recovery. Wybór obowiązuje też po resecie/restarcie.
+- **EmuTOS → ATOS**: wybierz **2**; EmuTOS z PCI pokazuje mostek i kartę graficzną, uruchamia
+  `C:\AUTO\ATOSBOOT.PRG` i dalej jak w punkcie B.
+- Obraz TOS 2.06 jest własnością Atari i nie jest publikowany – slot 3 wgrywasz sam
+  (`mkflash.py --tos` albo `ARAMFLSH.PRG` z poziomu Atari).
+Szczegóły Flasha, JTAG i programowania CPLD: repozytorium [aramis060](https://github.com/vonnegut38/aramis060).
+
+### Wyłączanie i restart w ATOS
+- **Desk > Shut down...** – bezpieczne zamknięcie („IT IS NOW SAFE TO SWITCH OFF”);
+- **Desk > Restart...** albo **Ctrl+Alt+Del** – restart;
+- po resecie lub zaniku zasilania BIOS w wierszu START robi **DISK CHECK** dysku C:.
+
+---
+
+## Konfiguracja
+
+| Gdzie | Co ustawia |
+|---|---|
+| menu BIOS (klawisz w odliczaniu) | dysk startowy, opóźnienie startu, sterownik wideo, blitter, język |
+| `C:\BIOS.CFG` | zapis ustawień BIOS-u (CRC; uszkodzony = ustawienia domyślne) |
+| `\SYSTEM\DESKTOP.CFG` | rozdzielczość (`RES=`), motyw, tapeta, pozycje ikon |
+| `\SYSTEM\LOOK.CFG` | wygląd, `FONT=0` = klasyczna czcionka |
+| `\SYSTEM\DOCK.CFG`, `LAUNCH.CFG`, `MENU.CFG` | dock, ikony pulpitu, menu |
+| `\SYSTEM\DRV\` | sterowniki ładowane, gdy sprzęt jest obecny (ET4000, RADEON*, GF3, dźwięk, USB) |
+| `TOS.CFG` w folderze programu TOS | `FULLSCREEN=1`, `MACHINE=STE`, `WRITE=1`, `TTRAM=1` |
+| `PROGRAM.SLV` obok programu | `MODE=ST/STE/WINDOW`, łaty kodu (na wzór WHDLoad) |
+
+Pliki `.CFG` edytowane na PC zapisuj z końcem linii **LF**. Opcje z poziomu systemu:
+**Options > Settings / Themes / TOS settings / Set preferences**.
+
+---
+
+## Uruchomienie w emulatorze Hatari
+
+W repo są skrypty dla macOS (dwuklik w Finderze), oparte na Hatari z modelem naszego sprzętu
+(TF536, VOFA/ET4000; dla Aramis – model karty i PCI z łatkami w `aramis060/software/hatari*`):
+
+| Skrypt (`ATOS 2.1/`) | Co robi |
+|---|---|
+| `ATOS-DEV.command` | buduje system, tworzy kopię obrazu i uruchamia Hatari (TF536 + ET4000) |
+| `ATOS-040.command` | to samo z 68040 |
+| `ATOS-PERF.command` | test wydajności z limitami czasu (`work/PERF.TXT`) |
+| `ATOS-AB-TEST.command` | test jądra A/B i powrotu do `KERNEL.BAK` |
+| `ATOS-040-TEST.command` | test rozruchu na 68040 |
+| `ATOS-RELEASE-TEST.command` | test obrazu wydania w trzech maszynach + zrzuty |
+
+Przykład ręcznie (TF536 + ET4000):
 ```bash
-cd display-demo
-python3 test-icons-size.py boot48     # zrzut startowy musi być BAJT W BAJT z wzorcem 0e821ede…
-python3 test-icons-size.py live       # przełączenie rozmiaru ikon 48→64→32 na żywo
-python3 stress_atos.py 30             # stress całego systemu (~30 min)
-python3 stress_display.py 10          # tryby ekranu, motywy, kolory, tapeta, ikony, siatka
+hatari --machine megast --cpulevel 3 --cpuclock 32 --memsize 4 --tf536 on --ttram 64 \
+       --graphics-card vofa --gfx-chip et4000 --monitor rgb --mmu on \
+       --patch-tos false --tos "ATOS 2.1/build/bios_mste.bin" --ide-master ATOS21_beta3_IDE_ACSI.img
 ```
+Aramis 060 + PCI Radeon 9000 (Hatari z łatkami z repozytorium aramis060):
+```bash
+hatari --machine megast --cpulevel 6 --fpu internal --cpuclock 32 --memsize 4 --ttram 64 \
+       --tf536 on --mmu off --graphics-card none --aramis-pci on --aramis-pci-card r9k \
+       --monitor rgb --patch-tos false --tos "ATOS 2.1/build/bios_mste.bin" \
+       --ide-master ATOS21_beta3_IDE_ACSI.img
+```
+`--aramis-pci-card`: `r9k` (Radeon 9000), `r7k` (Radeon 7000), `gf3` (GeForce3), `vga`, `none`.
+Zamiast BIOS-u można podać EmuTOS z PCI (`EMUTOS-ARAMIS-PCI.img`) – wtedy start idzie przez
+`C:\AUTO\ATOSBOOT.PRG`. Hatari przyjmuje `--cpuclock` tylko 8/16/32 MHz.
 
-## Uruchomienie w Hatari
+---
 
-Scalona binarka z audio (libxmp/ESP32) i poprawnym 4/16 bpp:
-`display-demo/hatari-scalony-20261017`. Pełny przepis (TF536, 4 MB ST-RAM, 64 MB TT-RAM,
-`--graphics-card vofa --gfx-chip et4000`, `--ide-master <obraz>`) — `PRZEKAZANIE`, sekcja 5.
+## Struktura repozytorium i licencje
 
-Uwaga: Hatari przyjmuje `--cpuclock` tylko 8/16/32; 50 MHz to realny TF536, nie emulator.
+| Ścieżka | Zawartość |
+|---|---|
+| `ATOS 2.1/` | **bieżące źródła**: BIOS (`boot/`, `hw/`, `loader/`, `ui/`, `main.c`), jądro i aplikacje (`system/`), nagłówki, linkery, testy, narzędzia, dokumentacja (`docs/`) |
+| `ATOS 2.1/port/` | EmuTOS (upstream + łatki ATOS) dla świata TOS |
+| `docs/zrzuty/` | zrzuty ekranu i rendery z tego README |
+| `display-demo/`, `commander*/`, `atari-030-port/`, `files-pasted-by-the-user-projekt/` | archiwum wcześniejszych etapów |
 
-## Czego w repo nie ma
-
-Obrazy dysków (`*.img`), checkpointy (`*.tar.gz`) i binarki emulatora są celowo poza gitem
-(`.gitignore`) — są duże i odtwarzalne (klon `demo-guard.img` + `prepare()` w harnessach).
-Kopie zapasowe repo i obrazów testowych leżą na dysku zewnętrznym `D`
-(`ATOS-BACKUP/2026-10-20/`, sumy SHA-256 w `README.txt` tej kopii).
+- ATOS: **GPL-2.0-or-later**; EmuTOS: GPL-2.0; dmc_unrar: GPL; micromod: licencja w `LICENSES/`.
+- Sprzęt Aramis (schematy, PCB, CPLD): **CC BY-NC-SA 4.0**, z uznaniem A640 (lukzer) i 68030tk
+  (M. Heinrichs) – szczegóły w repozytorium aramis060.
+- W repozytorium i obrazach **nie ma** TOS-a Atari ani gier/programów komercyjnych.

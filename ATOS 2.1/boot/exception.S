@@ -1,8 +1,8 @@
     .section .text,"ax"
-    .globl probe_read8,probe_read16,probe_read32,probe_write8,probe_rw32
+    .globl probe_read8,probe_read16,probe_read32,probe_write8,probe_write32,probe_rw32
     .globl exception_install
     .globl cpu_probe_vbr,cpu_probe_extb
-    .globl cpu_probe_tc,cpu_probe_urp,cpu_probe_pcr
+    .globl cpu_probe_tc,cpu_probe_urp,cpu_probe_pcr,cpu_probe_itt,cpu_probe_040_cacr
     .globl cpu_probe_030_cacr
     .globl cpu_probe_fpu
     .extern bus_recovery_pc
@@ -79,6 +79,28 @@ probe_read32:
     move.l  (%a0),(%a1)
 7:  clr.l   bus_probe_armed
     move.l  %d1,8
+    rts
+
+/* Bus-error-protected longword write (Aramis PCI configuration cycles,
+ * hw/pci_bus.c).  The NOP after the store makes a 68040 finish the write
+ * before the probe is disarmed.  Scratch registers only (d0/d1/a0). */
+probe_write32:
+    move.l  4(%sp),%a0
+    move.l  8(%sp),%d0
+    move.l  8,%d1
+    move.l  #bus_error,8
+    move.l  #3f,bus_recovery_pc
+    move.l  %sp,bus_probe_sp
+    move.l  #1,bus_probe_armed
+    move.l  %d0,(%a0)
+    nop
+    clr.l   bus_probe_armed
+    move.l  %d1,8
+    moveq   #1,%d0
+    rts
+3:  clr.l   bus_probe_armed
+    move.l  %d1,8
+    moveq   #0,%d0
     rts
 
 /* Bus-error-protected byte write (Phase 2, v10): used by the STE shifter
@@ -159,6 +181,16 @@ cpu_probe_urp:
     .word   0x4e7a,0x0806         /* movec urp,d0 */
 7:  move.l  %d1,0x10
     rts
+/* ITT0 exists on every 68040 - also the LC040/EC040 without a usable MMU, where
+ * MOVEC URP traps - and on the 060; the 020/030 have no MOVEC register 004. */
+cpu_probe_itt:
+    move.l  0x10,%d1
+    move.l  #illegal_probe,0x10
+    move.l  #10f,bus_recovery_pc
+    moveq   #1,%d0
+    .word   0x4e7a,0x0004         /* movec itt0,d0 */
+10: move.l  %d1,0x10
+    rts
 cpu_probe_pcr:
     move.l  0x10,%d1
     move.l  #illegal_probe,0x10
@@ -178,6 +210,21 @@ cpu_probe_030_cacr:
     .word   0x4e7a,0x0002         /* movec cacr,d0 */
     .word   0x4e7b,0x1002         /* movec d1,cacr: restore */
     andi.l  #0x00000100,%d0
+    sne     %d0
+    andi.l  #1,%d0
+    rts
+
+/* 68040 without MOVEC access to its MMU/TT registers (EC040, or an emulator
+ * that leaves them out): CACR bit 15 (I-cache enable) exists only on the 040;
+ * on the 020/030 it is unimplemented and reads 0.  Restores CACR. */
+cpu_probe_040_cacr:
+    .word   0x4e7a,0x1002         /* movec cacr,d1 */
+    move.l  %d1,%d0
+    ori.l   #0x00008000,%d0
+    .word   0x4e7b,0x0002         /* movec d0,cacr */
+    .word   0x4e7a,0x0002         /* movec cacr,d0 */
+    .word   0x4e7b,0x1002         /* movec d1,cacr: restore */
+    andi.l  #0x00008000,%d0
     sne     %d0
     andi.l  #1,%d0
     rts

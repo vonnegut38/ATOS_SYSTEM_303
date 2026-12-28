@@ -355,7 +355,7 @@ int app_main(void)
     (void)gui_op(GUI_BEGIN_KEYS);
     v=gfx(GFX_VIDEO_MODE,0,0,0);
     if(v>0){scrw=(uint16_t)((uint32_t)v>>16);scrh=(uint16_t)((uint32_t)v&0xffffu);}
-    chunky=(uint8_t)(gfx(35u,0,0,0)==8u);
+    chunky=(uint8_t)(gfx(35u,0,0,0)>=8);   /* 8, 16 and 32 bpp all draw into an 8 bpp chunky frame */
     if(!chunky)return 1;
     wx=(int16_t)(((int)scrw-(int)WW)/2);if(wx<8)wx=8;
     wy=(int16_t)(((int)scrh-(int)WH)/2);if(wy<8)wy=8;

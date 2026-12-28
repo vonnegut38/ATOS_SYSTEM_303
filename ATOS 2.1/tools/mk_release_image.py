@@ -56,9 +56,11 @@ EMPTY_DIRS = ["\\USERS\\DOCUMENT", "\\USERS\\DOWNLOAD", "\\USERS\\DESKTOP", "\\T
 # --- fresh builds that replace the source copies ------------------------------
 FRESH_SYSTEM = ["KERNEL.SYS", "BOOT.SYS", "INPUT.SYS", "ACSI.SYS", "WORLD.IMG", "WORLD16.IMG", "STTOS.IMG", "STTOS16.IMG", "STMIRROR.BIN"]
 FRESH_APPS = ["DESKTOP.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
-              "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP"]
+              "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP", "ARABENCH.APP"]
 FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
-FRESH_DRV = ["ASND.SYS", "USB.SYS"]          # \SYSTEM\DRV: loaded only when the device is found
+FRESH_DRV = ["ASND.SYS", "USB.SYS",          # \SYSTEM\DRV: loaded only when the device is found
+             # PCI video on the Aramis cards: R100-RV200, RV250/RV280, NV20-NV28 (+ the older RADEON.SYS)
+             "RADEON7K.SYS", "RADEON9K.SYS", "GF3.SYS", "RADEON.SYS"]
 FRESH_TOS = {"HWTEST": ["HWTEST.TOS"]}
 
 # --- clean desktop configuration ---------------------------------------------
@@ -188,7 +190,7 @@ def main():
     ap.add_argument("--build", required=True, type=pathlib.Path, help="katalog build/ (z build/system)")
     ap.add_argument("--out", required=True, type=pathlib.Path)
     ap.add_argument("--stage", type=pathlib.Path, default=None)
-    ap.add_argument("--version", default="2.1-beta2")
+    ap.add_argument("--version", default="2.1-beta3")
     ap.add_argument("--changes", type=pathlib.Path, help="lista zmian do C:\\ZMIANY.TXT")
     ap.add_argument("--extra", action="append", default=[], metavar="\\DIR=HOSTDIR",
                     help="dodatkowe drzewo do obrazu (tylko wolne oprogramowanie!)")
@@ -218,6 +220,16 @@ def main():
     # fresh builds
     for f in FRESH_SYSTEM:
         shutil.copy(bs / f, sysd / f)
+    # The frozen 68000 kernel (last 68000 release, 2026-12-04): the BIOS boots
+    # it on a 68000/010, where KERNEL.SYS (68020+) refuses to start.
+    # A/B: a fresh image starts with the release kernel as its fallback; the
+    # kernel replaces KERNEL.BAK itself after 30 s on the desktop.
+    shutil.copy(bs / "KERNEL.SYS", sysd / "KERNEL.BAK")
+    k0 = HERE.parent.parent / "ATOS_68000_OSTATNIA_2026-12-04" / "binaria" / "KERNEL0.SYS"
+    if k0.exists():
+        shutil.copy(k0, sysd / "KERNEL0.SYS")
+    else:
+        print("UWAGA: brak", k0, "- obraz nie uruchomi sie na 68000")
     for f in FRESH_APPS:
         shutil.copy(bs / f, sysd / "APP" / f)
     (sysd / "DRV").mkdir(exist_ok=True)

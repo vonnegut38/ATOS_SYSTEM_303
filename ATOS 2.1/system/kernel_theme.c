@@ -158,6 +158,7 @@ uint32_t kgfx_theme_preview(unsigned i)
      DOCKOPEN=1    pasek rozwiniety od startu
      SHADOW=1      cien pod etykietami ikon pulpitu
      WALL=1        wczytaj \SYSTEM\WALL.DAT (tapeta-obraz, wzor 5)
+     FONT=0        klasyczna czcionka EmuTOS zamiast czcionki UI (domyslnie 1)
      WALLSEL=5     ustaw wzor tapety od startu (pulpit i tak bierze WALL= z
                    DESKTOP.CFG; to tylko domyslna wartosc jadra)
    Brak pliku = dotychczasowy wyglad. */
@@ -218,6 +219,7 @@ void kgfx_look_load(void)
         if(look_key(line,len,"DOCK",&v))big=(v[0]=='C');
         else if(look_key(line,len,"DOCKOPEN",&v))open=(v[0]=='1');
         else if(look_key(line,len,"SHADOW",&v))kgfx_label_shadow=(uint8_t)(v[0]=='1');
+        else if(look_key(line,len,"FONT",&v))kgfx_ui_font=(uint8_t)(v[0]!='0');
         else if(look_key(line,len,"WALL",&v))wall=(v[0]=='1');
         else if(look_key(line,len,"WALLSEL",&v)&&v[0]>='0'&&v[0]<='5')wall_pattern=(unsigned)(v[0]-'0');
     }

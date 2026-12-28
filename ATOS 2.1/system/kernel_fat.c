@@ -941,9 +941,10 @@ int kfat_copy_path(const char *source,const char *target)
     r=publish_entry(lba,off,name,first,size,0);if(r)goto fail;return tx_commit();
 fail:return rollback(r);
 }
-int kfat_save_path(const char *path,const void *source,uint32_t size)
+/* The previous in-place replace (old chain freed first, its clusters reused).
+   Kept only for a disk too full to hold the old and the new copy at once. */
+static int kfat_save_inplace(const char *path,const void *source,uint32_t size)
 {
-    if(khost_is(path))return khost_save(path,source,size);
     char name[11];uint32_t lba;uint16_t parent,off,c=0,first=0,previous=0,cursor=2,s,old=0,next;uint32_t remaining;const uint8_t *in=(const uint8_t *)source;uint8_t attr;int r;
     if(!source&&size)return -FAT_WRITE_INVALID;
     r=mutation_parent(path,&parent,name);if(r)return r;
@@ -986,6 +987,66 @@ int kfat_save_path(const char *path,const void *source,uint32_t size)
     }
     r=publish_entry(lba,off,name,first,size,0);if(r)goto fail;return tx_commit();
 fail:return rollback(r);
+}
+int kfat_save_path(const char *path,const void *source,uint32_t size)
+{
+    if(khost_is(path))return khost_save(path,source,size);
+    char name[11];uint32_t lba;uint16_t parent,off,c=0,first=0,previous=0,cursor=2,s,old=0,next;uint32_t remaining;const uint8_t *in=(const uint8_t *)source;uint8_t attr;int r,had_old=0;
+    if(!source&&size)return -FAT_WRITE_INVALID;
+    r=mutation_parent(path,&parent,name);if(r)return r;
+    r=entry_slot(parent,name,1,&lba,&off);
+    if(r==0){
+        if(!kblock_read(lba,1,sector_buffer))return -FAT_WRITE_IO;
+        old=le16(sector_buffer+off+26);attr=sector_buffer[off+11];
+        if(attr&(1|4|8))return -FAT_WRITE_READ_ONLY;
+        if(attr&16)return -FAT_WRITE_READ_ONLY;
+        r=check_chain(old,0,0);if(r)return r;
+        had_old=old!=0;
+    }else if(r==-FAT_WRITE_INVALID){
+        r=entry_slot(parent,name,0,&lba,&off);if(r)return r;
+    }else return r;
+    /* Crash-safe replace ("write a new copy, then switch"): the new data goes
+       ONLY to clusters that are free now - the old chain stays allocated, so
+       the allocator cannot hand its clusters back - and the directory entry
+       is switched to the new chain in one sector write before the old chain
+       is released.  A reset at any point leaves either the complete old file
+       or the complete new one (at worst lost clusters and a dirty FAT flag).
+       Freeing the old chain first, as before, let the new data overwrite the
+       old file in place: a reset in the middle of a save destroyed both. */
+    r=tx_begin();if(r)return r;
+    remaining=size;
+    while(remaining){
+        r=alloc_cluster(&c,&cursor);if(r)goto fail;
+        if(previous){r=set_fat(previous,c);if(r)goto fail;}else first=c;
+        /* Whole sectors straight from the caller's buffer, up to 8 per
+           transfer; only the last partial sector goes through io_data.  The
+           byte loop with a compare per byte made writing a 1.5 MB file
+           (UNPACK.APP) take tens of seconds. */
+        for(s=0;s<cluster_physical_sectors;){
+            uint32_t lba_s=data_start+(uint32_t)(c-2u)*cluster_physical_sectors+s;
+            unsigned k=(unsigned)(cluster_physical_sectors-s);
+            if(k>8u)k=8u;
+            if(remaining>=(uint32_t)k*512u){
+                if(!kblock_write(lba_s,(uint16_t)k,in)){r=-FAT_WRITE_IO;goto fail;}
+                in+=(uint32_t)k*512u;remaining-=(uint32_t)k*512u;s=(uint16_t)(s+k);
+            }else{
+                uint32_t amount=remaining<512u?remaining:512u;unsigned i;
+                copy_bytes(io_data,in,(uint16_t)amount);
+                for(i=amount;i<512u;i++)io_data[i]=0;
+                if(!kblock_write(lba_s,1,io_data)){r=-FAT_WRITE_IO;goto fail;}
+                in+=amount;remaining-=amount;++s;
+            }
+        }
+        previous=c;
+    }
+    r=publish_entry(lba,off,name,first,size,0);if(r)goto fail;
+    while(old){if(!read_fat_entry(old,&next)){r=-FAT_WRITE_IO;goto fail;}r=set_fat(old,0);if(r)goto fail;if(next>=0xfff8)break;old=next;}
+    return tx_commit();
+fail:
+    r=rollback(r);
+    /* Too full for two copies at once: fall back to the in-place replace. */
+    if(r==-FAT_WRITE_FULL&&had_old)r=kfat_save_inplace(path,source,size);
+    return r;
 }
 enum fat_file_state kfat_write_path_at(const char *path,uint32_t offset,
                                        const void *source,uint32_t count,uint32_t *size)

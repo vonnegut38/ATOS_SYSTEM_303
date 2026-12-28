@@ -422,7 +422,7 @@ int app_main(void)
 {
     uint32_t last,acc=0,last_frame;
     ark_new(&game);remember_pose();gfx_pid=lookup("SYSTEM.GFX");if(gfx_pid<0)return 1;
-    if(gfx(35,0,0,0)!=8)return 2;
+    if(gfx(35,0,0,0)<8)return 2;           /* 8/16/32 bpp: the frame is 8 bpp chunky */
     if(gfx(20,((uint32_t)(uint16_t)wx<<16)|(uint16_t)wy,
            ((uint32_t)WIDTH<<16)|(HEIGHT+16),0)<0)return 3;
     (void)gfx(21,(uint32_t)(uintptr_t)"ARKANOID - ATOS DEMO",0,0);

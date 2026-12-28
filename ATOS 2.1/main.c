@@ -232,6 +232,14 @@ void firmware_main(void)
             console_puts("VIDEO: SHIFTER (ALT)\n");
             boot_stage2_run();post_run();continue;   /* keep booting on the Shifter */
         }
+        /* B: start the previous, proven kernel (\SYSTEM\KERNEL.BAK) - the way
+           back when a new KERNEL.SYS hangs or panics during start-up. */
+        if(key==0x30){
+            extern void boot_select_backup(void);
+            boot_select_backup();
+            console_puts("BOOT: KERNEL.BAK (B)\n");
+            boot_stage2_run();post_run();continue;
+        }
         /* Ctrl+Alt+Del reboots, like the reset button. */
         if(key==0x1d)ctrl_down=1;
         else if(key==0x11d)ctrl_down=0;

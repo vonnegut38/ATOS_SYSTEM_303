@@ -39,24 +39,39 @@ static char status[40];
 static gui_message_t pending[32];
 static unsigned head,tail;
 static uint32_t guard_poll;
-#define MODE_COUNT 9u
-static const uint16_t mode_w[MODE_COUNT]={640u,800u,1024u,640u,1024u,640u,800u,1024u,800u};
-static const uint16_t mode_h[MODE_COUNT]={400u,600u,768u,480u,768u,480u,600u,768u,600u};
-static const uint8_t  mode_b[MODE_COUNT]={1u,1u,1u,4u,4u,8u,8u,8u,16u};
+/* Display modes come from the kernel (GFX opcode 52): the ET4000 list, or the
+   modes a PCI card's driver found for this monitor (RADEON.SYS, 22.12.2026).
+   The list scrolls; MODE_VIS rows are on screen. */
+#define MODE_MAX 96u
+#define MODE_VIS 9u
+static uint16_t mode_w[MODE_MAX],mode_h[MODE_MAX],mode_hz[MODE_MAX];
+static uint8_t  mode_b[MODE_MAX];
+static unsigned mode_count,mode_top;
+static void load_modes(void);
+static void mode_visible(void)
+{
+    if(focus_row>=mode_count)focus_row=mode_count?mode_count-1u:0u;
+    if(focus_row<mode_top)mode_top=focus_row;
+    if(focus_row>=mode_top+MODE_VIS)mode_top=focus_row-MODE_VIS+1u;
+}
+static unsigned mode_rows(void){return mode_count<MODE_VIS?mode_count:MODE_VIS;}
 static const char *mode_label(unsigned i)
 {
-    switch(i){
-        case 0u:return "640 x 400 - MONO";
-        case 1u:return "800 x 600 - MONO";
-        case 2u:return "1024 x 768 - MONO";
-        case 3u:return "640 x 480 - 16 COLORS";
-        case 4u:return "1024 x 768 - 16 COLORS";
-        case 5u:return "640 x 480 - 256 COLORS";
-        case 6u:return "800 x 600 - 256 COLORS";
-        case 7u:return "1024 x 768 - 256 COLORS";
-        case 8u:return "800 x 600 - 65K COLORS";
-        default:return "?";
-    }
+    static char t[28];
+    char a[8],b[8],c[8];const char *d;unsigned k=0,j;int tight;
+    if(i>=mode_count)return "?";
+    number(a,mode_w[i]);number(b,mode_h[i]);number(c,mode_hz[i]);
+    switch(mode_b[i]){case 1u:d="MONO";break;case 4u:d="16 COLORS";break;case 8u:d="256 COLORS";break;
+        case 16u:d="65K COLORS";break;default:d="16M COLORS";break;}
+    tight=mode_hz[i]&&mode_w[i]>=1000u&&mode_h[i]>=1000u;
+    for(j=0;a[j];++j)t[k++]=a[j];
+    if(!tight){t[k++]=' ';t[k++]='x';t[k++]=' ';}else t[k++]='x';
+    for(j=0;b[j];++j)t[k++]=b[j];
+    t[k++]=' ';t[k++]='-';t[k++]=' ';
+    for(j=0;d[j]&&k<26u;++j)t[k++]=d[j];
+    if(mode_hz[i]&&k+4u<sizeof t){t[k++]=' ';t[k++]='@';for(j=0;c[j]&&k<sizeof t-1u;++j)t[k++]=c[j];}
+    t[k]=0;
+    return t;
 }
 static void copy_message(gui_message_t *d,const gui_message_t *s)
 {unsigned i;for(i=0;i<sizeof(*d);++i)((volatile uint8_t *)d)[i]=((const uint8_t *)s)[i];}
@@ -80,6 +95,27 @@ static int32_t gfx(uint32_t op,uint32_t a,uint32_t b,uint32_t c)
         if(m.sender==(uint32_t)gfx_pid)return (int32_t)m.v[1];
         push(&m);
     }
+}
+static void load_modes(void)
+{
+    static const uint16_t vw[9]={640u,800u,1024u,640u,1024u,640u,800u,1024u,800u};
+    static const uint16_t vh[9]={400u,600u,768u,480u,768u,480u,600u,768u,600u};
+    static const uint8_t vb[9]={1u,1u,1u,4u,4u,8u,8u,8u,16u};
+    unsigned i;
+    mode_count=0;
+    for(i=0;i<MODE_MAX;++i){
+        int32_t v=gfx(ATOS_GFX_DISPLAY_LIST,i,0,0);
+        if(v<0)break;
+        mode_w[i]=(uint16_t)(((uint32_t)v>>20)*8u);mode_h[i]=(uint16_t)(((uint32_t)v>>8)&0xfffu);
+        mode_b[i]=(uint8_t)v;
+        v=gfx(ATOS_GFX_DISPLAY_LIST,i,1u,0);mode_hz[i]=(uint16_t)(v>0?v:0);
+        mode_count=i+1u;
+    }
+    if(!mode_count){                     /* older kernel: the fixed ET4000 list */
+        for(i=0;i<9u;++i){mode_w[i]=vw[i];mode_h[i]=vh[i];mode_b[i]=vb[i];mode_hz[i]=0;}
+        mode_count=9u;
+    }
+    mode_visible();
 }
 static void message(const char *s){copytext(status,s,sizeof status);dirty=1;}
 /* Zakladka DESKTOP: kolor tla pulpitu.  Wpis 2 palety, reszta motywu bez zmian. */
@@ -207,7 +243,7 @@ static void choice(unsigned row,unsigned selected,const char *s)
     char buf[32];int y=TOP+(int)row*ROW_H;
     buf[0]='(';buf[1]=selected?'o':' ';buf[2]=')';buf[3]=' ';copytext(buf+4,s,sizeof(buf)-4);
     button(8,y,WW-16,buf);
-    if(!tab&&focus_row==row)add(GUI_FRAME,10,y+1,WW-20,20,0,0);
+    if(!tab&&focus_row==mode_top+row)add(GUI_FRAME,10,y+1,WW-20,20,0,0);
 }
 /* Wiersze zakladki DESK: ciasniejszy rzad i nizszy przycisk (20 px). */
 static void desk_button(int x,int y,unsigned w,const char *s)
@@ -285,9 +321,9 @@ static void paint(void)
     button(184,8,58,(tab==3)?"[DESK]":"DESK");
     button(244,8,58,(tab==4)?"[TILE]":"TILE");
     if(tab==0){
-        for(i=0;i<MODE_COUNT;++i)choice(i,i==focus_row,mode_label(i));
-        button(8,TOP+(int)MODE_COUNT*ROW_H,136,"APPLY [ENTER]");
-        button(152,TOP+(int)MODE_COUNT*ROW_H,144,"CLOSE [ESC]");
+        for(i=0;i<mode_rows();++i)choice(i,mode_top+i==focus_row,mode_label(mode_top+i));
+        button(8,TOP+(int)mode_rows()*ROW_H,136,"APPLY [ENTER]");
+        button(152,TOP+(int)mode_rows()*ROW_H,144,"CLOSE [ESC]");
     }else if(tab==1){
         for(i=0;i<th_count&&i<8;++i)choice(i,i==th_cur,theme_label(i));
         button(8,TOP+(int)th_count*ROW_H,136,"APPLY [ENTER]");
@@ -395,11 +431,13 @@ static void paint(void)
 }
 static void query_selection(void)
 {
-    unsigned i;int32_t g=gfx(30,0,0,0),b=gfx(35,0,0,0);
+    unsigned i;int32_t g,b;
+    load_modes();
+    g=gfx(30,0,0,0);b=gfx(35,0,0,0);
     if(g<=0)return;
-    for(i=0;i<MODE_COUNT;++i)
+    for(i=0;i<mode_count;++i)
         if(mode_w[i]==(uint16_t)((uint32_t)g>>16)&&mode_h[i]==(uint16_t)g&&
-           (int32_t)mode_b[i]==b){focus_row=i;return;}
+           (int32_t)mode_b[i]==b){focus_row=i;mode_visible();return;}
 }
 static void query_themes(void)
 {
@@ -505,7 +543,7 @@ static void event(const gui_message_t *m)
                 else if(desk_row<DESK_APPLY_ROW)++desk_row;
                 dirty=1;return;}
             if(tab){if(up){if(th_cur)--th_cur;}else if(th_cur+1<th_count)++th_cur;}
-            else{if(up){if(focus_row)--focus_row;}else if(focus_row+1<MODE_COUNT)++focus_row;}
+            else{if(up){if(focus_row)--focus_row;}else if(focus_row+1<mode_count)++focus_row;mode_visible();}
             dirty=1;return;
         }
         if(repair_offer&&scan==0x13u){                 /* R = napraw wolumin */
@@ -563,8 +601,8 @@ static void event(const gui_message_t *m)
                  if(x<144){desk_row=BG_COUNT+5u;desk_activate();}else close_app();}
          }
          else if(tab==1){if(row<th_count)set_theme(row);}
-         else if(row<MODE_COUNT){focus_row=row;dirty=1;}
-         else if(row==MODE_COUNT){if(x<144)apply();else if(x>=152)close_app();}}
+         else if(row<mode_rows()){focus_row=mode_top+row;dirty=1;}
+         else if(row==mode_rows()){if(x<144)apply();else if(x>=152)close_app();}}
     }
 }
 int app_main(void)

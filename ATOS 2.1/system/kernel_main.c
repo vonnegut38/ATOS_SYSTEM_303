@@ -110,6 +110,8 @@ extern void kernel_wm_debug(int *count,int *flags,int *hidden,int *damage);
 /* Video output device (kernel_video.c/kernel_video_boot.c). */
 extern void kvideo_boot(uint8_t mode,uint8_t cpu,uint32_t ram,const kernel_timer_service_t *timer);
 extern int kvideo_module_attach(const kernel_timer_service_t *timer);
+extern int kvideo_boot_pci(const void *pci,const kernel_timer_service_t *timer);
+extern const void *khw_pci_result(void);
 extern void kvideo_set_detected(uint8_t adapter_field,uint8_t chip);
 extern int kvideo_activate_vofa(volatile uint8_t *vram);
 extern void kernel_fault_report(void (*)(const char *),void (*)(uint32_t));
@@ -475,6 +477,41 @@ static void boot_loaded(const char *label)
     boot_show((uint16_t)(45u+boot_completed*35u/11u),label);
 }
 
+/* A/B kernel: once the desktop has run for 30 s, this kernel is "proven" and
+   becomes \SYSTEM\KERNEL.BAK, the one the BIOS falls back to (B in the BIOS
+   menu, or automatically when KERNEL.SYS is missing or damaged).  Only a
+   kernel started as KERNEL.SYS is promoted, and only when KERNEL.SYS on disk
+   is still the image that is running and KERNEL.BAK differs from it: the
+   32-byte header holds size and checksum, so equal headers = same file.
+   Copy to KERNEL.NEW first, then swap, so a power cut never leaves no backup
+   behind a good KERNEL.SYS. */
+uint32_t kdbg_ab_state;   /* 0 waiting, 1 skipped (backup boot), 2 same, 3 promoted, 0x80|err */
+static void kernel_ab_tick(void)
+{
+    extern volatile uint32_t kernel_timer_ticks;
+    extern const uint8_t __image_start[];
+    static uint32_t t0;static uint8_t done;
+    uint8_t hdr[32];uint32_t got=0;unsigned i;int r;
+    if(done)return;
+    if(!kernel_desktop_pid){t0=0;return;}
+    if(!t0){t0=kernel_timer_ticks|1u;return;}
+    if((uint32_t)(kernel_timer_ticks-t0)<30u*50u)return;
+    done=1u;
+    if(runtime_handoff.boot_flags&BOOT_FLAG_BACKUP){kdbg_ab_state=1u;return;}
+    if(kfat_read_path_at("\\SYSTEM\\KERNEL.SYS",0,hdr,32,&got)!=FAT_FILE_FOUND||got<32u){kdbg_ab_state=0x81u;return;}
+    for(i=0;i<32u;++i)if(hdr[i]!=__image_start[i]){kdbg_ab_state=0x82u;return;}   /* replaced since boot */
+    got=0;
+    if(kfat_read_path_at("\\SYSTEM\\KERNEL.BAK",0,hdr,32,&got)==FAT_FILE_FOUND&&got>=32u){
+        for(i=0;i<32u&&hdr[i]==__image_start[i];++i){}
+        if(i==32u){kdbg_ab_state=2u;return;}
+    }
+    (void)kfat_delete_path("\\SYSTEM\\KERNEL.NEW");
+    r=kfat_copy_path("\\SYSTEM\\KERNEL.SYS","\\SYSTEM\\KERNEL.NEW");
+    if(r){kdbg_ab_state=0x80u|(uint32_t)(-r&0x0f);return;}
+    (void)kfat_delete_path("\\SYSTEM\\KERNEL.BAK");
+    r=kfat_move_path("\\SYSTEM\\KERNEL.NEW","\\SYSTEM\\KERNEL.BAK");
+    kdbg_ab_state=r?(0x90u|(uint32_t)(-r&0x0f)):3u;
+}
 void kernel_main(const boot_handoff_t *h)
 {
     enum block_state block_state;
@@ -716,6 +753,11 @@ void kernel_main(const boot_handoff_t *h)
         kvideo_set_detected(runtime_handoff.reserved0,runtime_handoff.reserved1);
         if(runtime_handoff.video_force_shifter)
             runtime_handoff.console_puts("VIDEO: SHIFTER (FORCED - ALT OR SETUP)\n");
+        /* A graphics card on the Aramis PCI slot (RADEON.SYS), unless the ROM
+           already put the console on the VOFA card. */
+        else if(!runtime_handoff.nova_initialized&&kvideo_boot_pci(khw_pci_result(),timer_service)){
+            kgfx_palette_defaults();
+        }
         else if(runtime_handoff.nova_initialized){
             /* Report the mode the card is really in (BIOS.CFG drives it). */
             if(h->card_video_mode==3u)runtime_handoff.console_puts("VIDEO: VOFA (ROM INIT) / 800x600 256 COLOURS\n");
@@ -1006,6 +1048,7 @@ extern uint32_t kdbg_desk_ok,kdbg_desk_fail;
                8-14 s.  Zmierzone, patrz NAPRAWA-TRAP-4BPP-20261017.txt. */
             if(kvideo_guard_active())(void)kvideo_guard_rollback(kernel_user_wall_clock());
             kernel_wm_applet_bar(timer_service->ticks());
+            kernel_ab_tick();
             ksessions_paint();
             kvideo_flush();
             kdbg_loop_cycles+=kernel_user_hires_clock()-t_loop;++kdbg_loop_calls;

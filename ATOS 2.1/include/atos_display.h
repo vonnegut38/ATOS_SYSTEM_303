@@ -8,6 +8,10 @@
  */
 #define ATOS_GFX_DISPLAY_GUARD 39u
 #define ATOS_GFX_DISPLAY_SET 40u
+/* LIST: xy = index, wh = 0 -> (width/8)<<20 | height<<8 | depth (1/4/8/16/32),
+   wh = 1 -> refresh in Hz (0 = not known); -1 past the last mode.  The list
+   comes from the active adapter (RADEON.SYS: monitor EDID + card limits). */
+#define ATOS_GFX_DISPLAY_LIST 52u
 #define ATOS_DISPLAY_PREVIEW 0x100u
 #define ATOS_DISPLAY_CHANGED 0x56434847u /* VCHG, kernel sender 0 */
 #endif

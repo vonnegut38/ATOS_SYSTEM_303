@@ -103,6 +103,7 @@ enum atos_app_syscall {
     ATOS_CALL_TOS_RUN = 65,         /* a0=path; d1=0 blocking, 1 queue cooperative TOS */
 #define ATOS_TOS_RUN_QUEUED 0x51554555  /* TOS_RUN: accepted, the TOS world is still starting */
 #define ATOS_ERR_NEEDS_TT  (-0x3e9)      /* TOS_RUN: the program needs the ST mode (16 MB TT-RAM) */
+#define ATOS_ERR_NEEDS_030 (-0x3ea)      /* the exclusive ST mode uses the 68030 PMMU: 030 only */
     ATOS_CALL_ABI_VERSION = 66,
     ATOS_CALL_HIRES_CLOCK = 67,     /* -> monotonic Timer C counts (~81 us) */
     ATOS_CALL_APP_ACTIVATE = 74,    /* a0=path a1=uint32[2]{pid,status}: activate
@@ -159,7 +160,10 @@ enum atos_app_syscall {
     ATOS_CALL_CACHE = 95         /* d1=0 query, 1 cache on, 2 cache off,
                                    3 media change (drop the disk cache: a
                                    floppy was swapped - EJECT);
-                                   -> 1 on / 0 off / -1 no 68020+ cache */
+                                   -> 1 on / 0 off / -1 no 68020+ cache */,
+    ATOS_CALL_UI_PUBLISH = 96    /* d1=count (<= ATOS_UI_ITEMS), a0=atos_ui_item_t[]:
+                                   the named items on screen (include/atos_stats.h),
+                                   replacing what this process published before */
 };
 
 /* App-visible directory entry (opcodes 13/52); mirrors the kernel's

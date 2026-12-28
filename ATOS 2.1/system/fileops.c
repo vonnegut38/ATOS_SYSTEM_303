@@ -9,6 +9,9 @@
  *   RENAME <path>         rename (asks for the new name)
  *   COPY <path> / CUT <path>   remember the item (\SYSTEM\CLIP.TXT)
  *   PASTE <folder>        copy (or move, after CUT) the remembered item here
+ *   DROPCOPY / DROPMOVE <folder>   drag & drop between file windows: copy or
+ *                         move the items listed in \SYSTEM\DROP.LST here,
+ *                         without a question and without touching the clipboard
  *   DELETE <path>         move to the trash, after a confirmation
  *   FORMAT <A|B>          format a floppy (ATOS_CALL_FLOPPY_FORMAT)
  *   TOSCFG <path>         switches of TOS.CFG in the program's folder
@@ -442,6 +445,7 @@ static void op_clip(int cut)
 }
 static char clip[1604];
 static int paste_go;    /* PASTEGO: close by itself after a successful paste */
+static int drop_mode;   /* DROPCOPY/DROPMOVE: the clipboard is not involved */
 static void do_paste(void)
 {
     char dst[64],src[64];int32_t r=0;unsigned pos=0;
@@ -456,7 +460,7 @@ static void do_paste(void)
         if(is_desk(arg))desk_add(dst,base_of(src));
     }
     desk_notify();
-    if(clip[0]=='M')(void)gui_call(ATOS_CALL_SAVE,0,0,(void *)"\\SYSTEM\\CLIP.TXT",(void *)"");
+    if(clip[0]=='M'&&!drop_mode)(void)gui_call(ATOS_CALL_SAVE,0,0,(void *)"\\SYSTEM\\CLIP.TXT",(void *)"");
     desktop_refresh();
     if(paste_go){quit=1;return;}
     done(clip[0]=='M'?"MOVED":"COPIED");
@@ -479,6 +483,28 @@ static void op_paste(void)
     if(!pref_confirm_copy&&cmd[5]!='G'){dialog("PASTE",0,0,0);do_paste();return;}
     if(cmd[5]=='G'){paste_go=1;dialog("PASTE",0,0,0);do_paste();return;}   /* PASTEGO: context menu, no question */
     dialog("PASTE",clip[0]=='M'?"MOVE":"COPY","CANCEL",do_paste);
+}
+/* Drag & drop from the desktop: DROP.LST holds one source path per line. */
+static void op_drop(void)
+{
+    int32_t fd,r=0;uint32_t size=0;unsigned i;int move=(cmd[4]=='M');
+    clip[0]=0;clip[1]=0;
+    if(stat_of("\\SYSTEM\\DROP.LST",&size,0)>=0&&size>0u&&size+2u<sizeof clip){
+        fd=gui_call(ATOS_CALL_OPEN,0,0,(void *)"\\SYSTEM\\DROP.LST",0);
+        if(fd>=0){r=gui_call(ATOS_CALL_READ,(uint32_t)fd,size,clip+1,0);(void)gui_call(ATOS_CALL_CLOSE,(uint32_t)fd,0,0,0);}
+        clip[1+(r>0?r:0)]=0;
+    }
+    for(i=1;clip[i];++i)if(clip[i]=='\r')clip[i]='\n';
+    if(!clip[1]||!arg[0]){say(0,"NOTHING TO DROP",0);dialog("DROP",0,"CLOSE",0);return;}
+    clip[0]=move?'M':'C';
+    drop_mode=1;paste_go=1;
+    copytext(items,clip+1,sizeof items);
+    say(0,move?"MOVE:":"COPY:",0);
+    {char p1[64];unsigned pos=0,cnt=0;while(item_next(&pos,p1,sizeof p1)){if(!cnt)say(1,p1,0);++cnt;}
+     if(cnt>1u){char v[12];unum(v,cnt);say(1,v," ITEMS");}}
+    say(2,"INTO: ",arg);
+    dialog(move?"MOVE":"COPY",0,0,0);
+    do_paste();
 }
 /* floppy format */
 static unsigned fmt_drive;
@@ -938,6 +964,7 @@ int app_main(void)
     }else if(cmd[0]=='C'&&cmd[1]=='O')op_clip(0);
     else if(cmd[0]=='C'&&cmd[1]=='U')op_clip(1);
     else if(cmd[0]=='P')op_paste();
+    else if(cmd[0]=='D'&&cmd[1]=='R')op_drop();              /* DROPCOPY / DROPMOVE */
     else if(cmd[0]=='D'){
         if(!arg[0]){say(0,"SELECT A FILE IN A FILE WINDOW FIRST",0);dialog("DELETE",0,"CLOSE",0);}
         else{

@@ -30,9 +30,11 @@ uint32_t kblock_generation(void){static uint32_t g;return ++g;}
 #endif
 #define SECTORS 16384
 static uint8_t disk[SECTORS*512],metadata[256*512],buf[1500];
-static unsigned writes,fail_at,ratio,fs,root,data;static int persistent;
+static unsigned writes,fail_at,ratio,fs,root,data,powercut;static int persistent;
 int kblock_read(uint32_t l,uint16_t n,void *p){if(l+n>SECTORS)return 0;memcpy(p,disk+l*512,n*512);return 1;}
-int kblock_write(uint32_t l,uint16_t n,const void *p){assert(l+n<=SECTORS);writes++;if(fail_at&&(writes==fail_at||(persistent&&writes>=fail_at))){
+int kblock_write(uint32_t l,uint16_t n,const void *p){assert(l+n<=SECTORS);writes++;
+ if(powercut&&writes>=powercut)return 1;   /* power gone: the write never reaches the disk */
+if(fail_at&&(writes==fail_at||(persistent&&writes>=fail_at))){
 #ifdef FAT_TEST_CACHE
  memcpy(disk+l*512,p,127); /* Failed DMA can still modify part of a sector. */
 #endif
@@ -90,6 +92,30 @@ int main(void){unsigned r,n,total;uint32_t size;uint8_t attr;
  fixture(r);fail_at=3;persistent=1;assert(kfat_mkdir_path("/FAIL")==-FAT_WRITE_IO);assert(kfat_mkdir_path("/NEXT")==-FAT_WRITE_READ_ONLY);
  }
 #ifndef FAT_TEST_CACHE
+ /* kfat_save_path (every config save): a reset at ANY write must leave the
+    complete old or the complete new file, never a mix; a write error rolls
+    back to the old file; a disk too full for two copies still saves. */
+ for(r=1;r<=2;r++){
+  static uint8_t nb[1200];unsigned olds=0,news=0;
+  for(n=0;n<sizeof nb;n++)nb[n]=(uint8_t)(n*3+1);
+  fixture(r);assert(kfat_save_path("/SOURCE.TXT",nb,sizeof nb)==0);total=writes;
+  assert(kfat_load_path("/SOURCE.TXT",buf,sizeof(buf),&size)==FAT_FILE_FOUND&&size==sizeof nb&&!memcmp(buf,nb,sizeof nb));
+  verify_fats();
+  assert(kfat_save_path("/SOURCE.TXT",nb,700)==0);   /* shrink */
+  assert(kfat_load_path("/SOURCE.TXT",buf,sizeof(buf),&size)==FAT_FILE_FOUND&&size==700&&!memcmp(buf,nb,700));
+  for(n=1;n<=total;n++){
+   fixture(r);powercut=n;(void)kfat_save_path("/SOURCE.TXT",nb,sizeof nb);powercut=0;
+   (void)kfat_mount(1,"BGM");
+   assert(kfat_load_path("/SOURCE.TXT",buf,sizeof(buf),&size)==FAT_FILE_FOUND);
+   if(size==1500){unsigned k;for(k=0;k<1500;k++)assert(buf[k]==(uint8_t)(k*7));++olds;}
+   else{assert(size==sizeof nb&&!memcmp(buf,nb,sizeof nb));++news;}
+  }
+  assert(olds&&news);   /* both outcomes really happen */
+  for(n=1;n<=total;n++){fixture(r);memcpy(metadata,disk,data*512);fail_at=n;assert(kfat_save_path("/SOURCE.TXT",nb,sizeof nb)==-FAT_WRITE_IO);assert(!memcmp(metadata,disk,data*512));verify_source();}
+  fixture(r);for(n=5;n<16384;n++)fat(n,0xffff);if(r==2)fat(4,0xffff);
+  assert(kfat_save_path("/SOURCE.TXT",nb,sizeof nb)==0);
+  assert(kfat_load_path("/SOURCE.TXT",buf,sizeof(buf),&size)==FAT_FILE_FOUND&&size==sizeof nb&&!memcmp(buf,nb,sizeof nb));
+ }
  /* Session/transport contract: a console whose volume lives on another
     transport must not be reported as usable when that transport cannot be
     selected, and must recover once it can.  The plain variant owns the
@@ -146,4 +172,4 @@ int main(void){unsigned r,n,total;uint32_t size;uint8_t attr;
   assert(kfat_create_path("/YES")==0);
  }
 #endif
- puts("FAT writes: copy/mkdir/delete, both FATs, 512/1024-byte BPB, full disk, cycles, every write failure rollback, session transport contract, boot disk check PASS");return 0;}
+ puts("FAT writes: copy/mkdir/delete, both FATs, 512/1024-byte BPB, full disk, cycles, every write failure rollback, session transport contract, boot disk check, crash-safe save PASS");return 0;}

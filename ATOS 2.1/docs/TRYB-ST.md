@@ -222,3 +222,20 @@ kernel_preemption_enable, tryb karty i RAMDAC, kblock_cache_clear (gra
 mogła pisać na dysk), zwolnienie pamięci, odmalowanie pulpitu.  Bez
 pamięci na kopię - jak dawniej restart.  Ograniczenie: gra przerwana w
 trakcie operacji dyskowej może zostawić kontroler w złym stanie.
+
+## Pełny Stardust (RUNME.TOS) na Macu
+
+W katalogu gry `TOS.CFG` z `HOST_PROFILE=STARDUST` kieruje `RUNME.TOS`
+do osobnego Hatari w trybie STE, z Atari TOS 2.06 i 4 MB ST-RAM.
+Pulpit ATOS pozostaje otwarty. Strzałki obsługują joystick, a X to Fire.
+`TUNNEL.PRG` to osobne demo.
+
+W trybie okienkowym loader HAGA odczytuje zerową kopię konfiguracji pamięci
+pod `$424`. W wyłącznym trybie STE przechodzi test pamięci, ale czeka na
+zmianę `$FF8209` przy zablokowanych przerwaniach. Profil Mac używa natywnego
+Shiftera Hatari, więc licznik zmienia się podczas wykonywania pętli.
+
+Launcher ATOS uruchamia `atos_stardust_host.py` obok `STARDUST.command`.
+Skrypt odbiera stałe żądanie `STARDUST.RUN` z katalogu dysku Z:.
+`tools/install_stardust_shortcut.py` ustawia profile i skrót w obrazie
+ATOS, gdy obraz jest odłączony od emulatora.

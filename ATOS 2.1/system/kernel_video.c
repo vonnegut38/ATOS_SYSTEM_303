@@ -30,6 +30,11 @@ static uint8_t *row_span_n;                  /* damaged range count per row */
 static uint8_t mode_planar4;
 /* Tryb 16 bpp HICOLOR (VOFA_MODE_800_16): 5:6:5 pakowane, 2 bajty na piksel. */
 static uint8_t mode_packed16;
+/* 32 bpp xRGB (PCI cards, RADEON.SYS): one 32-bit store per pixel; the card's
+   aperture byte swapper turns the big-endian store into its little-endian
+   pixel.  pal32 follows the system palette like pal565. */
+static uint8_t mode_packed32;
+static uint32_t pal32[256];
 /* Paleta 256 -> 5:6:5 dla trybu 16 bpp.  Nalezy do TEJ warstwy, bo tylko ona
    konwertuje obraz; kernel_graphics wola kvideo_set_palette565() przy kazdej
    zmianie palety systemowej.  Dzieki temu konwerter jest inline z naglowka
@@ -156,6 +161,9 @@ static int damage_rows_ensure(uint16_t rows)
 static int shadow_ensure(void)
 {
  uint32_t need=(uint32_t)mode_pitch*(uint32_t)mode_h;
+ /* the 16/32 bpp presenters convert whole damaged rows and never compare, so
+    they need no card-sized shadow (32 bpp 1920x1200 would be 9 MB) */
+ if(mode_packed16||mode_packed32)need=16u;
  if(shadow&&shadow_bytes>=need)return 1;
  if(shadow){kmem_free(shadow,KMEM_OWNER_KERNEL);shadow=0;shadow_bytes=0;}
  /* TT-RAM: cien jest czystym cache'em CPU (porownanie slow i zapis tylko
@@ -252,7 +260,8 @@ void kvideo_set_mode_format(uint16_t width,uint16_t height,uint8_t bpp)
  /* 4 bpp PLANARNY: wiersz karty to 4 bajty na grupe 8 pikseli. */
  mode_planar4=(uint8_t)(bpp==4u);
  mode_packed16=(uint8_t)(bpp==16u);
- mode_pitch=(uint16_t)((bpp==8u)?width:(mode_packed16?((uint32_t)width*2u):(mode_planar4?(((width+7u)/8u)*4u):((width+7u)/8u))));
+ mode_packed32=(uint8_t)(bpp==32u);
+ mode_pitch=(uint16_t)((bpp==8u)?width:(mode_packed32?((uint32_t)width*4u):(mode_packed16?((uint32_t)width*2u):(mode_planar4?(((width+7u)/8u)*4u):((width+7u)/8u)))));
  if(card)(void)shadow_ensure();
  full=1;pending=0;damage_clear_rows();
 }
@@ -278,8 +287,8 @@ void kvideo_damage(int32_t x,int32_t y,int32_t w,int32_t h)
  if(y<0){if(y<=-h)return;h+=y;y=0;}
  if(w>(int32_t)mode_w-x)w=(int32_t)mode_w-x;
  if(h>(int32_t)mode_h-y)h=(int32_t)mode_h-y;
- maxw=row_words();
- pixel_shift=mode_bpp==8u?1u:4u;
+ maxw=mode_bpp==1u?row_words():(uint16_t)(mode_w>>1);
+ pixel_shift=mode_bpp==1u?4u:1u;   /* chunky 8 bpp front for every colour depth */
  first=(unsigned)x>>pixel_shift;
  last=((unsigned)(x+w)+(1u<<pixel_shift)-1u)>>pixel_shift;end=(unsigned)(y+h);
  if(last>maxw)last=maxw;
@@ -303,6 +312,10 @@ volatile uint8_t *kvideo_card8(uint16_t *pitch)
 void kvideo_set_palette565(uint8_t index,uint16_t color12)
 {
  pal565[index]=kgfx_rgb12_to_565(color12);
+ {uint32_t r=(color12>>8)&15u,g=(color12>>4)&15u,b=color12&15u;
+  pal32[index]=(r*17u)<<16|(g*17u)<<8|(b*17u);}
+ /* 16/32 bpp: the colour is in the pixel, so a palette change repaints */
+ if((mode_packed16||mode_packed32)&&card)full=1;
  map16_dirty=1u;
  if(index<2u)cs_pal[index]=color12;
  /* kgfx_set_palette() has just written the Shifter entry: on the colour
@@ -332,7 +345,11 @@ static void kvideo_flush_inner(void);
 void kvideo_flush(void)
 {
     extern uint32_t kernel_user_hires_clock(void);
-    uint32_t t0=kernel_user_hires_clock(),a0=kdbg_flush_area;
+    uint32_t t0,a0=kdbg_flush_area;
+    /* Time only flushes that have something to do: the main loop calls this
+       on every pass, and timing the empty calls buried the real cost. */
+    if(card&&!full&&!pending&&!flush_gated){++kvideo_dbg_calls;++kdbg_flush_calls;return;}
+    t0=kernel_user_hires_clock();
     kvideo_flush_inner();
     t0=kernel_user_hires_clock()-t0;kdbg_vflush_cyc+=t0;if(t0>kdbg_vflush_max)kdbg_vflush_max=t0;
     /* ring of the last 16 flushes that did work: hi16 = hires, lo16 = words/16 */
@@ -358,6 +375,27 @@ static void vbench(void)
 #endif /* KVIDEO_BENCH: debug probe, off in release builds */
 /* One damaged scanline of the 8 bpp / mono word path: compare the front
    buffer with the shadow and write the changed words to the card. */
+/* Number of leading equal longs of a[] and b[] (n <= 65536). */
+static inline __attribute__((unused,always_inline)) unsigned scan_equal(const uint32_t *a,const uint32_t *b,unsigned n)
+{
+#if defined(__m68k__)
+    const uint32_t *pa=a,*pb=b;uint32_t cnt;
+    if(!n)return 0u;
+    cnt=n-1u;
+    __asm__ volatile(
+        "1:\tcmpm.l (%0)+,(%1)+\n\t"
+        "dbne %2,1b"
+        :"+a"(pa),"+a"(pb),"+d"(cnt)::"cc","memory");
+    /* dbne falls through without decrementing on a mismatch, and with the
+       low word at 0xffff when the count ran out (all equal). */
+    if((cnt&0xffffu)==0xffffu)return n;
+    return (unsigned)(pa-a)-1u;
+#else
+    unsigned i=0;
+    while(i<n&&a[i]==b[i])++i;
+    return i;
+#endif
+}
 static void flush_row(unsigned y)
 {
  unsigned x;const volatile uint16_t *src=(const volatile uint16_t *)front;
@@ -395,14 +433,21 @@ static void flush_row(unsigned y)
      written=pairs<<1;
      while(pairs--){uint32_t v=*s32++;*c32++=v;*h32++=v;}
     }else{
-     while(pairs>=4u){
-      if(s32[0]!=h32[0]||s32[1]!=h32[1]||s32[2]!=h32[2]||s32[3]!=h32[3]){
-       unsigned k;
-       for(k=0;k<4u;++k){uint32_t v=s32[k];if(v!=h32[k]){c32[k]=v;h32[k]=v;written+=2u;}}
+     /* Skip runs of equal longs with scan_equal() (cmpm.l/dbne: two
+        instructions per long, cache-resident on the 030), then write the one
+        that differs.  The C loop it replaces cost ~2 us per word in Hatari. */
+     while(pairs){
+      unsigned e=scan_equal(s32,h32,pairs);
+      s32+=e;h32+=e;c32+=e;pairs-=e;
+      /* Changes come in runs (a new window, a line of text): write the whole
+         run here and go back to the scanner only at the next equal long. */
+      while(pairs){
+       uint32_t v=*s32;
+       if(v==*h32)break;
+       *c32=v;*h32=v;written+=2u;
+       ++s32;++h32;++c32;--pairs;
       }
-      s32+=4;h32+=4;c32+=4;pairs-=4u;
      }
-     while(pairs--){uint32_t v=*s32;if(v!=*h32){*c32=v;*h32=v;written+=2u;}++s32;++h32;++c32;}
     }
     kdbg_flush_words+=written;}
 #else
@@ -439,7 +484,7 @@ static void flush_row(unsigned y)
 void kvideo_flush_rows(unsigned y0,unsigned y1)
 {
  unsigned y;
- if(!card||!front||!shadow||!row_span_lo||front==card||mode_packed16||mode_planar4)return;
+ if(!card||!front||!shadow||!row_span_lo||front==card||mode_packed16||mode_packed32||mode_planar4)return;
  if(flush_gate&&flush_gate())return;
  if(y1>mode_h)y1=mode_h;
  for(y=y0;y<y1;++y)if(full||row_span_n[y])flush_row(y);
@@ -468,15 +513,55 @@ static void kvideo_flush_inner(void)
     pakowanego po 2 bajty.  Kolor bierze sie z TABELI palety systemowej, bo
     w tym trybie DAC karty nie jest uzywany.  Uklad wspolny z modelem w Hatari
     (src/vofa.c) i tabelami sterownika (gdc16[6] = 0x08). */
- if(mode_packed16){
+ if(mode_packed32){
   const uint8_t *src8=(const uint8_t *)front;
-  uint16_t row_bytes=(uint16_t)((uint32_t)mode_w*2u);
   unsigned ry;
   for(ry=0;ry<mode_h;++ry){
+   const uint8_t *srow;volatile uint32_t *drow;unsigned x,n;
    if(!full&&row_span_n[ry]==0u)continue;
-   if(kgfx_present_packed16((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)row_bytes,
-                            row_bytes,src8+(uint32_t)ry*(uint32_t)mode_w,mode_w,
-                            pal565,mode_w,1u)!=0)break;
+   srow=src8+(uint32_t)ry*(uint32_t)mode_w;
+   drow=(volatile uint32_t *)(void *)((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)mode_pitch);
+   /* damaged spans are in 16-bit words of the 8 bpp front = 2 pixels each */
+   n=full?1u:row_span_n[ry];
+   for(x=0;x<n;++x){
+    unsigned a=full?0u:(unsigned)row_span_lo[ry*KVIDEO_SPANS+x]*2u;
+    unsigned e=full?mode_w:(unsigned)row_span_hi[ry*KVIDEO_SPANS+x]*2u,p;
+    if(e>mode_w)e=mode_w;
+    for(p=a;p<e;++p)drow[p]=pal32[srow[p]];
+   }
+   row_span_n[ry]=0;
+  }
+  full=0;pending=0;damage_clear_rows();
+  return;
+ }
+ if(mode_packed16){
+  /* Only the damaged spans (pairs of pixels), one 32-bit store per pair:
+     the bytes land as lo0 hi0 lo1 hi1, the same little-endian 5:6:5 the
+     ET4000 model and a Radeon with its swapper off expect - but with half the
+     bus cycles of byte stores and without rewriting unchanged pixels. */
+  const uint8_t *src8=(const uint8_t *)front;
+  unsigned ry;
+  for(ry=0;ry<mode_h;++ry){
+   const uint8_t *srow;volatile uint32_t *drow;unsigned k,n;
+   if(!full&&row_span_n[ry]==0u)continue;
+   srow=src8+(uint32_t)ry*(uint32_t)mode_w;
+   drow=(volatile uint32_t *)(void *)((uint8_t *)(uintptr_t)card+(uint32_t)ry*(uint32_t)mode_pitch);
+   n=full?1u:row_span_n[ry];
+   for(k=0;k<n;++k){
+    unsigned a=full?0u:row_span_lo[ry*KVIDEO_SPANS+k];
+    unsigned e=full?(unsigned)(mode_w>>1):row_span_hi[ry*KVIDEO_SPANS+k],u;
+    if(e>(unsigned)(mode_w>>1))e=(unsigned)(mode_w>>1);
+    for(u=a;u<e;++u){
+     uint16_t c0=pal565[srow[2u*u]],c1=pal565[srow[2u*u+1u]];
+     uint32_t v=((uint32_t)(c0&0xffu)<<24)|((uint32_t)(c0>>8)<<16)|((uint32_t)(c1&0xffu)<<8)|(uint32_t)(c1>>8);
+#if KVIDEO_CARD_BIG_ENDIAN
+     drow[u]=v;
+#else
+     {volatile uint8_t *b=(volatile uint8_t *)(drow+u);b[0]=(uint8_t)(v>>24);b[1]=(uint8_t)(v>>16);b[2]=(uint8_t)(v>>8);b[3]=(uint8_t)v;}
+#endif
+    }
+   }
+   row_span_n[ry]=0;
   }
   full=0;pending=0;damage_clear_rows();
   return;

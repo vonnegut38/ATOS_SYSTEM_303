@@ -32,8 +32,9 @@ service_loop:
     beq command_restore
     cmpi.l #2,%d2
     blo command_invalid
-    cmpi.l #50,%d2            /* 36 icon, 37 theme, 38 game, 39 preview, 40 display,
-                                 41 tapeta, 45/46/47 edytor kafelka.
+    cmpi.l #52,%d2            /* 36 icon, 37 theme, 38 game, 39 preview, 40 display,
+                                 41 tapeta, 45/46/47 edytor kafelka, 48-50 ikony,
+                                 52 lista trybow karty (atos_display.h).
                                  Wczesniej limit 40 ODRZUCAL wszystko powyzej:
                                  kafelki i tapeta nie dochodzily do jadra
                                  (rc=-994), mimo poprawnych handlerow. */

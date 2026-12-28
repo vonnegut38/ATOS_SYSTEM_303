@@ -119,7 +119,7 @@ static void size_mib(char *s,uint32_t v){s[0]=0;addnum(s,v/2048);append(s,".");a
 
 /* ---- benchmark state ----------------------------------------------------- */
 static volatile uint32_t *ram;
-static uint8_t disk_buffer[4096];
+static uint8_t *disk_buffer;          /* 4 KB from ATOS_CALL_ALLOC: keeps .bss small enough for -mpcrel (lng_data) */
 static uint32_t bench,all_tests,start,last_paint,amount,seed=0x13579bdf,offset,steps;
 typedef struct {uint32_t amount,ticks,state;} bench_result;
 static bench_result results[4];
@@ -203,6 +203,22 @@ static void devices_build(void)
                 dev_add(l,s);
             }
         }
+        /* PCI (Aramis v5 card, PLX 9054): resources from the ROM's PnP scan */
+        if(hw.version>=2u&&hw.size>=sizeof(hw)){
+            if(hw.pci_state==HW_PCI_DEVICES){
+                s[0]=0;addnum(s,hw.pci_n);append(s,hw.pci_n==1?" device, ":" devices, ");
+                addnum(s,hw.pci_mem_used>>10);append(s," KiB memory");
+            }else copytext(s,hw.pci_state==HW_PCI_EMPTY?"PLX 9054, no card":"no PCI option",sizeof(s));
+            dev_add("PCI",s);
+            for(i=0;i<hw.pci_n&&i<HWREPORT_PCI;++i){
+                const hw_pci_dev_t *d=&hw.pci[i];unsigned j;char l[26];
+                l[0]=0;append(l,"  ");addhex(l,d->vendor,4);append(l,":");addhex(l,d->device,4);
+                s[0]=0;append(s,"dev ");addnum(s,d->dev);append(s,".");addnum(s,d->fn);append(s," class ");addhex(s,d->class_rev>>8,6);
+                for(j=0;j<d->nranges&&j<3u;++j){append(s,d->is_io[j]?" IO ":" M ");addhex(s,d->base[j],8);}
+                if(d->problem)append(s," NO ROOM");
+                dev_add(l,s);
+            }
+        }else dev_add("PCI","not reported (older kernel)");
         s[0]=0;
         if(hw.cart_flags&HW_CART_NETUSBEE_ETH)append(s,"NetUSBee Ethernet (RTL8019)");
         if(hw.cart_flags&HW_CART_NETUSBEE_USB){if(s[0])append(s," + ");append(s,"USB (ISP1160)");}
@@ -286,8 +302,18 @@ static void hardware_view(void){char s[79];
     {uint32_t tt=info.tt_total-(info.tt_reserved<info.tt_total?info.tt_reserved:0u);
      s[0]=0;size_kib(s,tt);append(s,"/");addnum(s,info.tt_total/1024);append(s," KiB");append(s,lng_text(SYS_FREE));addnum(s,info.tt_free/1024);append(s," KiB");line(6,lng_text(SYS_TT_TOTAL_FREE),s);}
     s[0]=0;size_kib(s,info.st_largest);append(s," / TT ");addnum(s,info.tt_largest/1024);append(s," KiB");line(7,lng_text(SYS_LARGEST_BLOCK),s);
-    line(9,lng_text(SYS_ACTIVE_OUTPUT),info.active_video==1?"VOFA + ET4000":info.active_video==2?"ATI Mach32":"Shifter");
-    s[0]=0;addnum(s,scrw);append(s," x ");addnum(s,scrh);append(s," / ");addnum(s,chunky?256u:2u);append(s,lng_text(SYS_COLOURS));line(10,lng_text(SYS_OUTPUT_RESOLUTION),s);
+    {int pci=info.active_video==3u&&hw.magic==HWREPORT_MAGIC&&hw.version>=2u&&hw.size>=sizeof(hw);
+     uint32_t colours=chunky?256u:2u;
+     if(pci){
+         /* PCI card (RADEON.SYS): name, depth and the monitor from the driver */
+         if(hw.video_bpp==16u)colours=65536u;else if(hw.video_bpp==32u)colours=16777216u;
+         line(9,lng_text(SYS_ACTIVE_OUTPUT),hw.video_name);
+     }else line(9,lng_text(SYS_ACTIVE_OUTPUT),info.active_video==1?"VOFA + ET4000":info.active_video==2?"ATI Mach32":"Shifter");
+     s[0]=0;addnum(s,scrw);append(s," x ");addnum(s,scrh);append(s," / ");
+     if(pci){addnum(s,hw.video_bpp);append(s," bpp, ");addnum(s,hw.video_modes);append(s," modes");}
+     else{addnum(s,colours);append(s,lng_text(SYS_COLOURS));}
+     line(10,lng_text(SYS_OUTPUT_RESOLUTION),s);
+     if(pci)line(11,"Monitor (EDID)",hw.monitor_name[0]?hw.monitor_name:"-");}
     line(12,lng_text(SYS_BIOS_CARD),info.hardware_report?chip_name(info.detected_chip):lng_text(SYS_USE_NEW_BIOS));
     line(13,lng_text(SYS_ADAPTER),info.hardware_report?adapter_name(info.detected_adapter):lng_text(SYS_UNDETERMINED));
     s[0]=0;append(s,lng_text(SYS_FRAMES));addnum(s,info.wm_frames);append(s,lng_text(SYS_DAMAGE));addnum(s,info.wm_damage_pixels);append(s," px");line(15,lng_text(SYS_COMPOSITOR),s);
@@ -402,7 +428,7 @@ static void step(void){unsigned which=bench,i;uint32_t now;
     else if(which==2||which==3){uint32_t a0=seed,a1=seed;
         for(i=0;i<512;i++){unsigned b=(offset+i*2)&8191;a0^=ram[b];a1^=ram[b+1];}
         seed=a0^a1;offset=(offset+1024)&8191;amount+=4096;}   /* read-only, 4 KiB */
-    else {int r=gui_call(57,offset,8,disk_buffer,0);if(r!=4096){results[3].state=3;bench=0;all_tests=0;copytext(status,lng_text(SYS_DISK_ERROR),79);return;}
+    else {int r=disk_buffer?gui_call(57,offset,8,disk_buffer,0):-1;if(r!=4096){results[3].state=3;bench=0;all_tests=0;copytext(status,lng_text(SYS_DISK_ERROR),79);return;}
         seed^=disk_buffer[0];amount+=4096;offset+=8;if(offset>info.boot_sectors-8)offset=0;}
     ++steps;
     now=wall();
@@ -461,11 +487,12 @@ static void key_event(uint32_t scan)
 int app_main(void)
 {
     lng_init();
+    disk_buffer=(uint8_t *)(uintptr_t)(uint32_t)gui_call(ATOS_CALL_ALLOC,4096u,0u,0u,0u);
     gfx_pid=lookup("SYSTEM.GFX");if(gfx_pid<0)return 1;
     gui_pid=lookup("SYSTEM.GUI");if(gui_pid<0)return 1;
     {int32_t v=gfx(GFX_VIDEO_MODE,0,0,0);
      if(v>0){scrw=(uint16_t)((uint32_t)v>>16);scrh=(uint16_t)((uint32_t)v&0xffffu);}
-     chunky=(uint8_t)(gfx(35u,0,0,0)==8u);}
+     chunky=(uint8_t)(gfx(35u,0,0,0)>=8);   /* 8, 16 and 32 bpp all draw into an 8 bpp chunky frame */}
     /* Like AC: fullscreen only if we own the keyboard; inside the desktop we
        become an ordinary window. */
     if(gui_op(GUI_BEGIN_KEYS)==0){
@@ -502,11 +529,16 @@ int app_main(void)
             }
         }else pause_tick();
         if(quit)break;
+        {unsigned had=bench;
         step();
         /* Run the active benchmark to completion without sleeping: the wall
            clock inside step() bounds it, so the measured rate reflects the real
            memory/disk speed and not the message-arrival rate. */
         while(bench)step();
+        /* Show the result now.  Painting happened only every 20 ticks DURING
+           a run, so the last test's result (and "done") stayed hidden behind
+           a stale "running..." until the next click - it looked frozen. */
+        if(had)paint_content();}
     }
     free_ram();
     if(fullscreen){(void)gui_op(GUI_END_KEYS);(void)gfx(GFX_RESTORE,0,0,0);}

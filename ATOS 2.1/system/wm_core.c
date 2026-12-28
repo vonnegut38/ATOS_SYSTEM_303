@@ -107,15 +107,46 @@ static void window_copy(wm_window_t *dst,const wm_window_t *src)
     dst->restore.x=src->restore.x;dst->restore.y=src->restore.y;
     dst->restore.w=src->restore.w;dst->restore.h=src->restore.h;
 }
+uint32_t kdbg_raises;      /* wm_raise() calls that changed the order (atos_stats) */
 void wm_raise(wm_state_t *s,unsigned i)
 {
     wm_window_t tmp;
     unsigned j;
     if(!s||i>=s->count||i+1u==s->count)return;
+    ++kdbg_raises;
+    /* Repaint only what really changes: the parts of the raised window that
+       the windows above it were covering, plus the two title bars whose
+       active/inactive colour swaps.  The rest of the window is already on
+       screen, so re-blitting and re-flushing the whole frame (a 550x380 window
+       = 200k pixels, ~0.6 s in Hatari) bought nothing. */
+    {wm_rect_t f=s->win[i].frame,c,t;
+     for(j=i+1u;j<s->count;++j){
+         if(!(s->win[j].flags&1u)||(s->win[j].flags&8u))continue;
+         if(wm_rect_intersect(&f,&s->win[j].frame,&c))wm_damage_add(s,c);
+     }
+     /* 18 rows, not 16: the title glyphs start one row down, and a glyph cell
+        that is not wholly inside the damage takes the per-pixel chrome path.
+        The old top window's title only needs the part the raised window will
+        not cover, and it goes in BEFORE our own title: in the other order the
+        area-aware merge folded both strips and the overlap into one bounding
+        box ~35 % larger than the real change (every pixel of it is composed
+        and compared again by the flush). */
+     t=s->win[s->count-1u].frame;
+     if((s->win[s->count-1u].flags&1u)&&!(s->win[s->count-1u].flags&8u)){
+         if(t.h>18u)t.h=18u;
+         if(!wm_rect_intersect(&t,&f,&c))wm_damage_add(s,t);
+         else{   /* t minus f: up to four pieces */
+             wm_rect_t p;
+             if(c.y>t.y){p=t;p.h=(uint16_t)(c.y-t.y);wm_damage_add(s,p);}
+             if(c.y+c.h<t.y+t.h){p=t;p.y=(int16_t)(c.y+c.h);p.h=(uint16_t)(t.y+t.h-(c.y+c.h));wm_damage_add(s,p);}
+             if(c.x>t.x){p=c;p.x=t.x;p.w=(uint16_t)(c.x-t.x);wm_damage_add(s,p);}
+             if(c.x+c.w<t.x+t.w){p=c;p.x=(int16_t)(c.x+c.w);p.w=(uint16_t)(t.x+t.w-(c.x+c.w));wm_damage_add(s,p);}
+         }
+     }
+     t=f;if(t.h>18u)t.h=18u;wm_damage_add(s,t);}
     window_copy(&tmp,&s->win[i]);
     for(j=i;j+1u<s->count;++j)window_copy(&s->win[j],&s->win[j+1]);
     window_copy(&s->win[s->count-1u],&tmp);
-    wm_damage_add(s,s->win[s->count-1u].frame);   /* repaint what moved up */
     wm_rebuild_clip(s);
 }
 void wm_drag_begin(wm_drag_t *g,const wm_state_t *s,int16_t x,int16_t y)

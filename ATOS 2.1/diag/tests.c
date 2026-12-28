@@ -6,8 +6,11 @@
 uint8_t cpu_detect_type(void)
 {
     if (cpu_probe_pcr()) return CPU_68060;
-    if (cpu_probe_urp()) return CPU_68040;
+    if (cpu_probe_urp() || cpu_probe_itt()) return CPU_68040;   /* ITT0: LC/EC040 too */
     if (cpu_probe_tc()) return CPU_68030;
+    /* No TC/URP/ITT0 by MOVEC, but a 32-bit CPU with CACR: a 040 is the one
+       whose CACR keeps bit 15 (EC040, emulators without MMU registers). */
+    if (cpu_probe_extb() && cpu_probe_040_cacr()) return CPU_68040;
     if (cpu_probe_extb()) return cpu_probe_030_cacr()?CPU_68030:CPU_68020;
     if (cpu_probe_vbr()) return CPU_68010;
     return CPU_68000;

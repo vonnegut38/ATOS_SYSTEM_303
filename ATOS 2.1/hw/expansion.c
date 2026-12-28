@@ -1,6 +1,7 @@
 #include "hardware.h"
 #include "system.h"
 #include "ide.h"
+#include "pci_bus.h"
 
 static int rom_isa_read8(uint16_t port, uint8_t *value)
 {
@@ -41,4 +42,5 @@ void expansions_detect(system_info_t *info)
     info->ide_units=ide_units_present();
     info->netusbee_ethernet=(uint8_t)detect_rtl8019();
     info->netusbee_usb=(uint8_t)detect_isp1160();
+    pci_bus_detect();                   /* Aramis v5 PCI option: PLX 9054 + PnP */
 }

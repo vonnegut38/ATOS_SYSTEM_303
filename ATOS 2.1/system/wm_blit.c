@@ -131,6 +131,21 @@ void wm_copy_rect(wm_fb_t *dst,const wm_fb_t *src,const wm_rect_t *d,uint16_t sx
                    client x was not a multiple of 4: ~44 ms per full blit of
                    My Atari, the pointer frozen meanwhile). */
                 while(n&&((uintptr_t)dp&3u)){*dp++=*sp++;--n;}
+#if defined(__m68k__)
+                /* 32 bytes per movem.l pair (68000 and 030 alike): the
+                   compositor's main cost after the flush. */
+                if(n>=64){
+                    uint32_t blocks=(uint32_t)n>>5,c=blocks-1u;
+                    const uint8_t *s=sp;uint8_t *d=dp;
+                    __asm__ volatile(
+                        "1:\tmovem.l (%0)+,%%d1-%%d6/%%a2-%%a3\n\t"
+                        "movem.l %%d1-%%d6/%%a2-%%a3,(%1)\n\t"
+                        "lea 32(%1),%1\n\t"
+                        "dbra %2,1b"
+                        :"+a"(s),"+a"(d),"+d"(c)::"d1","d2","d3","d4","d5","d6","a2","a3","memory");
+                    sp+=blocks<<5;dp+=blocks<<5;n-=(int)(blocks<<5);
+                }
+#endif
                 while(n>=16){
                     uint32_t *d4=(uint32_t *)(void *)dp;const uint32_t *s4=(const uint32_t *)(const void *)sp;
                     d4[0]=s4[0];d4[1]=s4[1];d4[2]=s4[2];d4[3]=s4[3];dp+=16;sp+=16;n-=16;}

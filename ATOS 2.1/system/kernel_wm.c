@@ -7,6 +7,8 @@ static uint16_t console_geom_w,console_geom_h;
 static uint8_t  console_geom_valid,console_geom_tried;
 #include "kernel_game.h"
 #include "wm_clamp.h"
+extern uint8_t wm_blit_misaligned_ok;   /* 68020+: misaligned longs are fine */
+#define CHUNKY_UNALIGNED_OK wm_blit_misaligned_ok
 #include "chunky_raster.h"
 #include "kernel_wm.h"
 #include "kernel_graphics.h"
@@ -21,6 +23,8 @@ extern int kernel_user_pid_name(uint32_t pid,char name[13]);
 extern uint32_t kernel_user_find_running_app(const char *path,unsigned *session);
 #include "font.h"
 #include "gui_draw.h"
+#include "atos_stats.h"
+#include "kernel_memory.h"
 #include "kernel_console.h"
 #include "kernel_sessions.h"
 #include "kernel_video.h"
@@ -454,6 +458,7 @@ uint32_t kdbg_wm_calls,kdbg_wm_composes,kdbg_outline_draws,kdbg_deco_draws;
 uint32_t kdbg_autodrag;
 /* Hires-cycle accumulators (12288 counts/s) for the compose sections. */
 uint32_t kdbg_recompose_cycles,kdbg_deco_cycles,kdbg_cursor_cycles,kdbg_total_cycles,kdbg_outline_cycles;
+uint32_t kdbg_wm_pre_cyc,kdbg_wm_flush_cyc,kdbg_wm_dock_cyc,kdbg_wm_ovl_cyc;   /* compose: before recompose / final flush */
 /* Diagnostyka paska tytulu: ktore okno jest "aktywne", ile jest okien i jaki
    indeks koloru trafil na ostatni rysowany pasek (17 = nieaktywny, 18 = aktywny). */
 uint32_t kdbg_active_idx,kdbg_wm_count,kdbg_title_fill_idx;
@@ -748,6 +753,54 @@ static int task_chrome_at(int32_t x,int32_t y)
    the window vanish the instant the user moved the mouse over it. */
 extern volatile uint32_t kernel_timer_ticks;
 static uint32_t wm_open_tick;
+/* New desktop windows wait (hidden) for their first complete paint. */
+static uint8_t app_show_pending[WM_APP_WINDOWS];
+static uint32_t wm_stat_shows,wm_stat_show_wait;
+static uint32_t app_show_t0[WM_APP_WINDOWS],app_show_last[WM_APP_WINDOWS];
+#define WM_SHOW_QUIET 8u      /* 40 ms without a new batch = drawing finished */
+#define WM_SHOW_MAX   60u     /* never hide a window longer than 300 ms */
+void kernel_stats_refresh(void);
+static void wm_show_ready(void)
+{
+    unsigned k,i;
+    for(k=0;k<WM_APP_WINDOWS;++k){
+        if(!app_show_pending[k])continue;
+        if(!app_surface_used[k]||!app_surface[k]){app_show_pending[k]=0u;continue;}
+        if((uint32_t)(kernel_timer_ticks-app_show_last[k])<WM_SHOW_QUIET&&
+           (uint32_t)(kernel_timer_ticks-app_show_t0[k])<WM_SHOW_MAX)continue;
+        app_show_pending[k]=0u;
+        for(i=0;i<wm.count;++i)if(wm.win[i].pid==(uint32_t)(uintptr_t)app_surface[k]){
+            if(!(wm.win[i].flags&1u)){
+                wm.win[i].flags|=1u;
+                ++wm_stat_shows;wm_stat_show_wait=kernel_timer_ticks-app_show_t0[k];
+                wm_rebuild_clip(&wm);
+                wm_damage_add(&wm,wm.win[i].frame);
+                wm_force_compose=1;
+            }
+            break;}
+    }
+}
+/* "WTOP": tell the owner which of its windows is now on top.  The WM raises
+   windows on its own (title bar, dock, keyboard); a client that keeps its own
+   stacking order for hit tests - the desktop with several file windows -
+   would otherwise send the next click to the window underneath. */
+static void wm_notify_top(void)
+{
+    static uint32_t last_id=0xffffffffu;
+    extern void kernel_user_notify_window_top(uint32_t,uint32_t);
+    unsigned i=wm.count;
+    while(i--){
+        uint32_t f=wm.win[i].flags,pid;
+        if(!(f&1u)||(f&(4u|8u)))continue;
+        /* Cheap identity first (surface id); the owner lookup only on change. */
+        if(wm.win[i].pid==last_id)return;
+        last_id=wm.win[i].pid;
+        pid=window_owner_pid(i);
+        if(pid)kernel_user_notify_window_top(pid,window_owner_handle(i));
+        return;
+    }
+    last_id=0xffffffffu;
+}
 extern uint32_t kdbg_frames;
 /* Defined below; needed by the minimise/focus paths. */
 uint32_t kernel_gui_focus_pid(void);
@@ -1582,11 +1635,19 @@ static unsigned dock_state_sig(void)
     unsigned i,s=2166136261u;
     for(i=0;i<wm.count;++i){
         if(wm.win[i].flags&4u)continue;
+        /* The desktop's own windows (file windows, trash, settings) never
+           appear in the dock, so raising or reordering them must not make
+           the whole 800x52 dock strip recompose and re-flush. */
+        {uint32_t o=window_owner_pid(i);if(o&&o==kernel_desktop_active_pid())continue;}
         s=(s^(uint32_t)wm.win[i].pid)*16777619u;
         s=(s^(uint32_t)wm.win[i].flags)*16777619u;
     }
     /* duzy dock podswietla AKTYWNY program: zmiana fokusu = przerysowanie */
-    if(dock_big)s=(s^kernel_gui_focus_pid())*16777619u;
+    /* ...but the desktop itself has no dock icon: focus moving to or from
+       it (a click on a file window) changes nothing the dock shows. */
+    if(dock_big){uint32_t f=kernel_gui_focus_pid();
+        if(f&&f==kernel_desktop_active_pid())f=0u;
+        s=(s^f)*16777619u;}
     return s;
 }
 
@@ -2378,7 +2439,9 @@ static void deco_arrow(wm_fb_t *fb,int32_t cx,int32_t cy,int up)
 }
 static void deco_text(wm_fb_t *fb,int16_t x,int16_t y,uint8_t code,uint8_t ink,uint8_t paper,uint8_t opaque)
 {
-    const uint8_t *glyph=font_glyph((char)code,1u);
+    /* 8 bpp: the UI font (mixed case); mono keeps the classic 8x16 font. */
+    const uint8_t *glyph=(fb&&fb->bpp==8u&&code>=32u&&code<=126u&&kgfx_ui_font)?
+        kgfx_ui_glyph(code):font_glyph((char)code,1u);
     int row,bit;
     if(!glyph)return;
     /* Fast path: the whole 8x16 cell lies inside one visible chrome rect (the
@@ -2403,6 +2466,33 @@ static void deco_text(wm_fb_t *fb,int16_t x,int16_t y,uint8_t code,uint8_t ink,u
                 return;
             }
         }
+    }
+    /* 8 bpp, cell split between several visible rects (a title bar partly
+       under another window, or a title-strip damage): draw the part of the
+       glyph inside each rect directly.  The per-pixel deco_pixel() path
+       below searched every rect for every one of the 128 pixels. */
+    if(fb&&fb->bpp==8u){
+        unsigned i;
+        for(i=0;i<deco_nv;++i){
+            const wm_rect_t *v=&deco_vis[i];
+            int x0=x>v->x?x:v->x,y0=y>v->y?y:v->y;
+            int x1=x+8<v->x+(int)v->w?x+8:v->x+(int)v->w;
+            int y1=y+16<v->y+(int)v->h?y+16:v->y+(int)v->h;
+            int yy,xx;
+            if(x0<0)x0=0;
+            if(y0<0)y0=0;
+            if(x1>(int)fb->w)x1=(int)fb->w;
+            if(y1>(int)fb->h)y1=(int)fb->h;
+            for(yy=y0;yy<y1;++yy){
+                uint8_t bits=glyph[yy-y],*rp=fb->data+(uint32_t)yy*fb->pitch;
+                if(!bits&&!opaque)continue;
+                for(xx=x0;xx<x1;++xx){
+                    if(bits&(uint8_t)(0x80u>>(xx-x)))rp[xx]=ink;
+                    else if(opaque)rp[xx]=paper;
+                }
+            }
+        }
+        return;
     }
     for(row=0;row<16;++row){
         uint8_t bits=glyph[row];
@@ -2466,6 +2556,25 @@ static void deco_bevel(wm_fb_t *fb,const wm_rect_t *r,uint8_t ink,uint8_t paper,
     e.w=1;e.h=(uint16_t)(r->h-2);deco_fill(fb,&e,hi);
     e.x=(int16_t)(r->x+r->w-2);e.y=(int16_t)(r->y+1);e.h=(uint16_t)(r->h-2);deco_fill(fb,&e,lo);
     e.x=(int16_t)(r->x+1);e.y=(int16_t)(r->y+r->h-2);e.w=(uint16_t)(r->w-2);e.h=1;deco_fill(fb,&e,lo);
+}
+
+/* Flat window frame (8 bpp): a 1 px edge in the frame shade, the inner ring
+   in the title colour along the title bar and in paper below it.  Replaces
+   the Win98-style raised bevel; same pixels, so the same cost. */
+static void deco_flat_frame(wm_fb_t *fb,const wm_rect_t *r,uint8_t edge,uint8_t bar,uint8_t paper)
+{
+    wm_rect_t e;
+    if(!fb||!r||r->w<5||r->h<19){if(fb&&r)deco_bevel(fb,r,edge,bar,0);return;}
+    e.x=r->x;e.y=r->y;e.w=r->w;e.h=1;deco_fill(fb,&e,edge);
+    e.y=(int16_t)(r->y+r->h-1);deco_fill(fb,&e,edge);
+    e.y=r->y;e.w=1;e.h=r->h;deco_fill(fb,&e,edge);
+    e.x=(int16_t)(r->x+r->w-1);deco_fill(fb,&e,edge);
+    e.x=(int16_t)(r->x+1);e.y=(int16_t)(r->y+1);e.w=(uint16_t)(r->w-2);e.h=1;deco_fill(fb,&e,bar);
+    e.w=1;e.h=15;deco_fill(fb,&e,bar);
+    e.x=(int16_t)(r->x+r->w-2);deco_fill(fb,&e,bar);
+    e.x=(int16_t)(r->x+1);e.y=(int16_t)(r->y+16);e.w=1;e.h=(uint16_t)(r->h-17);deco_fill(fb,&e,paper);
+    e.x=(int16_t)(r->x+r->w-2);deco_fill(fb,&e,paper);
+    e.x=(int16_t)(r->x+1);e.y=(int16_t)(r->y+r->h-2);e.w=(uint16_t)(r->w-2);e.h=1;deco_fill(fb,&e,paper);
 }
 
 /* Dashed outline drawn with XOR straight into the frame buffer: XOR-ing the
@@ -2593,6 +2702,8 @@ static void overlay_blit(void)
 }
 void kernel_wm_frame_tick(uint32_t now)
 {
+    if(wm_ready){wm_show_ready();wm_notify_top();}   /* first paints done; new top window */
+    kernel_stats_refresh();       /* atos_stats / atos_ui for tools and tests */
     /* Zabezpieczenie zmiany trybu: brak potwierdzenia w 4 s => powrot.
        Zegar bierzemy z przerwania Timer-C (kernel_timer_ticks), a nie z 'now'
        (tykniecia scheduler-a, ktore gubia okresy przy zwolnionej petli i w
@@ -3120,6 +3231,7 @@ void kernel_wm_frame_tick(uint32_t now)
      outline_xor_active(&d);}
     int dock_hit=dock_damage_hit();
     {extern uint32_t kernel_user_hires_clock(void);uint32_t t0=kernel_user_hires_clock();
+     kdbg_wm_pre_cyc+=t0-t_all;
      wm_recompose(&wm,glue_blit,0);kdbg_recompose_cycles+=kernel_user_hires_clock()-t0;}
     /* Composing client damage cannot erase the top strip.  Repaint it only
        when covered, or while closing a popup whose save-under needs repair.
@@ -3172,14 +3284,20 @@ void kernel_wm_frame_tick(uint32_t now)
           }
           /* Window title: white on the blue band (8 bpp) or inverse video (mono),
              clipped so it never runs into the gadgets. */
-          {char tb[24];unsigned k,lim=(unsigned)(r.w>56?(r.w-56)/8:0);
+          /* 8 bpp: centred between equal margins that clear the three
+             gadgets (56 px); mono keeps the GEM-style left-aligned title. */
+          {char tb[24];unsigned k,lim=(unsigned)(r.w>56?(r.w-56)/8:0);int tx=r.x+18;
+           char tl[24];const char *src=wm.win[i].title;
+           if(wm_bpp==8u){lim=(unsigned)(r.w>112?(r.w-112)/8:0);
+               kgfx_ui_label(wm.win[i].title,tl,sizeof tl);src=tl;}
            if(lim>23u)lim=23u;
-           for(k=0;k<lim&&wm.win[i].title[k];++k)tb[k]=wm.win[i].title[k];
+           for(k=0;k<lim&&src[k];++k)tb[k]=src[k];
            tb[k]=0;
+           if(wm_bpp==8u)tx=r.x+((int)r.w-(int)k*8)/2;
            if(tb[0]){
                unsigned ci;
                for(ci=0;ci<k;++ci)
-                   deco_text(&d,(int16_t)(r.x+18+(int)ci*8),(int16_t)(r.y+1),
+                   deco_text(&d,(int16_t)(tx+(int)ci*8),(int16_t)(r.y+1),
                              (uint8_t)tb[ci],
                              (wm_bpp==8u||active)?WM_PAPER:WM_INK,
                              bar,1);
@@ -3187,7 +3305,8 @@ void kernel_wm_frame_tick(uint32_t now)
          }
           /* Win98-style raised frame: blue shades in 8 bpp, black/white in mono,
              drawn after the title so it caps the frame. */
-          deco_bevel(&d,&r,(wm_bpp==8u)?NC_BG:WM_INK,(wm_bpp==8u)?NC_BRIGHT:WM_PAPER,0);
+          if(wm_bpp==8u)deco_flat_frame(&d,&r,NC_BG,bar,WM_PAPER);
+          else deco_bevel(&d,&r,WM_INK,WM_PAPER,0);
          /* Title-bar gadgets, matching wm_hit_part(): rightmost 16px closes,
             the next 16px minimizes.  Each is a small outlined box. */
          if(win_title_dirty[i]){wm_rect_t g;int k;
@@ -3197,7 +3316,32 @@ void kernel_wm_frame_tick(uint32_t now)
               int down=(i==gpress_win&&gpress_part==part);
               g.x=(int16_t)(r.x+r.w-17-k*17);g.y=(int16_t)(r.y+2);
               g.w=15;g.h=13;c=g;
-              if(wm_rect_intersect(&c,&clip,&c2)&&deco_hit(&c2)){
+              if(wm_bpp==8u&&wm_rect_intersect(&c,&clip,&c2)&&deco_hit(&c2)){
+                  /* Flat gadget: no box, a paper-coloured symbol on the title
+                     colour; pressed = frame shade behind the symbol. */
+                  deco_fill(&d,&g,down?NC_BG:bar);
+                  if(part==WM_PART_CLOSE){int px;
+                      for(px=0;px<7;++px){
+                          deco_pixel(&d,(int16_t)(g.x+4+px),(int16_t)(g.y+3+px),WM_PAPER);
+                          deco_pixel(&d,(int16_t)(g.x+5+px),(int16_t)(g.y+3+px),WM_PAPER);
+                          deco_pixel(&d,(int16_t)(g.x+10-px),(int16_t)(g.y+3+px),WM_PAPER);
+                          deco_pixel(&d,(int16_t)(g.x+11-px),(int16_t)(g.y+3+px),WM_PAPER);
+                      }
+                  }else if(part==WM_PART_MINIMIZE){
+                      wm_rect_t b;b.x=(int16_t)(g.x+4);b.y=(int16_t)(g.y+8);b.w=8;b.h=2;
+                      deco_fill(&d,&b,WM_PAPER);
+                  }else{
+                      /* Zoom: an outlined square; a smaller one with a heavy top
+                         edge when the window already fills the screen. */
+                      wm_rect_t b,e;int o=zoomed?1:0;
+                      b.x=(int16_t)(g.x+3+o);b.y=(int16_t)(g.y+2+o);
+                      b.w=(uint16_t)(9-2*o);b.h=(uint16_t)(9-2*o);
+                      e=b;e.h=(uint16_t)(zoomed?2:1);deco_fill(&d,&e,WM_PAPER);
+                      e=b;e.y=(int16_t)(b.y+b.h-1);e.h=1;deco_fill(&d,&e,WM_PAPER);
+                      e=b;e.w=1;deco_fill(&d,&e,WM_PAPER);
+                      e=b;e.x=(int16_t)(b.x+b.w-1);e.w=1;deco_fill(&d,&e,WM_PAPER);
+                  }
+              }else if(wm_rect_intersect(&c,&clip,&c2)&&deco_hit(&c2)){
                   deco_fill(&d,&g,WM_PAPER);
                   deco_bevel(&d,&g,WM_INK,WM_PAPER,(uint8_t)down);
                   if(part==WM_PART_CLOSE){
@@ -3229,12 +3373,12 @@ void kernel_wm_frame_tick(uint32_t now)
           g.x=(int16_t)(r.x+r.w-15);g.y=(int16_t)(r.y+r.h-15);g.w=14;g.h=14;c=g;
           if(wm_rect_intersect(&c,&clip,&c2)&&deco_hit(&c2)){
               deco_fill(&d,&g,WM_PAPER);
-              deco_bevel(&d,&g,WM_INK,WM_PAPER,0);
+              if(wm_bpp!=8u)deco_bevel(&d,&g,WM_INK,WM_PAPER,0);   /* 8 bpp: flat grip */
               for(k=0;k<4;++k){int j2;
                   for(j2=0;j2<=k;++j2){wm_rect_t dot;
                       dot.x=(int16_t)(g.x+g.w-3-(k-j2)*3);
                       dot.y=(int16_t)(g.y+g.h-3-j2*3);
-                      dot.w=2;dot.h=2;deco_fill(&d,&dot,WM_INK);}}
+                      dot.w=2;dot.h=2;deco_fill(&d,&dot,(wm_bpp==8u)?NC_BG:WM_INK);}}
           }
           /* GEM vertical scrollbar (W_VBAR): up arrow, track, down arrow, thumb.
              Scrolling moves src_y into the surface, so the client never redraws. */
@@ -3274,14 +3418,18 @@ void kernel_wm_frame_tick(uint32_t now)
         handler (see the drag branch), so the compositor must not repaint it. */
      }
     /* Popups must remain above chrome when another window repaints. */
+    {uint32_t tk=kernel_user_hires_clock();
     if(task_list_open||desk_list_open)task_draw();
     overlay_blit();   /* menu pop-up: above window chrome, below the pointer */
+    kdbg_wm_ovl_cyc+=kernel_user_hires_clock()-tk;}
     /* Dolny pasek rysujemy NA SAMYM KONCU, po oknach, dekoracjach i menu:
        jest overlayem NAD nimi (wymaganie), a nie elementem pulpitu.  Wczesniej
        stal przed petla dekoracji, wiec dolna ramka/uchwyt okna zaslanialy pasek
        i klik w slot bywal niewidoczny. */
+    {uint32_t tk=kernel_user_hires_clock();
     if(dock_dirty||dock_hit||dock_menu_open)dock_draw();
     dock_menu_paint();   /* PPM-menu paska: nad paskiem, pod kursorem */
+    kdbg_wm_dock_cyc+=kernel_user_hires_clock()-tk;}
     /* Redraw the dashed outline on top of the freshly composed pixels. */
     {wm_fb_t d;d.data=wm_framebuffer;d.pitch=wm_pitch;d.w=(uint16_t)wm.screen_w;d.h=(uint16_t)wm.screen_h;d.bpp=wm_bpp;
      outline_xor_active(&d);}
@@ -3306,7 +3454,9 @@ void kernel_wm_frame_tick(uint32_t now)
        stays LAST so nothing painted after it is lost.  This replaces the old
        full-screen kvideo_damage(), which forced kvideo_flush() to scan all 400
        scanlines after every composite. */
-    kvideo_flush();
+    {uint32_t tf=kernel_user_hires_clock();
+     kvideo_flush();
+     kdbg_wm_flush_cyc+=kernel_user_hires_clock()-tf;}
     kdbg_total_cycles+=kernel_user_hires_clock()-t_all;
 }
 /* Redraw the desktop top-bar applets directly on the active framebuffer.  The
@@ -3516,6 +3666,15 @@ uint8_t *kernel_wm_app_surface(uint32_t pid,uint16_t handle)
             wm.win[w].client.x=rx;wm.win[w].client.y=(int16_t)(ry+16);
             wm.win[w].client.w=rw;wm.win[w].client.h=(uint16_t)(rh-16);
             wm.win[w].flags=1;   /* real window: decorated + hit-testable */
+            /* A desktop window (file window, trash, settings) is drawn in
+               several batches - side column, list, sort bar.  Showing it at
+               the first one composed and flushed it three times and let the
+               user watch it being drawn.  Keep it hidden until its drawing
+               pauses (see wm_show_ready); it then appears complete, once. */
+            if(pid==kernel_desktop_active_pid()){
+                wm.win[w].flags=0;app_show_pending[slot]=1u;
+                app_show_t0[slot]=app_show_last[slot]=kernel_timer_ticks;
+            }
         }else{
         wm.win[w].frame.x=0;
         wm.win[w].frame.y=0;
@@ -3550,7 +3709,10 @@ uint8_t *kernel_wm_app_surface(uint32_t pid,uint16_t handle)
         wm.win[w].pid=(uint32_t)(uintptr_t)app_surface[slot];
         wm.count=w+1u;
         wm_rebuild_clip(&wm);
-        wm_damage_add(&wm,wm.win[w].frame);
+        /* A window that waits for its first complete paint (wm_show_ready) is
+           damaged when it appears - recomposing what is under it now only
+           re-sent unchanged pixels. */
+        if(wm.win[w].flags&1u)wm_damage_add(&wm,wm.win[w].frame);
         /* Only the full-screen desktop canvas stays under the shell window (so
            the shell is still reachable).  A decorated application window is
            what the user just opened, so it must stay on TOP: raising the
@@ -3690,6 +3852,8 @@ void kernel_wm_app_dirty(uint8_t *surface,int32_t l,int32_t t,int32_t r,int32_t 
 {
     unsigned i,j;wm_rect_t d,c;
     if(!wm_ready||!surface)return;
+    {unsigned k;for(k=0;k<WM_APP_WINDOWS;++k)
+        if(app_show_pending[k]&&app_surface[k]==surface)app_show_last[k]=kernel_timer_ticks;}
     for(i=0;i<wm.count;++i)if(wm.win[i].pid==(uint32_t)(uintptr_t)surface){
 
         /* Niewidoczne/zwinięte okno nie ma czego składać.  Dla widocznego
@@ -4077,4 +4241,75 @@ void kernel_wm_console_present(void)
         }
     }
     /* No composite here: the frame loop does it once per tick. */
+}
+
+/* ---- atos_stats / atos_ui (include/atos_stats.h) ---------------------------
+   A consistent snapshot of the scattered kdbg_* counters and of the window
+   list, refreshed once per WM frame.  Tools read each with one memory dump
+   (tools/atosctl.py); nothing here is used by the system itself. */
+atos_stats_t atos_stats;
+atos_ui_t atos_ui;
+void kernel_stats_refresh(void)
+{
+    extern uint32_t kdbg_frames,kdbg_dmg_px,kdbg_flush_calls,kdbg_flush_words,kdbg_vflush_cyc,kdbg_vflush_max;
+    extern uint32_t kdbg_batch_cyc,kdbg_batch_max,kdbg_batch_n,kdbg_kind_cyc[16],kdbg_kind_n[16];
+    extern uint32_t kdbg_text_cyc[4],kdbg_raises;
+    extern volatile uint32_t kernel_timer_ticks;
+    static uint32_t prev_composes,prev_total,last_tick=0xffffffffu;
+    atos_stats_t *t=&atos_stats;unsigned k;
+    /* Once per 50 Hz tick is plenty for tools that poll every ~0.2 s; doing
+       it on every main-loop pass cost ~15 % of an idle CPU. */
+    if(kernel_timer_ticks==last_tick)return;
+    last_tick=kernel_timer_ticks;
+    t->magic=ATOS_STATS_MAGIC;t->version=ATOS_STATS_VERSION;t->size=sizeof(*t);
+    t->hires_hz=50u*246u;t->ticks=kernel_timer_ticks;t->frames=kdbg_frames;
+    t->composes=kdbg_wm_composes;t->compose_t=kdbg_total_cycles;
+    t->recompose_t=kdbg_recompose_cycles;t->deco_t=kdbg_deco_cycles;t->cursor_t=kdbg_cursor_cycles;
+    if(kdbg_wm_composes!=prev_composes){
+        uint32_t d=(kdbg_total_cycles-prev_total)/(kdbg_wm_composes-prev_composes);
+        t->compose_last_t=d;if(d>t->compose_max_t)t->compose_max_t=d;
+        prev_composes=kdbg_wm_composes;prev_total=kdbg_total_cycles;
+    }
+    t->damage_px=kdbg_dmg_px;t->blit_px=kdbg_blit_px;
+    t->flush_calls=kdbg_flush_calls;t->flush_t=kdbg_vflush_cyc;t->flush_words=kdbg_flush_words;t->flush_max_t=kdbg_vflush_max;
+    t->batches=kdbg_batch_n;t->batch_t=kdbg_batch_cyc;t->batch_max_t=kdbg_batch_max;
+    t->text_t=kdbg_text_cyc[1]+kdbg_text_cyc[0];t->glyphs=kdbg_text_cyc[2];
+    for(k=0;k<ATOS_STATS_KINDS;++k){t->kind_t[k]=kdbg_kind_cyc[k];t->kind_n[k]=kdbg_kind_n[k];}
+    t->raises=kdbg_raises;t->shows=wm_stat_shows;t->show_wait_last=wm_stat_show_wait;t->windows=wm.count;
+    if((kernel_timer_ticks&63u)==0u||!t->mem_free_tt){   /* the heap walk is not free: ~1/s */
+        kmem_stats_t m;
+        kmem_get_tt_stats(&m);t->mem_free_tt=m.free;
+        kmem_get_st_stats(&m);t->mem_free_st=m.free;
+    }
+    /* window list, bottom .. top */
+    {atos_ui_t *u=&atos_ui;unsigned i,n=0;uint32_t h=2166136261u,fpid=kernel_gui_focus_pid();int top_focus=-1;
+     u->magic=ATOS_UI_MAGIC;u->version=ATOS_UI_VERSION;u->size=sizeof(*u);
+     for(i=0;i<wm.count&&n<ATOS_UI_WINDOWS;++i){
+         atos_ui_window_t *w=&u->win[n];unsigned c;
+         w->x=wm.win[i].frame.x;w->y=wm.win[i].frame.y;w->w=wm.win[i].frame.w;w->h=wm.win[i].frame.h;
+         w->handle=(uint16_t)window_owner_handle(i);w->flags=wm.win[i].flags;w->focused=0;
+         w->owner=window_owner_pid(i);
+         for(c=0;c<23u&&wm.win[i].title[c];++c)w->title[c]=wm.win[i].title[c];
+         for(;c<24u;++c)w->title[c]=0;
+         if(fpid&&w->owner==fpid&&(w->flags&1u)&&!(w->flags&8u))top_focus=(int)n;
+         h=(h^(uint32_t)(uint16_t)w->x^((uint32_t)(uint16_t)w->y<<16))*16777619u;
+         h=(h^w->w^((uint32_t)w->h<<16)^((uint32_t)w->flags<<8)^w->handle)*16777619u;
+         ++n;
+     }
+     if(top_focus>=0)u->win[top_focus].focused=1u;
+     u->window_count=n;
+     {static uint32_t last_h;if(h!=last_h){last_h=h;++u->seq;}}}
+}
+/* ATOS_CALL_UI_PUBLISH: the caller's named items replace its previous set. */
+int32_t kernel_ui_publish(uint32_t pid,const atos_ui_item_t *items,uint32_t n)
+{
+    uint32_t i;
+    if(n>ATOS_UI_ITEMS)return -1;
+    atos_ui.item_owner=pid;atos_ui.item_count=0;
+    for(i=0;i<n;++i){
+        atos_ui.item[i]=items[i];
+        atos_ui.item[i].label[15]=0;
+    }
+    atos_ui.item_count=n;++atos_ui.seq;
+    return (int32_t)n;
 }

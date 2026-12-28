@@ -4,6 +4,7 @@
 #include "kernel_module.h"
 #include "kernel_fat.h"
 #include "kernel_console.h"
+#include "pci_pnp.h"
 static const kernel_timer_service_t *video_timer;
 static uint32_t video_ticks(void){return video_timer->poll();}
 /* Kept for a live mode switch: the module service stays resident, and the mode
@@ -11,6 +12,17 @@ static uint32_t video_ticks(void){return video_timer->poll();}
 static const vofa_io_t *vofa_io;
 static const kernel_video_service_t *vofa_service;
 static uint16_t vofa_mode=VOFA_MODE_640;
+/* v5 adapter (PCI card): own mode list and linear framebuffer */
+static int svc_ext(void)
+{
+ return vofa_service&&vofa_service->version>=KERNEL_VIDEO_VERSION_PCI&&
+        vofa_service->size>=sizeof(kernel_video_service_t)&&vofa_service->fb_base&&
+        vofa_service->mode_find&&vofa_service->mode_get&&vofa_service->mode_count;
+}
+static volatile uint8_t *scanout_base(void)
+{
+ return (volatile uint8_t *)(uintptr_t)(svc_ext()?vofa_service->fb_base():(uintptr_t)VOFA_MEM);
+}
 /* Runs inside VOFA.SYS's initialiser once the ET4000 is scanning. Paint the
    whole console grid into the card VRAM now: kvideo_flush then keeps it in
    step, and the takeover shows the log instead of a black screen. */
@@ -167,7 +179,7 @@ int kvideo_module_attach(const kernel_timer_service_t *timer)
  state=load_driver_for_chip()?MODULE_READY:MODULE_NOT_FOUND;
  service=(const kernel_video_service_t *)kernel_find_service(KERNEL_SERVICE_VIDEO,KERNEL_VIDEO_VERSION);
  if(state!=MODULE_READY||!service||service->magic!=KERNEL_VIDEO_MAGIC||
-    service->version<KERNEL_VIDEO_VERSION||service->size<sizeof(*service)||
+    service->version<KERNEL_VIDEO_VERSION||service->size<KERNEL_VIDEO_V4_SIZE||
     !service->init||!service->set_mode||!service->mode_info||!service->mode_index)return 0;
  vofa_io=&io;vofa_service=service;
  return 1;
@@ -296,6 +308,18 @@ int kvideo_program_mode_format(uint16_t width,uint16_t height,uint8_t bpp)
 {
  int index,result;const vofa_mode_info_t *m;
  if(!vofa_io||!vofa_service||!vofa_service->set_mode||!vofa_service->mode_index||!vofa_service->mode_info)return -1;
+ if(svc_ext()){
+  /* PCI card: the driver's own list decides; 8 bpp chunky, 16 bpp 5:6:5 and
+     32 bpp xRGB are presented by kernel_video.c from the 8 bpp compositor. */
+  index=vofa_service->mode_find(width,height,bpp);
+  if(index<0)return -2;
+  result=vofa_service->set_mode(vofa_io,(uint8_t)index);
+  if(result!=VOFA_OK)return (int)(-0x200-(int)index*0x10-(int)result);
+  kvideo_set_mode_format(width,height,bpp);
+  if(!kvideo_activate_vofa(scanout_base()))return -5;
+  vofa_mode=(uint16_t)index;
+  return 0;
+ }
  if(bpp!=1u&&bpp!=8u&&bpp!=4u&&bpp!=16u)return -2;   /* 4 = 16 kolorow, 16 = HICOLOR */
  /* Geometria i GLEBIA razem wybieraja wpis.  Poprzednia wersja miala galezie
     bpp==4 i bpp==16 WEWNATRZ bpp==8, wiec byly nieosiagalne: zadanie
@@ -358,3 +382,134 @@ int kvideo_mode_supported(uint16_t width,uint16_t height)
  if(!vofa_service||!vofa_service->mode_index)return width==640u&&height==400u;
  return vofa_service->mode_index(width,height)>=0;
 }
+
+/* ---- PCI graphics cards (Aramis v5 PCI option) ------------------------------
+   The ROM's PnP scan placed the card; a display controller from a vendor with a
+   driver loads it from \SYSTEM\DRV.  The ROM-initialised VOFA keeps the screen
+   (it already owns the boot console); otherwise the PCI card wins. */
+/* 25.12.2026: one driver per chip family, chosen by vendor AND device id (several cards can sit in the three
+   slots; the first display controller with a driver wins, in slot order). */
+typedef struct {uint16_t vendor,dev_lo,dev_hi;char name[11];} pci_gfx_driver_t;
+static const pci_gfx_driver_t pci_gfx_drivers[]={
+ {0x1002u,0x5144u,0x5147u,{'R','A','D','E','O','N','7','K','S','Y','S'}},   /* R100 Radeon 7200 */
+ {0x1002u,0x5157u,0x515au,{'R','A','D','E','O','N','7','K','S','Y','S'}},   /* RV200 7500, RV100 7000/VE */
+ {0x1002u,0x4c57u,0x4c5au,{'R','A','D','E','O','N','7','K','S','Y','S'}},   /* M6/M7 */
+ {0x1002u,0x4966u,0x4967u,{'R','A','D','E','O','N','9','K','S','Y','S'}},   /* RV250 Radeon 9000 */
+ {0x1002u,0x4c66u,0x4c67u,{'R','A','D','E','O','N','9','K','S','Y','S'}},   /* M9 */
+ {0x1002u,0x5960u,0x5965u,{'R','A','D','E','O','N','9','K','S','Y','S'}},   /* RV280 9200/9250 */
+ {0x1002u,0x5c61u,0x5c63u,{'R','A','D','E','O','N','9','K','S','Y','S'}},   /* M9+ */
+ {0x10deu,0x0200u,0x0203u,{'G','F','3',' ',' ',' ',' ',' ','S','Y','S'}},   /* NV20 GeForce3 */
+ {0x10deu,0x0250u,0x025bu,{'G','F','3',' ',' ',' ',' ',' ','S','Y','S'}},   /* NV25 GeForce4 Ti */
+ {0x10deu,0x0280u,0x028cu,{'G','F','3',' ',' ',' ',' ',' ','S','Y','S'}}    /* NV28 GeForce4 Ti */
+};
+/* index of the first display controller (slot order) that some driver takes, or -1 */
+static int pci_display_driver(const pci_pnp_result_t *r)
+{
+ unsigned i,k;
+ for(i=0;i<r->nfuncs&&i<PCI_MAX_FUNCS;++i){
+  const pci_func_t *f=&r->func[i];
+  if((f->class_rev>>24)!=0x03u||f->problem)continue;
+  for(k=0;k<sizeof(pci_gfx_drivers)/sizeof(pci_gfx_drivers[0]);++k)
+   if(f->vendor==pci_gfx_drivers[k].vendor&&f->device>=pci_gfx_drivers[k].dev_lo&&f->device<=pci_gfx_drivers[k].dev_hi)
+    return (int)k;
+ }
+ return -1;
+}
+/* VIDEO.CFG "PCI 1280x1024x8" (or the legacy "RADEON ..."): requested mode. */
+static int pci_requested(const char *t,uint32_t size,uint16_t *w,uint16_t *h,uint8_t *d)
+{
+ unsigned i,v[3],n=0,cur=0,in=0;
+ v[0]=v[1]=v[2]=0;
+ if(size<3||!((t[0]=='P'&&t[1]=='C'&&t[2]=='I')||(t[0]=='R'&&t[1]=='A'&&t[2]=='D')))return 0;
+ for(i=3;i<size;++i){
+  char c=t[i];
+  if(c>='0'&&c<='9'){if(!in){if(n>=3)break;cur=n++;v[cur]=0;in=1;}
+   if(v[cur]<100000u)v[cur]=v[cur]*10u+(unsigned)(c-'0');}
+  else in=0;
+ }
+ if(n<2)return 0;
+ *w=(uint16_t)v[0];*h=(uint16_t)v[1];*d=(uint8_t)(n>=3?v[2]:8u);
+ return 1;
+}
+int kvideo_boot_pci(const void *pci,const kernel_timer_service_t *timer)
+{
+ static const vofa_io_t io={kvideo_read8,kvideo_write8,video_delay,video_ticks,0,0};
+ static const char cfgname[11]={'V','I','D','E','O',' ',' ',' ','C','F','G'};
+ const pci_pnp_result_t *r=(const pci_pnp_result_t *)pci;
+ const kernel_video_service_t *service=0;
+ unsigned i,k;int index=-1,result;uint16_t w=0,h=0,hz=0;uint8_t d=0;
+ if(!r||!timer||!timer->poll||timer->frequency_hz!=50)return 0;
+ video_timer=timer;
+ {int di=pci_display_driver(r);
+  if(di>=0){
+   char name[11];
+   i=(unsigned)di;
+   for(k=0;k<11u;++k)name[k]=pci_gfx_drivers[i].name[k];
+   driver_announce("VIDEO DRV TRY: ",name);
+   if(kernel_load_driver_module(name,0x0108u,0)==MODULE_READY){
+    service=(const kernel_video_service_t *)kernel_find_service(KERNEL_SERVICE_VIDEO,KERNEL_VIDEO_VERSION_PCI);
+    if(service&&service->magic==KERNEL_VIDEO_MAGIC&&service->version>=KERNEL_VIDEO_VERSION_PCI&&
+       service->size>=sizeof(*service)&&service->attach&&service->init&&service->set_mode&&
+       service->fb_base&&service->mode_find&&service->mode_get&&service->mode_count&&
+       service->attach(pci)>=0)driver_announce("VIDEO DRV: ",name);
+    else service=0;
+   }
+  }
+ }
+ if(!service)return 0;
+ vofa_io=&io;vofa_service=service;
+ {char cfg[40];uint32_t size;
+  if(kfat_load_system_file(cfgname,cfg,sizeof(cfg),&size)==FAT_FILE_FOUND&&pci_requested(cfg,size,&w,&h,&d))
+   index=service->mode_find(w,h,d);}
+ /* default: 1024x768 in 256 colours (fits the boot compositor), else the first mode */
+ if(index<0)index=service->mode_find(1024u,768u,8u);
+ if(index<0)index=service->mode_find(800u,600u,8u);
+ if(index<0)index=0;
+ if(service->mode_get((uint8_t)index,&w,&h,&d,&hz)<0){vofa_service=0;vofa_io=0;return 0;}
+ result=service->init(vofa_io,(uint8_t)index);
+ if(result!=VOFA_OK){kconsole_puts("VIDEO: PCI CARD INIT FAILED\n");vofa_service=0;vofa_io=0;return 0;}
+ kvideo_set_mode_format(w,h,d);
+ if(!kvideo_activate_vofa(scanout_base())){kconsole_puts("VIDEO: NO SHADOW RAM\n");vofa_service=0;vofa_io=0;return 0;}
+ vofa_mode=(uint16_t)index;
+ {char line[VIDEO_LINE];unsigned n=0;
+  append_text(line,&n,"VIDEO: ");
+  append_text(line,&n,service->adapter_name?service->adapter_name():"PCI CARD");
+  append_text(line,&n,"\nVIDEO: ");
+  append_u32(line,&n,w);append_text(line,&n,"x");append_u32(line,&n,h);append_text(line,&n,"x");
+  append_u32(line,&n,d);append_text(line,&n," @");append_u32(line,&n,hz);append_text(line,&n," HZ, ");
+  append_u32(line,&n,(uint32_t)service->mode_count());append_text(line,&n," MODES\n");
+  kconsole_puts(line);
+  n=0;append_text(line,&n,"MONITOR: ");
+  append_text(line,&n,service->monitor_name?service->monitor_name():"?");append_text(line,&n,"\n");
+  kconsole_puts(line);}
+ return 1;
+}
+/* GFX opcode 52: the display modes of the active adapter, one per call.
+   Returns (width/8)<<20 | height<<8 | bpp, or -1 past the end.  The ET4000
+   list is the fixed SETTINGS list. */
+int32_t kvideo_mode_list(uint32_t index,uint16_t *hz_out)
+{
+ static const uint16_t vw[9]={640u,800u,1024u,640u,1024u,640u,800u,1024u,800u};
+ static const uint16_t vh[9]={400u,600u,768u,480u,768u,480u,600u,768u,600u};
+ static const uint8_t vb[9]={1u,1u,1u,4u,4u,8u,8u,8u,16u};
+ uint16_t w,h,hz=0;uint8_t d;
+ if(hz_out)*hz_out=0;
+ if(svc_ext()){
+  if(index>255u||vofa_service->mode_get((uint8_t)index,&w,&h,&d,&hz)<0)return -1;
+  if(hz_out)*hz_out=hz;
+  return (int32_t)(((uint32_t)(w>>3)<<20)|((uint32_t)h<<8)|d);
+ }
+ if(index>=9u)return -1;
+ return (int32_t)(((uint32_t)(vw[index]>>3)<<20)|((uint32_t)vh[index]<<8)|vb[index]);
+}
+const char *kvideo_adapter_name(void)
+{
+ if(svc_ext()&&vofa_service->adapter_name)return vofa_service->adapter_name();
+ return kvideo_is_vofa()?"VOFA ET4000":"SHIFTER";
+}
+const char *kvideo_monitor_name(void)
+{
+ if(svc_ext()&&vofa_service->monitor_name)return vofa_service->monitor_name();
+ return "";
+}
+int kvideo_pci_active(void){return svc_ext()&&kvideo_is_vofa();}

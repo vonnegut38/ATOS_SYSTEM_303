@@ -16,6 +16,7 @@
 #include "app_abi.h"
 #include "setup_hit.h"
 #include "gui_app.h"
+#include "atos_stats.h"
 #include "icons_ids.h"
 #include "system_report.h"
 #include "tos_ext.h"
@@ -47,6 +48,8 @@ static uint16_t SCRW=640,SCRH=400;
 #define WMOV 0x574d4f56u
 /* Window closed by the compositor (its X gadget): value1 = window handle. */
 #define WCLS 0x57434c53u
+/* The WM put one of our windows on top (value1 = handle). */
+#define WTOP 0x57544f50u
 
 /* ---- File window -----------------------------------------------------------
    Clicking DISK C / DISK D opens a listing of that root in its own WM window
@@ -59,6 +62,13 @@ static uint16_t SCRW=640,SCRH=400;
 #define SYS_MOVE 54u      /* a0=source a1=target -> rename/move */
 #define SYS_PURGE 55u     /* a0=path -> erase (trash bucket) */
 #define FBW 2u
+/* Several file windows (folder icons open a NEW window, so files can be copied
+   between two folders).  Every window has its own WM handle; the fb_* globals
+   always describe the CURRENT one and the others are parked in fbx[] (see
+   fb_select).  FB_WINS is kept small: the compositor has 6 app-window slots in
+   total, shared with TRASH, SETTINGS, the icon picker and other programs. */
+#define FB_WINS 3u
+static uint16_t fb_h=FBW;          /* WM handle of the current file window */
 #define FB_ROWS 10u
 #define FB_ROW_H 18       /* kgfx_text draws 8x16 glyphs */
 /* Ile wierszy listy miesci sie w powierzchni okna (800x600, lista od y=64):
@@ -115,10 +125,27 @@ static int fb_sel;
    FILEOPS MASK/QUERY/INSTAPP/PREFS).  A marked item has padding[0] = 1. */
 static unsigned fb_marks;           /* items marked by SELECT ALL / Shift+click */
 static uint8_t kb_shift;            /* a Shift key is down (KKEY make/break) */
+static uint8_t kb_alt;              /* an Alt key is down: a file drop MOVES */
 static char fb_mask[14];            /* \SYSTEM\FILEMASK.CFG, "" = all files */
 static uint32_t dbl_ticks=12000u;   /* PREFS.CFG DCLICK=1..3 */
 static void prefs_load(void);
 static void fb_goto(void);
+static int fb_new_window(void);
+static int fb_take(uint32_t handle);
+static void fb_closed(void);
+static int fb_hit(int mx,int my);
+static void fb_select(unsigned k);
+static void fb_raise(unsigned k);
+static void fb_refresh_all(int reload);
+static unsigned fb_cur;
+static uint8_t fd_state;            /* file drag: 0 none, 1 pressed, 2 dragging */
+static uint8_t fd_btn;
+static uint8_t ui_dirty=1u;         /* atos_ui items must be re-published */              /* 1 = left drag (copy, Alt moves), 2 = right drag (menu) */
+static void fd_right_release(int mx,int my);
+static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row);
+static void fd_arm(int row,int mx,int my);
+static void fd_motion(int mx,int my);
+static void fd_release(int mx,int my);
 
 /* ---- Trash window (handle 3): items parked by kfat_trash_path() ------------
    One item per bucket: \TRASH\Txxxxxxx\<name>.  The app lists \TRASH, reads the
@@ -302,7 +329,7 @@ static int hover_icon=-1;      /* icon under the mouse (colour hover state) */
 /* ---- right-click context menu -------------------------------------------- */
 #define CTX_MAX 12u
 enum{CA_REFRESH,CA_ARRANGE,CA_SAVE,CA_PASTE,CA_OPEN,CA_INFO,CA_DELETE,CA_ICON,CA_COPY,CA_UNPT,CA_UNPH,CA_NEWDIR,
-     CA_CUT,CA_RENAME,CA_NEWDESK,CA_SELALL};
+     CA_CUT,CA_RENAME,CA_NEWDESK,CA_SELALL,CA_DCOPY,CA_DMOVE,CA_DCANCEL};
 #define CTX_W 168
 #define CTX_ROW 18
 static uint8_t ctx_open;
@@ -347,7 +374,7 @@ static void mode_query(void)
        8 bpp chunky (albo mono dla 1 bpp), wiec do cur_bpp bierzemy format RAM -
        wczesniej kazda glebia poza 8 byla tu redukowana do 1 (mono). */
     {int32_t cb=gfx(35u,0,0,0);
-     card_bpp=(uint8_t)((cb>0&&(uint32_t)cb<=16u)?cb:1);
+     card_bpp=(uint8_t)((cb>0&&(uint32_t)cb<=32u)?cb:1);
      cur_bpp=(uint8_t)((card_bpp<=1u)?1u:8u);}
     chunky=(uint8_t)(cur_bpp==8u);
     if(SCRW<320u)SCRW=320u;
@@ -575,6 +602,7 @@ static void add_bg(int16_t x,int16_t y,uint16_t w,uint16_t h)
 }
 static void paint(void)
 {
+    ui_dirty=1u;
     unsigned i;int full_background=bg_dirty;
     static uint8_t old_run;
     /* Refresh the launcher button colours before every repaint: the idle tick
@@ -721,7 +749,7 @@ static int video_try(uint16_t w,uint16_t h,uint8_t depth)
         paint();
         /* The file window is a separate WM surface: it was drawn with the OLD
            pitch, so the compositor would read it misaligned after the switch. */
-        if(fb_open)fb_paint();
+        fb_refresh_all(0);
         if(trash_open){
             /* Same reason as the file window: the surface was drawn at the old
                pitch.  Clamp the frame into the new screen, re-declare it and
@@ -769,7 +797,7 @@ static void mn_builtin(char c)
     case 'M':fb_browser_open();break;                                  /* My Atari */
     case 'B':tr_open_it();break;                                       /* trash */
     case 'O':if(fb_open&&fb_sel>0)fb_activate(fb_sel);else show_notice("SELECT A FILE");break;
-    case 'W':if(fb_open){fb_open=0;(void)gfx(GFX_WINDOW,0u,0u,FBW);}break;
+    case 'W':if(fb_open){fb_open=0;(void)gfx(GFX_WINDOW,0u,0u,fb_h);fb_closed();}break;
     case 'F':if(fb_open){(void)fb_load(fb_path);fb_paint();}break;     /* refresh */
     case 'A':                                                          /* SELECT ALL ITEMS */
         if(fb_open&&fb_total){unsigned k;char v[24];
@@ -956,9 +984,14 @@ static void fb_add_row(unsigned i,int16_t y,int16_t ox,int clear)
     fb_row(row,e);
     fb_date(date,e->datetime);
     if(sel||clear)add(GUI_FILL,(int16_t)(4+ox),y,(uint16_t)(fb_ww-8-ox),FB_ROW_H-2,sel?0:1,0);
+    /* The row background is already filled (window fill, or the FILL above):
+       draw only the glyph pixels, so the ~20 padding spaces of a row cost
+       nothing (reserved bit 0, see kgfx_draw_batch). */
     add(GUI_TEXT,(int16_t)(8+ox),y,0,0,0,row);
+    list[n-1u].reserved=1;
     if(sel){list[n-1u].color=1;list[n-1u].background=0;}
     add(GUI_TEXT,(int16_t)(8+ox+32*8),y,0,0,0,date);
+    list[n-1u].reserved=1;
     if(sel){list[n-1u].color=1;list[n-1u].background=0;}
 }
 /* Selection moved from row a to row b (1-based file rows; 0 = "..", which has
@@ -971,10 +1004,11 @@ static void fb_paint_sel(int a,int b)
     n=0;
     if(a>=1&&a<=(int)fb_count)fb_add_row((unsigned)(a-1),(int16_t)(64+a*FB_ROW_H),ox,1);
     if(b>=1&&b<=(int)fb_count&&b!=a)fb_add_row((unsigned)(b-1),(int16_t)(64+b*FB_ROW_H),ox,1);
-    if(n)(void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,FBW);
+    if(n)(void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,fb_h);
 }
 static void fb_paint(void)
 {
+    ui_dirty=1u;
     unsigned i;int16_t y=64;uint16_t doc_h;
     int16_t ox=(int16_t)(fb_browser?SIDE_W:0);   /* przesuniecie listy w prawo */
     fb_scrollmode=(fb_total<=FB_MAXROWS)?1u:0u;
@@ -1035,7 +1069,7 @@ static void fb_paint(void)
     }
     /* Sort bar, right under the title bar. */
     for(i=0;i<3u;++i){
-        const char *lbl=(i==0u)?"NAME":(i==1u)?"DATE":"TYPE";
+        const char *lbl=(i==0u)?"Name":(i==1u)?"Date":"Type";
         int16_t bx=(int16_t)(4+ox+(int)i*58);
         add(GUI_BEVEL,bx,22,54,18,0,0);
         if(fb_sort==(uint8_t)i){
@@ -1046,9 +1080,9 @@ static void fb_paint(void)
         if(fb_sort==(uint8_t)i){list[n-1u].color=1;list[n-1u].background=0;}
     }
     add(GUI_FILL,(int16_t)(4+ox),42,(uint16_t)(fb_ww-10-ox),1,0,0);
-    add(GUI_TEXT,(int16_t)(8+ox),45,0,0,0,"NAME");
-    add(GUI_TEXT,(int16_t)(8+ox+26*8),45,0,0,0,"SIZE");
-    add(GUI_TEXT,(int16_t)(8+ox+32*8),45,0,0,0,"DATE");
+    add(GUI_TEXT,(int16_t)(8+ox),45,0,0,0,"Name");
+    add(GUI_TEXT,(int16_t)(8+ox+26*8),45,0,0,0,"Size");
+    add(GUI_TEXT,(int16_t)(8+ox+32*8),45,0,0,0,"Date");
     {char r0[34];unsigned k;
      for(k=0;k<31u;++k)r0[k]=' ';
      r0[31]=0;
@@ -1063,12 +1097,12 @@ static void fb_paint(void)
     if(fb_scrollmode){
         /* Cala lista w powierzchni: wysokosc tresci = realna wysokosc listy,
            wiec WM pokazuje pasek, gdy okno jest nizsze niz lista. */
-        (void)gfx(29,(uint32_t)(uint16_t)(64u+(uint32_t)fb_count*(uint16_t)FB_ROW_H+2u),0,FBW);
+        (void)gfx(29,(uint32_t)(uint16_t)(64u+(uint32_t)fb_count*(uint16_t)FB_ROW_H+2u),0,fb_h);
     }else{
         /* Za duzo wierszy na powierzchnie: stronnicowanie "MORE >". */
-        (void)gfx(29,(uint32_t)(uint16_t)(fb_wh-16),0,FBW);
+        (void)gfx(29,(uint32_t)(uint16_t)(fb_wh-16),0,fb_h);
     }
-    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,FBW);
+    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,fb_h);
     kdbg_mya_items=n;kdbg_mya_files=fb_count;
 }
 /* ---- SETUP window: resolution selector -------------------------------- */
@@ -1140,7 +1174,7 @@ static int fb_row_at(int my)
     if(!fb_open||sy<64)return -1;
     if(fb_scrollmode){
         /* Lista rysowana od poczatku powierzchni, a WM przesuwa widok o src_y. */
-        int32_t sc=gfx(38,0,0,FBW);
+        int32_t sc=gfx(38,0,0,fb_h);
         if(sc<0)sc=0;
         return (int)((sy-64+(int)sc)/FB_ROW_H);
     }
@@ -1303,6 +1337,7 @@ static void fb_side_sync(void)
 static void fb_browser_open(void)
 {
     ++kdbg_mya_calls;
+    (void)fb_new_window();
     fb_browser=1u;fb_side_sel=-1;   /* nic nie podswietlone, dopoki sciezka nie
                                        odpowiada pozycji kolumny (np. \USERS) */
     if(ma_refresh())ma_count=0;
@@ -1347,11 +1382,12 @@ static void fb_open_at(const char *path,const char *title)
        re-flush the whole frame on every drive click. */
     if(!fb_open||fb_decl_w!=fb_ww||fb_decl_h!=fb_wh||fb_decl_t!=title[0]){
         (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,
-                  ((uint32_t)fb_ww<<16)|fb_wh,FBW);
-        (void)gfx(21,(uint32_t)(uintptr_t)fb_title,0,FBW);
+                  ((uint32_t)fb_ww<<16)|fb_wh,fb_h);
+        (void)gfx(21,(uint32_t)(uintptr_t)fb_title,0,fb_h);
         fb_decl_w=fb_ww;fb_decl_h=fb_wh;fb_decl_t=title[0];fb_side_painted=-2;
     }
     fb_open=1;
+    fb_raise(fb_cur);
     fb_paint();
 }
 /* SIZE TO FIT: the file window just big enough for its list (and the
@@ -1365,7 +1401,7 @@ static void fb_size_to_fit(void)
     if(h<140u)h=140u;
     if(w+(uint32_t)fb_wx>(uint32_t)SCRW)w=(uint32_t)SCRW-(uint32_t)fb_wx;
     fb_ww=(uint16_t)w;fb_wh=(uint16_t)h;
-    (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,((uint32_t)fb_ww<<16)|fb_wh,FBW);
+    (void)gfx(GFX_WINDOW,((uint32_t)(uint16_t)fb_wx<<16)|(uint16_t)fb_wy,((uint32_t)fb_ww<<16)|fb_wh,fb_h);
     fb_decl_w=fb_ww;fb_decl_h=fb_wh;fb_side_painted=-2;
     fb_paint();
 }
@@ -1412,6 +1448,346 @@ static int fb_double(int row,uint32_t ev)
     int dbl=(fb_click_row==row)&&((uint32_t)(now-fb_click_tick)<dbl_ticks);
     fb_click_row=row;fb_click_tick=now;
     return dbl;
+}
+/* ---- Several file windows ------------------------------------------------
+   The whole per-window state is swapped in and out of the fb_* globals, so
+   every existing fb_ function keeps working on "the current window". */
+typedef struct {
+    int16_t wx,wy;uint16_t ww,wh,h;
+    uint8_t open,more,sort,scrollmode,browser;
+    int side_sel,sel,side_painted,click_row;
+    char path[64],title[24];
+    dir_ent_t *all;unsigned total,count,page,marks;
+    uint16_t side_h,decl_w,decl_h;char decl_t;uint32_t click_tick;
+} fb_ctx_t;
+static fb_ctx_t fbx[FB_WINS];
+static uint8_t fb_z[FB_WINS],fb_zn;      /* stacking order, fb_z[0] = top */
+static void fb_ctx_put(fb_ctx_t *c)
+{
+    unsigned i;
+    c->wx=fb_wx;c->wy=fb_wy;c->ww=fb_ww;c->wh=fb_wh;c->h=fb_h;
+    c->open=fb_open;c->more=fb_more;c->sort=fb_sort;c->scrollmode=fb_scrollmode;c->browser=fb_browser;
+    c->side_sel=fb_side_sel;c->sel=fb_sel;c->side_painted=fb_side_painted;c->click_row=fb_click_row;
+    for(i=0;i<64u;++i)c->path[i]=fb_path[i];
+    for(i=0;i<24u;++i)c->title[i]=fb_title[i];
+    c->all=fb_all;c->total=fb_total;c->count=fb_count;c->page=fb_page;c->marks=fb_marks;
+    c->side_h=fb_side_h;c->decl_w=fb_decl_w;c->decl_h=fb_decl_h;c->decl_t=fb_decl_t;c->click_tick=fb_click_tick;
+}
+static void fb_ctx_get(const fb_ctx_t *c)
+{
+    unsigned i;
+    fb_wx=c->wx;fb_wy=c->wy;fb_ww=c->ww;fb_wh=c->wh;fb_h=c->h;
+    fb_open=c->open;fb_more=c->more;fb_sort=c->sort;fb_scrollmode=c->scrollmode;fb_browser=c->browser;
+    fb_side_sel=c->side_sel;fb_sel=c->sel;fb_side_painted=c->side_painted;fb_click_row=c->click_row;
+    for(i=0;i<64u;++i)fb_path[i]=c->path[i];
+    for(i=0;i<24u;++i)fb_title[i]=c->title[i];
+    fb_all=c->all;fb_total=c->total;fb_count=c->count;fb_page=c->page;fb_marks=c->marks;
+    fb_side_h=c->side_h;fb_decl_w=c->decl_w;fb_decl_h=c->decl_h;fb_decl_t=c->decl_t;fb_click_tick=c->click_tick;
+}
+/* First use: window 0 is the original file window (handle FBW, buffer from
+   main()); the others get their handles now and their buffers on demand. */
+static uint8_t fb_ctx_ready;
+static void fb_ctx_init(void)
+{
+    unsigned k;
+    if(fb_ctx_ready)return;
+    fb_ctx_ready=1u;
+    for(k=0;k<FB_WINS;++k){
+        fb_ctx_put(&fbx[k]);
+        fbx[k].h=(uint16_t)(k?7u+k:FBW);    /* handles 2, 8, 9 */
+        if(k){fbx[k].open=0;fbx[k].all=0;fbx[k].total=fbx[k].count=fbx[k].page=fbx[k].marks=0;
+              fbx[k].sel=0;fbx[k].browser=0;fbx[k].decl_w=fbx[k].decl_h=0;fbx[k].side_painted=-2;}
+    }
+    fb_cur=0;
+}
+static void fb_select(unsigned k)
+{
+    fb_ctx_init();
+    if(k>=FB_WINS||k==fb_cur)return;
+    fb_ctx_put(&fbx[fb_cur]);
+    fb_ctx_get(&fbx[k]);
+    fb_cur=k;
+}
+static void fb_raise(unsigned k)
+{
+    unsigned i,j;
+    for(i=0;i<fb_zn&&fb_z[i]!=k;++i){}
+    if(i==fb_zn){if(fb_zn<FB_WINS)++fb_zn;i=fb_zn-1u;}
+    for(j=i;j>0;--j)fb_z[j]=fb_z[j-1u];
+    fb_z[0]=(uint8_t)k;
+}
+/* Topmost open file window under the pointer (title bar included), or -1. */
+static int fb_hit(int mx,int my)
+{
+    unsigned i;
+    fb_ctx_init();
+    fb_ctx_put(&fbx[fb_cur]);
+    for(i=0;i<fb_zn;++i){const fb_ctx_t *c=&fbx[fb_z[i]];
+        if(c->open&&mx>=c->wx&&mx<c->wx+(int)c->ww&&my>=c->wy&&my<c->wy+(int)c->wh)return (int)fb_z[i];}
+    return -1;
+}
+/* A WM message for one of our file-window handles: make it current.  1 when
+   the handle is a file window that is open. */
+static int fb_take(uint32_t handle)
+{
+    unsigned k;
+    fb_ctx_init();
+    for(k=0;k<FB_WINS;++k)if(fbx[k].h==handle||(k==fb_cur&&fb_h==handle)){fb_select(k);return fb_open;}
+    return 0;
+}
+/* The current window was closed: drop it from the stack and make the next
+   open window current, so menu commands keep a folder to work on. */
+static void fb_closed(void)
+{
+    ui_dirty=1u;
+    unsigned i,j,k;
+    fb_ctx_init();
+    for(i=0;i<fb_zn;++i)if(fb_z[i]==fb_cur){for(j=i;j+1u<fb_zn;++j)fb_z[j]=fb_z[j+1u];--fb_zn;break;}
+    fb_ctx_put(&fbx[fb_cur]);
+    for(i=0;i<fb_zn;++i){k=fb_z[i];if(fbx[k].open){fb_select(k);return;}}
+}
+/* Pick the window a folder icon opens into: the current one when it is
+   closed, otherwise a free one (cascaded from the current), otherwise the
+   current one again (old behaviour).  Returns the window index. */
+static int fb_new_window(void)
+{
+    unsigned k;int16_t px,py;uint16_t pw,ph;uint8_t sort,pb;
+    fb_ctx_init();
+    if(!fb_open){fb_raise(fb_cur);return (int)fb_cur;}
+    for(k=0;k<FB_WINS;++k)if(k!=fb_cur&&!fbx[k].open)break;
+    if(k==FB_WINS)return (int)fb_cur;
+    if(!fbx[k].all){
+        fbx[k].all=(dir_ent_t *)(uintptr_t)(uint32_t)gui_call(16,FB_TOTAL*(uint32_t)sizeof(dir_ent_t),1u,0,0);
+        if(!fbx[k].all)return (int)fb_cur;
+    }
+    px=fb_wx;py=fb_wy;pw=fb_ww;ph=fb_wh;sort=fb_sort;pb=fb_browser;
+    fb_select(k);
+    fb_wx=(int16_t)(px+24);fb_wy=(int16_t)(py+24);
+    /* a plain folder window: the My Atari side column is not inherited */
+    fb_ww=(uint16_t)(pb?((unsigned)pw>(unsigned)SIDE_W+200u?(unsigned)pw-(unsigned)SIDE_W:420u):(unsigned)pw);fb_wh=ph?ph:300u;
+    if(fb_wx+(int)fb_ww>(int)SCRW)fb_wx=(int16_t)(SCRW>fb_ww+8u?(int)SCRW-(int)fb_ww-8:0);
+    if(fb_wy+(int)fb_wh>(int)SCRH)fb_wy=(int16_t)40;
+    fb_sort=sort;fb_sel=0;fb_marks=0;fb_side_painted=-2;fb_decl_w=fb_decl_h=0;
+    fb_raise(k);
+    return (int)k;
+}
+/* Repaint (and optionally re-read) every open file window. */
+static void fb_refresh_all(int reload)
+{
+    unsigned k,cur;
+    fb_ctx_init();
+    cur=fb_cur;
+    for(k=0;k<FB_WINS;++k){
+        fb_select(k);
+        if(!fb_open)continue;
+        fb_side_painted=-2;
+        if(reload)(void)fb_load(fb_path);
+        fb_paint();
+    }
+    fb_select(cur);
+}
+/* ---- atos_ui: what tools and tests can click by name ---------------------
+   Desktop icons and menu titles in screen coordinates; for every open file
+   window its sort buttons, side column and rows, relative to the window's
+   client origin (handle != 0), so a moved window needs no re-publish.
+   Published lazily from the main loop when something was repainted. */
+static atos_ui_item_t ui_items[ATOS_UI_ITEMS];
+static void ui_put(unsigned *k,uint16_t kind,uint16_t handle,int x,int y,int w,int h,const char *label,unsigned len)
+{
+    atos_ui_item_t *it;unsigned j;
+    if(*k>=ATOS_UI_ITEMS)return;
+    it=&ui_items[(*k)++];
+    it->x=(int16_t)x;it->y=(int16_t)y;it->w=(uint16_t)w;it->h=(uint16_t)h;it->handle=handle;it->kind=kind;
+    for(j=0;j<15u&&j<len&&label[j];++j)it->label[j]=label[j];
+    for(;j<16u;++j)it->label[j]=0;
+}
+static void ui_publish(void)
+{
+    unsigned k=0,i,w,cur;
+    ui_dirty=0u;
+    for(i=0;i<mn_count;++i){unsigned l;for(l=0;mn[i].title[l];++l){}
+        ui_put(&k,ATOS_UI_MENU,0,mn[i].x-4,0,(int)l*8+8,16,mn[i].title,l);}
+    for(i=0;i<icon_count;++i)
+        ui_put(&k,ATOS_UI_ICON,0,GRID_X+(int)icons[i].gx*CELL_W,GRID_Y+(int)icons[i].gy*CELL_H,CELL_W,CELL_H,icons[i].label,12u);
+    fb_ctx_init();cur=fb_cur;
+    for(w=0;w<FB_WINS;++w){
+        int ox;unsigned r;
+        fb_select(w);
+        if(!fb_open)continue;
+        ox=fb_browser?SIDE_W:0;
+        ui_put(&k,ATOS_UI_BUTTON,fb_h,4+ox,22,54,18,"Name",4u);
+        ui_put(&k,ATOS_UI_BUTTON,fb_h,4+ox+58,22,54,18,"Date",4u);
+        ui_put(&k,ATOS_UI_BUTTON,fb_h,4+ox+116,22,54,18,"Type",4u);
+        if(fb_browser){
+            int rh=side_row_h(),sy=SIDE_TOP;unsigned j;char lbl[3];
+            for(j=0;j<ma_count&&j<6u;++j,sy+=rh){lbl[0]=ma_letter(j);lbl[1]=':';lbl[2]=0;
+                ui_put(&k,ATOS_UI_ROW,fb_h,2,sy,SIDE_W-8,rh-2,lbl,2u);}
+            sy+=10;
+            for(j=0;j<3u;++j,sy+=rh)ui_put(&k,ATOS_UI_ROW,fb_h,2,sy,SIDE_W-8,rh-2,user_short_labels[j],12u);
+        }
+        ui_put(&k,ATOS_UI_ROW,fb_h,4+ox,64,(int)fb_ww-8-ox,FB_ROW_H-2,"..",2u);
+        for(r=0;r<fb_count;++r){
+            const dir_ent_t *e=&fb_all[fb_scrollmode?r:(fb_page*FB_ROWS+r)];
+            ui_put(&k,ATOS_UI_ROW,fb_h,4+ox,64+(int)(r+1u)*FB_ROW_H,(int)fb_ww-8-ox,FB_ROW_H-2,e->name,12u);
+        }
+    }
+    fb_select(cur);
+    (void)gui_call(ATOS_CALL_UI_PUBLISH,k,0,ui_items,0);
+}
+/* ---- Drag & drop of files between file windows ---------------------------
+   Press on a row and move: a small label follows the pointer ("Copy NAME",
+   "Move NAME" with Alt).  Releasing over another file window copies (moves)
+   the item into that window's folder, or into the folder row under the
+   pointer.  Marked items (SELECT ALL / Shift+click) travel together when one
+   of them is dragged.  The work is done by FILEOPS DROPCOPY/DROPMOVE (paths
+   in \SYSTEM\DROP.LST), so folders are copied recursively with progress. */
+#define FD_GH 18
+static int fd_x0,fd_y0;static unsigned fd_win_src;
+static unsigned fd_items;
+static char fd_list[1200],fd_label[16],fd_srcdir[64];
+static int16_t fd_gx,fd_gy;static uint16_t fd_gw;static uint8_t fd_ghost,fd_ghost_alt;
+static void fileops(const char *cmd,const char *path);
+static void fd_add(unsigned *o,const char *dir,const char *name)
+{
+    unsigned d,e;
+    if(*o+80u>=sizeof fd_list)return;
+    for(d=0;dir[d]&&d<62u;++d)fd_list[(*o)++]=dir[d];
+    if(d&&dir[d-1]!='\\')fd_list[(*o)++]='\\';
+    for(e=0;e<12u&&name[e];++e)fd_list[(*o)++]=name[e];
+    fd_list[(*o)++]='\n';fd_list[*o]=0;
+    ++fd_items;
+}
+static void fd_arm(int row,int mx,int my)
+{
+    unsigned idx,k,o=0;const dir_ent_t *e;
+    fd_state=0;
+    if(row<1||row>(int)fb_count)return;
+    idx=fb_scrollmode?(unsigned)(row-1):fb_page*FB_ROWS+(unsigned)(row-1);
+    if(idx>=fb_total)return;
+    e=&fb_all[idx];
+    fd_items=0;fd_list[0]=0;
+    copytext(fd_srcdir,fb_path,sizeof fd_srcdir);
+    if(fb_marks&&e->padding[0]){for(k=0;k<fb_total;++k)if(fb_all[k].padding[0])fd_add(&o,fb_path,fb_all[k].name);}
+    else fd_add(&o,fb_path,e->name);
+    if(!fd_items)return;
+    if(fd_items>1u){unsigned v=fd_items,i=0;char t[6];
+        do{t[i++]=(char)('0'+v%10u);v/=10u;}while(v&&i<5u);
+        for(k=0;k<i;++k)fd_label[k]=t[i-1u-k];
+        copytext(fd_label+i," items",sizeof fd_label-i);}
+    else{for(k=0;k<12u&&e->name[k];++k)fd_label[k]=e->name[k];fd_label[k]=0;}
+    fd_x0=mx;fd_y0=my;fd_state=1;fd_win_src=fb_cur;
+}
+static void fd_ghost_hide(void)
+{
+    if(!fd_ghost)return;
+    n=0;add(GUI_RESTORE,fd_gx,fd_gy,fd_gw,FD_GH,0,0);
+    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
+    (void)gfx(GFX_OVERLAY,0,0,0);
+    fd_ghost=0;
+}
+static void fd_ghost_draw(int mx,int my)
+{
+    char t[26];unsigned len;int x,y;uint16_t w;
+    copytext(t,fd_btn==2u?"":kb_alt?"Move ":"Copy ",sizeof t);
+    for(len=0;t[len];++len){}
+    copytext(t+len,fd_label,sizeof t-len);
+    for(len=0;t[len];++len){}
+    w=(uint16_t)((len+2u)*8u);
+    x=(mx+12)&~7;y=my+14;
+    if(x+(int)w>(int)SCRW)x=((int)SCRW-(int)w)&~7;
+    if(y+FD_GH>(int)SCRH)y=my-FD_GH-4;
+    if(x<0)x=0;
+    if(y<16)y=16;
+    if(fd_ghost&&fd_gx==(int16_t)x&&fd_gy==(int16_t)y&&fd_ghost_alt==kb_alt)return;
+    n=0;
+    if(fd_ghost)add(GUI_RESTORE,fd_gx,fd_gy,fd_gw,FD_GH,0,0);
+    add(GUI_SAVE,(int16_t)x,(int16_t)y,w,FD_GH,0,0);
+    add(GUI_FILL,(int16_t)x,(int16_t)y,w,FD_GH,1,0);
+    add(GUI_FRAME,(int16_t)x,(int16_t)y,w,FD_GH,0,0);
+    add(GUI_TEXT,(int16_t)(x+8),(int16_t)(y+1),0,0,0,t);
+    (void)gfx(GFX_BATCH,(uint32_t)(uintptr_t)list,(uint32_t)n,0);
+    (void)gfx(GFX_OVERLAY,((uint32_t)(uint16_t)x<<16)|(uint16_t)y,((uint32_t)w<<16)|FD_GH,1u);
+    fd_gx=(int16_t)x;fd_gy=(int16_t)y;fd_gw=w;fd_ghost=1;fd_ghost_alt=kb_alt;
+}
+static void fd_motion(int mx,int my)
+{
+    if(fd_state==1){
+        int dx=mx-fd_x0,dy=my-fd_y0;
+        if(dx<0)dx=-dx;
+        if(dy<0)dy=-dy;
+        if(dx+dy<6)return;               /* a click, not a drag (yet) */
+        fd_state=2;fb_click_row=-1;      /* a drag never completes a double click */
+    }
+    fd_ghost_draw(mx,my);
+}
+/* 1 when path b equals a or lies below it (a\...). */
+static int fd_below(const char *a,const char *b)
+{
+    unsigned i;
+    for(i=0;a[i];++i){char x=a[i],y=b[i];
+        if(x>='a'&&x<='z')x=(char)(x-32);
+        if(y>='a'&&y<='z')y=(char)(y-32);
+        if(x!=y)return 0;}
+    return b[i]==0||b[i]=='\\';
+}
+static char fd_tgt[64];
+/* Target folder of a drop at (mx,my) into fd_tgt: 1 = valid, 0 = nothing to do
+   (a notice already explains why, or it is the folder the items came from). */
+static int fd_target(int mx,int my)
+{
+    char *tgt=fd_tgt;int k,row;unsigned o;
+    k=fb_hit(mx,my);
+    if(k<0){show_notice("DROP ON A FOLDER WINDOW");return 0;}
+    fb_select((unsigned)k);fb_raise((unsigned)k);
+    copytext(tgt,fb_path,sizeof fd_tgt);
+    row=(my>=fb_wy+16)?fb_row_at(my):-1;
+    if(row>=1&&row<=(int)fb_count){
+        unsigned idx=fb_scrollmode?(unsigned)(row-1):fb_page*FB_ROWS+(unsigned)(row-1);
+        if(idx<fb_total&&(fb_all[idx].attributes&FB_ATTR_DIR))fb_full_path(tgt,row);
+    }
+    if(fd_below(tgt,fd_srcdir)&&fd_below(fd_srcdir,tgt))return 0;   /* dropped where it came from */
+    for(o=0;fd_list[o];){                      /* a folder into itself? */
+        char p[64];unsigned j=0;
+        while(fd_list[o]&&fd_list[o]!='\n'){if(j<63u)p[j++]=fd_list[o];++o;}
+        p[j]=0;if(fd_list[o])++o;
+        if(j&&fd_below(p,tgt)){show_notice("CANNOT DROP A FOLDER INTO ITSELF");return 0;}
+    }
+    return 1;
+}
+/* Copy (move) the dragged items into fd_tgt through FILEOPS. */
+static void fd_execute(int move)
+{
+    unsigned i;
+    for(i=0;fd_list[i];++i){}
+    if(!i||!fd_tgt[0])return;
+    if(gui_call(ATOS_CALL_SAVE,i,0,(void *)"\\SYSTEM\\DROP.LST",fd_list)<0){show_notice("DROP FAILED");return;}
+    fileops(move?"DROPMOVE":"DROPCOPY",fd_tgt);
+}
+static void fd_release(int mx,int my)
+{
+    uint8_t st=fd_state;
+    fd_state=0;
+    fd_ghost_hide();
+    if(st!=2u)return;
+    if(fd_target(mx,my))fd_execute(kb_alt);
+}
+/* Right button released: no drag = the context menu of the pressed row,
+   a drag = the small drop menu (Copy here / Move here / Cancel). */
+static void fd_right_release(int mx,int my)
+{
+    uint8_t st=fd_state;
+    fd_state=0;
+    fd_ghost_hide();
+    if(st!=2u){
+        int row;
+        fb_select(fd_win_src);
+        row=fb_row_at(fd_y0);
+        if(row>=1&&row<=(int)fb_count)ctx_open_at(fd_x0,fd_y0,2u,-1,row);
+        return;
+    }
+    fd_tgt[0]=0;
+    if(!fd_target(mx,my))return;
+    ctx_open_at(mx,my,4u,-1,-1);
 }
 /* Case-insensitive 3-letter extension test. */
 /* Full path of a file-window row (row 1..fb_count). */
@@ -1791,7 +2167,7 @@ static void ctx_delete(void)
         char p[64];fb_full_path(p,ctx_file_row);
         {int32_t r=gui_call(SYS_TRASH,0,0,(void *)p,0);
          copytext(status,r<0?"DELETE FAILED":"MOVED TO TRASH",sizeof(status));
-         if(r>=0&&fb_open){(void)fb_load(fb_path);fb_paint();}}
+         if(r>=0)fb_refresh_all(1);}
     }
     paint();
 }
@@ -1844,6 +2220,8 @@ static void ctx_activate(void)
     case CA_SELALL:mn_builtin('A');break;
     case CA_UNPT:case CA_UNPH:{char p[64];fb_full_path(p,ctx_file_row);fileops(act==CA_UNPT?"/T":"/H",p);}break;
     case CA_NEWDIR:fileops("NEWDIR",fb_path);break;
+    case CA_DCOPY:case CA_DMOVE:fd_execute(act==CA_DMOVE);break;
+    case CA_DCANCEL:break;
     }
     ctx_open=0;
     paint();
@@ -1888,6 +2266,10 @@ static void ctx_open_at(int mx,int my,uint8_t what,int icon,int file_row)
         }
         ctx_item("DELETE",CA_DELETE);
         ctx_item("ICON CHANGE",CA_ICON);
+    }else if(what==4u){                     /* end of a right drag */
+        ctx_item("Copy here",CA_DCOPY);
+        ctx_item("Move here",CA_DMOVE);
+        ctx_item("Cancel",CA_DCANCEL);
     }else if(what==3u){
         ctx_item("NEW FOLDER",CA_NEWDIR);
         ctx_item("PASTE",CA_PASTE);
@@ -2397,6 +2779,7 @@ static void tos_rc_notice(const char *path,int32_t rc)
     const char *why=rc==(int32_t)ATOS_TOS_RUN_QUEUED?"TOS IS STARTING, PLEASE WAIT":
                     rc==-0x2b1?"ONE TOS PROGRAM AT A TIME":
                     rc==ATOS_ERR_NEEDS_TT?"NEEDS 16 MB TT-RAM (ST MODE)":
+                    rc==ATOS_ERR_NEEDS_030?"ST MODE NEEDS A 68030":
                     rc==-2?"TOS PROGRAM NOT FOUND":
                     (rc==-3||rc==-6||rc==-7)?"NOT ENOUGH MEMORY FOR TOS":
                     rc>=0?"TOS STARTED":0;
@@ -2406,7 +2789,8 @@ static void launch_run(unsigned index)
 {
     gui_spawn_t sp;unsigned j;int32_t r;uint32_t st2[2];int32_t a=0;int32_t app_chk=0;uint32_t where[2]={0,0};
     if(index>=launch_count)return;
-    if(launch[index].builtin==3u){fb_open_at(launch[index].path,launch[index].label);return;}
+    if(launch[index].builtin==3u){(void)fb_new_window();fb_browser=0u;
+        fb_open_at(launch[index].path,launch[index].label);return;}
     if(launch[index].builtin==1u){
         (void)gfx(GFX_CONSOLE_SHOW,0,0,0);
         copytext(status,"TERMINAL",sizeof(status));paint();return;
@@ -3048,6 +3432,7 @@ int app_main(void)
          if(bg_now!=painted_bg||bar_now!=painted_bar||wall_now!=painted_wall){
              bg_dirty=1;paint();}}
         }
+        if(ui_dirty)ui_publish();          /* atos_ui for tools (cheap: one copy) */
         if(!pending_pop(&m)&&receive(&m,0)){pause_tick();
 #ifdef ARK_TOS_AUDIO_ACCEPT
         /* Test-only acceptance harness.  It is called from the EVENT path, right
@@ -3084,13 +3469,14 @@ int app_main(void)
            killed every click and key on the desktop. */
         if(!m.v[0])continue;
         /* FILEOPS (rename, copy, delete ...) asks for a fresh file window. */
-        if(m.v[0]==0x46524546u){prefs_load();if(fb_open){(void)fb_load(fb_path);fb_paint();}continue;}
+        if(m.v[0]==0x46524546u){prefs_load();fb_refresh_all(1);continue;}
         if(m.v[0]==0x46474f54u){fb_goto();continue;}
         if(m.v[0]==0x4644534bu){desk_reload();paint();continue;}   /* 'FDSK': LAUNCH.CFG changed */        /* 'FGOT': SEARCH opened a hit */
         if(m.sender!=0u&&m.sender!=(uint32_t)gui_pid)continue;
         if(m.v[0]==KKEY){
             uint32_t type=(m.v[1]>>24)&0xffu,scan=m.v[1]&0x7fu,ch=m.v[2];
             if(scan==0x2au||scan==0x36u){kb_shift=(uint8_t)(type==1u);continue;}   /* Shift */
+            if(scan==0x38u){kb_alt=(uint8_t)(type==1u);continue;}              /* Alt: drop moves */
             if(type!=1u)continue;                       /* make only */
             if(run_mode){
                 if(scan==0x1cu||ch==0x0du)spawn_run();
@@ -3181,7 +3567,7 @@ int app_main(void)
         }
         if(m.v[0]==ATOS_DISPLAY_CHANGED){
             mode_query();bg_dirty=1;paint();
-            fb_side_painted=-2;if(fb_open)fb_paint();
+            fb_refresh_all(0);
             if(trash_open)tr_paint();
             continue;
         }
@@ -3195,7 +3581,7 @@ int app_main(void)
             int16_t nx=(int16_t)(m.v[1]>>16),ny=(int16_t)(m.v[1]&0xffffu);
             uint16_t nw=(uint16_t)(m.v[2]>>16),nh=(uint16_t)m.v[2];
             uint32_t wh=m.v[3];
-            if(wh==FBW&&fb_open){
+            if(fb_take(wh)){
                 int resized=(nw&&nh&&(nw!=fb_ww||nh!=fb_wh));
                 fb_wx=nx;fb_wy=ny;
                 if(resized){fb_ww=nw;fb_wh=nh;fb_page=0;fb_page_calc();fb_side_painted=-2;fb_paint();
@@ -3211,9 +3597,15 @@ int app_main(void)
             }
             continue;
         }
+        if(m.v[0]==WTOP){
+            /* Keep our stacking order (fb_hit) in step with the WM's. */
+            unsigned k;fb_ctx_init();fb_ctx_put(&fbx[fb_cur]);
+            for(k=0;k<FB_WINS;++k)if(fbx[k].open&&fbx[k].h==m.v[1]){fb_raise(k);break;}
+            continue;
+        }
         if(m.v[0]==WCLS){
             /* The compositor closed one of our windows (X gadget). */
-            if(m.v[1]==FBW)fb_open=0;
+            if(fb_take(m.v[1])){fb_open=0;fb_closed();}
             else if(m.v[1]==TRW)trash_open=0;
             else if(m.v[1]==ICPW)icp_open=0;
             continue;
@@ -3228,15 +3620,27 @@ int app_main(void)
         if((buttons&2u)&&!prev_right){
             prev_right=1;
             if(ctx_open){ctx_close_popup();}  /* erase the old popup */
+            {int k=fb_hit(mx,my);if(k>=0){fb_select((unsigned)k);fb_raise((unsigned)k);}}
             if(fb_open&&mx>=fb_wx&&mx<fb_wx+(int)fb_ww&&
                my>=fb_wy+16&&my<fb_wy+(int)fb_wh){
                 int row=fb_row_at(my);
-                if(row>=1&&row<=(int)fb_count)ctx_open_at(mx,my,2u,-1,row);
+                /* A file row: wait for the release.  Moving first = right drag
+                   (drop menu: copy / move here); releasing in place = the
+                   usual context menu. */
+                if(row>=1&&row<=(int)fb_count){fd_arm(row,mx,my);fd_btn=2u;
+                    if(!fd_state)ctx_open_at(mx,my,2u,-1,row);}
                 else ctx_open_at(mx,my,3u,-1,-1);   /* empty space, "..": paste here */
             }else{
                 int ic=icon_index_at(mx,my);
                 ctx_open_at(mx,my,ic>=0?1u:0u,ic,-1);
             }
+            continue;
+        }
+        /* Right drag in progress: follow the pointer, decide on release. */
+        if(fd_state&&fd_btn==2u){
+            if(buttons&2u){fd_motion(mx,my);continue;}
+            prev_right=0;
+            fd_right_release(mx,my);
             continue;
         }
         if(!(buttons&2u))prev_right=0;
@@ -3269,6 +3673,10 @@ int app_main(void)
         if((buttons&1u)&&!prev_left){
             int ic;
             prev_left=1;
+            /* The file window under the pointer becomes the current one (the
+               WM raises it on the same press). */
+            if(!run_mode&&!menu_open&&my>=16){int k=fb_hit(mx,my);
+                if(k>=0){fb_select((unsigned)k);fb_raise((unsigned)k);}}
             if(run_mode){/* clicks do not dismiss the prompt */}
             else if(menu_open){
                 int16_t bx;uint16_t bw;unsigned items;int t;
@@ -3304,8 +3712,13 @@ int app_main(void)
                         if(e->padding[0])++fb_marks;else if(fb_marks)--fb_marks;
                         fb_paint_sel(row,row);
                     }else if(row>=0&&row<=(int)fb_count+1){
-                        if(fb_marks){unsigned k;for(k=0;k<fb_total;++k)fb_all[k].padding[0]=0;fb_marks=0;fb_paint();}
-                        if(fb_double(row,ev_tick))fb_activate(row);   /* double click opens */
+                        /* Pressing a MARKED row keeps the marks: they can be
+                           dragged together.  Any other press clears them. */
+                        int keep=fb_marks&&row>=1&&row<=(int)fb_count&&
+                            fb_all[fb_scrollmode?(unsigned)(row-1):fb_page*FB_ROWS+(unsigned)(row-1)].padding[0];
+                        if(fb_marks&&!keep){unsigned k;for(k=0;k<fb_total;++k)fb_all[k].padding[0]=0;fb_marks=0;fb_paint();}
+                        fd_arm(row,mx,my);fd_btn=1u;                   /* may become a drag */
+                        if(fb_double(row,ev_tick)){fd_state=0;fb_activate(row);}   /* double click opens */
                         else if(row!=fb_sel){int o=fb_sel;fb_sel=row;
                             if(row<=(int)fb_count)fb_paint_sel(o,row);else fb_paint();}
                     }
@@ -3322,6 +3735,8 @@ int app_main(void)
             }
             /* Empty desktop: a stray click clears the icon selection. */
             else if(sel_icon>=0){int o=sel_icon;sel_icon=-1;paint_hover(o,-1);}
+        }else if((buttons&1u)&&fd_state&&fd_btn==1u){
+            fd_motion(mx,my);                  /* file drag between windows */
         }else if((buttons&1u)&&drag_icon>=0){
             /* Dragging: snap the picked icon to the grid cell under the pointer,
                swapping with whatever already occupies that cell. */
@@ -3341,6 +3756,7 @@ int app_main(void)
                 paint();
             }
         }else if(!(buttons&1u)){
+            if(fd_state&&fd_btn==1u)fd_release(mx,my);
             if(drag_icon>=0){
                 if(!drag_moved){
                     /* Release without moving = click: one click selects the

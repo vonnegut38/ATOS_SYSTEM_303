@@ -1,3 +1,4 @@
+#include "atos_stats.h"
 #include "atos_display.h"
 #include "kernel_game.h"
 #include "kernel_video.h"
@@ -596,6 +597,9 @@ void kernel_user_notify_display(uint32_t pid)
    window on the next icon click. */
 void kernel_user_notify_window_close(uint32_t pid,uint32_t handle)
 {user_notify(pid,0x57434c53u,handle,0u,0u);}
+/* "WTOP": value1 = handle of the client's window the WM put on top. */
+void kernel_user_notify_window_top(uint32_t pid,uint32_t handle)
+{user_notify(pid,0x57544f50u,handle,0u,0u);}
 
 static int user_service_name(const char *source,char destination[13])
 {
@@ -2216,6 +2220,12 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         user_syscall_result=kblock_read_uncached(start+argument0,(uint16_t)argument1,pointer0)?(int32_t)(argument1*512u):-0x282;return 0;}
     if(call==58u){user_syscall_result=(int32_t)kernel_user_clock();return 0;}
     if(call==67u){user_syscall_result=(int32_t)kernel_user_hires_clock();return 0;}
+    /* ATOS_CALL_UI_PUBLISH: named items on screen for tools/tests (atos_ui). */
+    if(call==96u){extern int32_t kernel_ui_publish(uint32_t,const atos_ui_item_t *,uint32_t);
+        if(argument0>ATOS_UI_ITEMS||((uintptr_t)pointer0&1u)||
+           (argument0&&!user_range(pointer0,argument0*(uint32_t)sizeof(atos_ui_item_t)))){
+            user_syscall_result=-0x2a0;return 0;}
+        user_syscall_result=kernel_ui_publish(current_process->pid,(const atos_ui_item_t *)pointer0,argument0);return 0;}
     /* ---- audio (ABI 1.3).  PSG only; the first call claims the single owner,
        and a second process is refused instead of sharing the channels. ---- */
     if(call==75u){user_syscall_result=(int32_t)kaudio_caps();return 0;}
@@ -2700,7 +2710,7 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
                       request->opcode==21u||request->opcode==22u||request->opcode==29u||
                       (request->opcode==32u&&request->color==argument0)||
                       (request->opcode==30u&&request->xy==0u)||
-                      request->opcode==ATOS_GFX_DISPLAY_SET||request->opcode==35u||request->opcode==36u||request->opcode==37u||request->opcode==39u||   /* depth/icon/theme */
+                      request->opcode==ATOS_GFX_DISPLAY_SET||request->opcode==ATOS_GFX_DISPLAY_LIST||request->opcode==35u||request->opcode==36u||request->opcode==37u||request->opcode==39u||   /* depth/icon/theme */
                       request->opcode==45u||request->opcode==46u||request->opcode==47u||
                       /* 48/49/50 = rozmiar ikon i siatka pulpitu. MUSZA byc tu:
                          gdy fokus ma SETTINGS, to DESKTOP nie jest wlascicielem
@@ -3082,6 +3092,13 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
                 kvideo_guard_watch(ow,oh,ob,kernel_user_wall_clock(),argument0);
             user_syscall_result=r<0?r:0;return 0;
         }
+        /* 52: list the adapter's display modes (read-only), see atos_display.h. */
+        else if(request->opcode==ATOS_GFX_DISPLAY_LIST){
+            extern int32_t kvideo_mode_list(uint32_t index,uint16_t *hz);
+            uint16_t hz;int32_t v=kvideo_mode_list(request->xy,&hz);
+            if(v>=0&&request->wh==1u)v=(int32_t)hz;      /* wh=1: refresh of that mode */
+            user_syscall_result=v;return 0;
+        }
         /* 39: confirm / cancel / query a preview owned by this client. */
         else if(request->opcode==ATOS_GFX_DISPLAY_GUARD){
             user_syscall_result=kvideo_guard_control(argument0,request->xy,kernel_user_wall_clock());
@@ -3159,5 +3176,5 @@ void kernel_exception_dispatch(uint32_t vector)
 {
     kconsole_emergency();
     if(services&&services->console_clear&&services->console_puts){services->console_clear();services->console_puts("ATARI SYSTEM KERNEL PANIC\n\nFATAL CPU EXCEPTION: ");
-        if(vector==2u)services->console_puts("BUS ERROR");else if(vector==3u)services->console_puts("ADDRESS ERROR");else if(vector==4u)services->console_puts("ILLEGAL INSTRUCTION");else if(vector==5u)services->console_puts("DIVIDE BY ZERO");else services->console_puts("UNKNOWN");services->console_puts("\n");if(services->console_put_u32)kernel_fault_report(services->console_puts,services->console_put_u32);services->console_puts("\nSYSTEM HALTED SAFELY\nPRESS RESET");}
+        if(vector==2u)services->console_puts("BUS ERROR");else if(vector==3u)services->console_puts("ADDRESS ERROR");else if(vector==4u)services->console_puts("ILLEGAL INSTRUCTION");else if(vector==5u)services->console_puts("DIVIDE BY ZERO");else services->console_puts("UNKNOWN");services->console_puts("\n");if(services->console_put_u32)kernel_fault_report(services->console_puts,services->console_put_u32);services->console_puts("\nSYSTEM HALTED SAFELY\nPRESS RESET\n(B IN THE BIOS MENU STARTS THE PREVIOUS KERNEL)");}
 }
