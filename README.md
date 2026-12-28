@@ -1,7 +1,7 @@
 # ATOS 2.1 — system operacyjny dla Atari Mega ST z akceleratorem 68030 / 68040 / 68060
 
-**Wersja: 2.1-beta3 (28.12.2026)** · licencja GPL-2.0-or-later · sprzęt kart Aramis: CC BY-NC-SA 4.0
-([osobne repozytorium](https://github.com/vonnegut38/aramis060))
+**Wersja: 2.1-beta3 (28.12.2026)** · licencja GPL-2.0-or-later · sprzęt kart Aramis: CERN-OHL-S-2.0
+([osobne repozytorium](https://github.com/vonnegut38/Aramis060))
 
 ATOS to własny system dla Atari Mega ST z kartą procesorową: BIOS w ROM/Flash, jądro z
 wielozadaniowością, kompozytor okien, pulpit w 256 kolorach, zestaw aplikacji, „świat TOS”
@@ -45,7 +45,7 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 Zrzuty pochodzą z emulatora Hatari z modelem naszego sprzętu (test `tools/release_test.py`).
 
 Rendery płytek Aramis 060 (Blender z plików KiCad; szczegóły w repozytorium
-[aramis060](https://github.com/vonnegut38/aramis060)):
+[Aramis060](https://github.com/vonnegut38/Aramis060)):
 
 | | |
 |---|---|
@@ -233,7 +233,7 @@ zmienia domyślny. Zworka J11 2–3 = Recovery. Wybór obowiązuje też po resec
   `C:\AUTO\ATOSBOOT.PRG` i dalej jak w punkcie B.
 - Obraz TOS 2.06 jest własnością Atari i nie jest publikowany – slot 3 wgrywasz sam
   (`mkflash.py --tos` albo `ARAMFLSH.PRG` z poziomu Atari).
-Szczegóły Flasha, JTAG i programowania CPLD: repozytorium [aramis060](https://github.com/vonnegut38/aramis060).
+Szczegóły Flasha, JTAG i programowania CPLD: repozytorium [Aramis060](https://github.com/vonnegut38/Aramis060).
 
 ### Wyłączanie i restart w ATOS
 - **Desk > Shut down...** – bezpieczne zamknięcie („IT IS NOW SAFE TO SWITCH OFF”);
@@ -263,7 +263,7 @@ Pliki `.CFG` edytowane na PC zapisuj z końcem linii **LF**. Opcje z poziomu sys
 ## Uruchomienie w emulatorze Hatari
 
 W repo są skrypty dla macOS (dwuklik w Finderze), oparte na Hatari z modelem naszego sprzętu
-(TF536, VOFA/ET4000; dla Aramis – model karty i PCI z łatkami w `aramis060/software/hatari*`):
+(TF536, VOFA/ET4000; dla Aramis – model karty i PCI z łatek `software/hatari-aramis-pci.patch` repozytorium Aramis060):
 
 | Skrypt (`ATOS 2.1/`) | Co robi |
 |---|---|
@@ -280,7 +280,7 @@ hatari --machine megast --cpulevel 3 --cpuclock 32 --memsize 4 --tf536 on --ttra
        --graphics-card vofa --gfx-chip et4000 --monitor rgb --mmu on \
        --patch-tos false --tos "ATOS 2.1/build/bios_mste.bin" --ide-master ATOS21_beta3_IDE_ACSI.img
 ```
-Aramis 060 + PCI Radeon 9000 (Hatari z łatkami z repozytorium aramis060):
+Aramis 060 + PCI Radeon 9000 (Hatari z łatkami z repozytorium Aramis060):
 ```bash
 hatari --machine megast --cpulevel 6 --fpu internal --cpuclock 32 --memsize 4 --ttram 64 \
        --tf536 on --mmu off --graphics-card none --aramis-pci on --aramis-pci-card r9k \
@@ -303,6 +303,7 @@ Zamiast BIOS-u można podać EmuTOS z PCI (`EMUTOS-ARAMIS-PCI.img`) – wtedy st
 | `display-demo/`, `commander*/`, `atari-030-port/`, `files-pasted-by-the-user-projekt/` | archiwum wcześniejszych etapów |
 
 - ATOS: **GPL-2.0-or-later**; EmuTOS: GPL-2.0; dmc_unrar: GPL; micromod: licencja w `LICENSES/`.
-- Sprzęt Aramis (schematy, PCB, CPLD): **CC BY-NC-SA 4.0**, z uznaniem A640 (lukzer) i 68030tk
-  (M. Heinrichs) – szczegóły w repozytorium aramis060.
+- Sprzęt Aramis: płytki **CERN-OHL-S-2.0**, CPLD/loader/oprogramowanie GPL-2.0-or-later, dokumentacja
+  i rendery CC BY-SA 4.0 (także kopie `docs/zrzuty/aramis_*.jpg`) – szczegóły w `LICENSE.md`
+  repozytorium Aramis060.
 - W repozytorium i obrazach **nie ma** TOS-a Atari ani gier/programów komercyjnych.
