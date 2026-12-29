@@ -224,8 +224,30 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
    column and button in the Task Manager. Test `ATOS-PRIO-TEST.command` (`tools/prio_test.py`,
    program `PRIOTEST.APP`): three processes counting for 5 s; on 060 + Radeon they reached
    HIGH 12,806, NORMAL 8,365, LOW 1,471, on 030 + ET4000 1,732 / 1,052 / 187.
-7. **Tests on real hardware:** everything above is tested in Hatari (`procstress`, `ctxswitch`,
-   `sleepctx` tests in `system/*_app.S`), but not yet under load on a real 030/060.
+7. **Tests on real hardware** – **prepared 2026-12-29:** the program `STRESS.APP` (in the image's
+   `\SYSTEM\APP`, source `system/stress.c`) for a real Atari. From the terminal: `STRESS`
+   (5 minutes), `STRESS 30` (30 minutes) or `STRESS T90` (90 seconds); a double-click works too.
+   Every round:
+   - 6 worker processes with random priorities allocate memory blocks in ST-RAM and TT-RAM, fill
+     them with a pattern, keep checking it, free blocks and allocate new ones, and send a
+     message to the main process every half second;
+   - a file process reads `\SYSTEM\KERNEL.SYS` with one READ call (the checksum must be the same
+     in every round), writes 32 KB to `C:\STRESS.DAT`, reads it back, compares and deletes it;
+   - one process tries to write the main process's memory (with the MMU it dies).
+
+   The main process collects the exit codes of all processes, counts errors and at the end
+   compares the kernel's free memory with the starting value. Progress goes to the console, the
+   report to `C:\STRESS.TXT`, written after every round, so it survives a hang. In Hatari
+   (`ATOS-STRESS-TEST.command`, `tools/stress_test.py`, 90 s):
+
+   | machine | rounds | processes | memory checked | MMU | result |
+   |---|---|---|---|---|---|
+   | 030 + ET4000 | 6 | 48 | 25 MB | intruder killed 6/6 | PASS |
+   | 060 + Radeon (`--mmu off`) | 8 | 64 | 470 MB | no protection (no MMU) | PASS |
+
+   The ~67 KB of TT-RAM missing on the 030 are MMU page trees the kernel keeps in process table
+   slots for reuse. **Left:** run `STRESS 30` on the TF536 and on the Aramis 060 card and record
+   the results here.
 
 ---
 

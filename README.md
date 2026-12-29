@@ -224,9 +224,31 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
    kolumna i przycisk PRIO w Task Managerze. Test `ATOS-PRIO-TEST.command` (`tools/prio_test.py`,
    program `PRIOTEST.APP`): trzy procesy liczące przez 5 s; na 060 + Radeon policzyły
    HIGH 12 806, NORMAL 8 365, LOW 1 471, na 030 + ET4000 1 732 / 1 052 / 187.
-7. **Testy na sprzęcie:** wszystko powyżej jest sprawdzone w Hatari (testy `procstress`,
-   `ctxswitch`, `sleepctx` w `system/*_app.S`), ale jeszcze nie pod obciążeniem na prawdziwym
-   030/060.
+7. **Testy na sprzęcie** – **przygotowane 29.12.2026:** program `STRESS.APP` (w `\SYSTEM\APP`
+   obrazu, źródło `system/stress.c`) do uruchomienia na prawdziwym Atari. Z terminala:
+   `STRESS` (5 minut), `STRESS 30` (30 minut) albo `STRESS T90` (90 sekund); można też go
+   uruchomić dwuklikiem. Każda runda:
+   - 6 procesów roboczych z losowymi priorytetami przydziela bloki pamięci w ST-RAM i TT-RAM,
+     wypełnia je wzorem, ciągle go sprawdza, zwalnia bloki i przydziela nowe, a co pół sekundy
+     wysyła wiadomość do procesu głównego;
+   - proces plikowy czyta `\SYSTEM\KERNEL.SYS` jednym wywołaniem READ (suma kontrolna musi być
+     w każdej rundzie ta sama), zapisuje 32 KB do `C:\STRESS.DAT`, odczytuje je, porównuje i
+     kasuje;
+   - jeden proces próbuje zapisać pamięć procesu głównego (z MMU ginie).
+
+   Proces główny zbiera kody wyjścia wszystkich procesów, liczy błędy i na koniec porównuje
+   wolną pamięć jądra z początkową. Postęp jest na konsoli, a raport w `C:\STRESS.TXT`,
+   zapisywanym po każdej rundzie, więc po zawieszeniu też zostaje. W Hatari
+   (`ATOS-STRESS-TEST.command`, `tools/stress_test.py`, 90 s):
+
+   | maszyna | rundy | procesy | sprawdzona pamięć | MMU | wynik |
+   |---|---|---|---|---|---|
+   | 030 + ET4000 | 6 | 48 | 25 MB | intruz zabity 6/6 | PASS |
+   | 060 + Radeon (`--mmu off`) | 8 | 64 | 470 MB | brak ochrony (bez MMU) | PASS |
+
+   Ubytek ok. 67 KB TT-RAM na 030 to drzewa stron MMU, które jądro zostawia w miejscach tabeli
+   procesów do ponownego użycia. **Zostaje:** uruchomić `STRESS 30` na TF536 i na karcie
+   Aramis 060 i wpisać tu wyniki.
 
 ---
 

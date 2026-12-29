@@ -2206,3 +2206,12 @@ build/system/TOSCOUNT.TOS: build/system/toscount.o build/system/tos_start.o link
 	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/toscount.elf build/system/tos_start.o build/system/toscount.o -lgcc
 	python3 tools/mk_tosprg.py build/system/toscount.elf $@
 all: build/system/TOSCOUNT.TOS
+
+# ---- 29.12.2026: STRESS.APP - test obciazeniowy na prawdziwy sprzet (punkt 7) ----
+build/system/stress.o: system/stress.c include/gui_app.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/STRESS.APP: build/system/gui_app_runtime.o build/system/stress.o linker/app-sys.ld include/gui_app.h
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/stress.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/stress.elf $@
+	python3 tools/patch_boot_checksum.py $@
+all: build/system/STRESS.APP
