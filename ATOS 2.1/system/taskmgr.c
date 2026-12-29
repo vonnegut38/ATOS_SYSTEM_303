@@ -1,4 +1,4 @@
-/* TASKMGR 0.1 - process manager.  Lists the six user process slots with their
+/* TASKMGR 0.2 - process manager (0.2: priority column + PRIO/F7).  Lists the six user process slots with their
    name, pid, state, CPU ticks and private memory, and can kill / suspend /
    resume a selected process.  Runs as an ordinary compositor window. */
 #include "gui_app.h"
@@ -35,6 +35,7 @@
 #define SYS_KILL 71u
 #define SYS_SUSP 72u
 #define SYS_RSME 73u
+#define SYS_PRIO 97u   /* d1=pid d2=0 LOW 1 NORMAL 2 HIGH 0xFF query -> old */
 
 #define SLOTS 12u   /* == USER_PROCESS_SLOTS w kernel_exception.c */
 #define ROW_H 16u   /* 12 wierszy miesci sie w oknie 480x320 */
@@ -52,7 +53,7 @@ static int sel=-1;
 static uint32_t sel_pid;
 
 typedef struct {uint32_t pid;uint8_t state;char name[13];
-                uint32_t cpu,priv;} proc_row;   /* cpu = %, priv = total bytes */
+                uint32_t cpu,priv;int32_t prio;} proc_row;   /* cpu = %, priv = total bytes */
 static proc_row rows[SLOTS];
 
 /* ---- service plumbing (same as SYSINFO) --------------------------------- */
@@ -103,6 +104,8 @@ static void flush(void)
 static unsigned length(const char *s){unsigned k=0;while(s[k])k++;return k;}
 static void append(char *d,const char *s){unsigned k=length(d);copytext(d+k,s,79-k);}
 static void addnum(char *d,uint32_t v){char t[12];number(t,v);append(d,t);}
+static const char *prio_name(int32_t p)
+{return p==0?"LOW":p==1?"NORM":p==2?"HIGH":"-";}
 static const char *state_name(uint8_t s)
 {
     switch(s){
@@ -129,6 +132,7 @@ static void snapshot(void)
          res[0]=res[1]=res[2]=res[3]=0;
          if(!gui_call(SYS_RES,i,0,res,0))rows[i].priv=res[0]+res[1]+res[2];} /* image+stack+heap */
         rows[i].cpu=(uint32_t)gui_call(SYS_CPU,i,0,0,0);   /* % z jadra (1 s) */
+        rows[i].prio=gui_call(SYS_PRIO,rows[i].pid,0xFFu,0,0); /* <0: starsze jadro */
     }
     /* Wybor trzymamy po PID, nie po indeksie: nowy/zakonczony proces zmienia
        kolejnosc wierszy i indeks wskazywalby inny proces (albo wolny slot). */
@@ -159,7 +163,8 @@ static void paint(void)
     add(GUI_TEXT,160,22,0,0,chunky?0u:0u,"PID");
     add(GUI_TEXT,220,22,0,0,chunky?0u:0u,"STATE");
     add(GUI_TEXT,300,22,0,0,chunky?0u:0u,"CPU%");
-    add(GUI_TEXT,380,22,0,0,chunky?0u:0u,"RAM");
+    add(GUI_TEXT,340,22,0,0,chunky?0u:0u,"PRIO");
+    add(GUI_TEXT,400,22,0,0,chunky?0u:0u,"RAM");
     add(GUI_FRAME,8,38,WW-16,SLOTS*ROW_H+8u,0,0);
     for(i=0;i<SLOTS;++i){
         char s[32];y=44+(int)i*(int)ROW_H;
@@ -172,13 +177,16 @@ static void paint(void)
         s[0]=0;addnum(s,rows[i].pid);add(GUI_TEXT,160,y,0,0,chunky?0u:0u,s);
         add(GUI_TEXT,220,y,0,0,chunky?0u:0u,state_name(rows[i].state));
         s[0]=0;addnum(s,rows[i].cpu);append(s,"%");add(GUI_TEXT,300,y,0,0,chunky?0u:0u,s);
-        s[0]=0;addnum(s,rows[i].priv/1024u);append(s,"K");add(GUI_TEXT,380,y,0,0,chunky?0u:0u,s);
+        add(GUI_TEXT,340,y,0,0,chunky?0u:0u,prio_name(rows[i].prio));
+        s[0]=0;addnum(s,rows[i].priv/1024u);append(s,"K");add(GUI_TEXT,400,y,0,0,chunky?0u:0u,s);
     }
-    button(8,(int)(CLIENT_H-24),90,"KILL",sel>=0);
-    button(104,(int)(CLIENT_H-24),90,"SUSPEND",sel>=0);
-    button(200,(int)(CLIENT_H-24),90,"RESUME",sel>=0);
-    button(296,(int)(CLIENT_H-24),90,"REFRESH",0);
-    button((int)(WW-98),(int)(CLIENT_H-24),90,"QUIT",0);
+    /* six buttons, 72 px each, 76 px apart (8..460) */
+    button(8,(int)(CLIENT_H-24),72,"KILL",sel>=0);
+    button(84,(int)(CLIENT_H-24),72,"SUSPEND",sel>=0);
+    button(160,(int)(CLIENT_H-24),72,"RESUME",sel>=0);
+    button(236,(int)(CLIENT_H-24),72,"PRIO",sel>=0);
+    button(312,(int)(CLIENT_H-24),72,"REFRESH",0);
+    button(388,(int)(CLIENT_H-24),72,"QUIT",0);
     if(status[0])add(GUI_TEXT,8,(int)(CLIENT_H-44),0,0,chunky?0u:0u,status);
     flush();
     (void)gfx(GFX_CONTENT,CLIENT_H,0,0);
@@ -213,6 +221,17 @@ static void act_resume(void)
     copytext(status,r>0?"RESUMED":r<0?"NOT SUSPENDED":"NO PROC",79);
     snapshot();paint();
 }
+/* PRIO: NORMAL -> HIGH -> LOW -> NORMAL */
+static void act_prio(void)
+{
+    int32_t r,next;
+    if(sel<0||!rows[sel].pid)return;
+    next=rows[sel].prio==1?2:rows[sel].prio==2?0:1;
+    r=gui_call(SYS_PRIO,rows[sel].pid,(uint32_t)next,0,0);
+    if(r<0)copytext(status,"PRIORITY NOT SUPPORTED",79);
+    else{copytext(status,"PRIORITY ",79);append(status,prio_name(next));}
+    snapshot();paint();
+}
 static void mouse_click(int mx,int my)
 {
     int cx=fullscreen?mx:mx-(int)wx,cy=fullscreen?my:my-(int)wy-16;
@@ -226,11 +245,12 @@ static void mouse_click(int mx,int my)
     }
     /* bottom buttons */
     if(cy>=(int)(fullscreen?scrh:CLIENT_H)-24&&cy<(int)(fullscreen?scrh:CLIENT_H)-4){
-        if(cx>=8&&cx<98)act_kill();
-        else if(cx>=104&&cx<194)act_suspend();
-        else if(cx>=200&&cx<290)act_resume();
-        else if(cx>=296&&cx<386){snapshot();copytext(status,"REFRESHED",79);paint();}
-        else if(cx>=(int)(WW-98)&&cx<(int)(WW-8)){quit=1;}
+        if(cx>=8&&cx<80)act_kill();
+        else if(cx>=84&&cx<156)act_suspend();
+        else if(cx>=160&&cx<232)act_resume();
+        else if(cx>=236&&cx<308)act_prio();
+        else if(cx>=312&&cx<384){snapshot();copytext(status,"REFRESHED",79);paint();}
+        else if(cx>=388&&cx<460){quit=1;}
     }
 }
 static void key_event(uint32_t scan)
@@ -241,6 +261,7 @@ static void key_event(uint32_t scan)
     if(scan==0x3eu){act_kill();return;}                                          /* F4 */
     if(scan==0x3fu){act_suspend();return;}                                       /* F5 */
     if(scan==0x40u){act_resume();return;}                                        /* F6 */
+    if(scan==0x41u){act_prio();return;}                                          /* F7 */
     if(scan==0x3bu){snapshot();copytext(status,"REFRESHED",79);paint();return;}  /* F1 */
 }
 

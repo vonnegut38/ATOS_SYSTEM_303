@@ -2187,3 +2187,12 @@ pci-video-drivers: build/system/RADEON7K.SYS build/system/RADEON9K.SYS build/sys
 # that starts ATOS from a ROM TOS / EmuTOS (ATOSBOOT.PRG + ATOSBIOS.IMG).
 all: pci-video-drivers build/system/RADEON.SYS build/system/ARABENCH.APP \
      build/system/ATOSBOOT.PRG build/system/ATOSBIOS.IMG
+
+# ---- 29.12.2026: PRIOTEST.APP - test priorytetow (ABI 1.6) ----
+build/system/priotest.o: system/priotest.c include/gui_app.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/PRIOTEST.APP: build/system/gui_app_runtime.o build/system/priotest.o linker/app-sys.ld include/gui_app.h
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/priotest.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/priotest.elf $@
+	python3 tools/patch_boot_checksum.py $@
+all: build/system/PRIOTEST.APP

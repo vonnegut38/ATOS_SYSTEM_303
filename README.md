@@ -44,6 +44,7 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 | ![Modplay](docs/zrzuty/07_modplay.png)<br>Modplay – odtwarzacz MOD/S3M/XM | ![Plasma](docs/zrzuty/08_plasma.png)<br>Demo Plasma w oknie |
 | ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – gra w oknie, 256 kolorów | ![Pulpit na 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Pulpit na Aramis 060 + PCI Radeon 9000 |
 | ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS z PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS z obsługą PCI na Aramis 060 (start → ATOSBOOT → ATOS) |
+| ![Task Manager z priorytetami (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager z priorytetami (HIGH/NORM/LOW) – test PRIOTEST na 68060 | |
 
 Zrzuty pochodzą z emulatora Hatari z modelem naszego sprzętu (test `tools/release_test.py`).
 
@@ -137,8 +138,17 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
   procesu: READY, RUNNING, SLEEPING (`sleep`), WAITING (czeka na zakończenie potomka),
   INPUT (czeka na klawiaturę lub mysz), MESSAGE (czeka na wiadomość), SUSPENDED (wstrzymany
   w menedżerze procesów), TERMINATED.
-- **Planista:** algorytm round robin z **kwantami czasu**. Procesy sesji widocznej na ekranie
-  dostają 16 taktów, procesy sesji w tle po 1 takcie (z jednym procesem w tle to ok. 6% CPU).
+- **Planista:** algorytm round robin z **kwantami czasu** zależnymi od **priorytetu** (od ABI 1.6,
+  wywołanie 97 `ATOS_CALL_PRIORITY`, w Task Managerze przycisk PRIO / F7):
+
+  | Priorytet | sesja na ekranie | sesja w tle |
+  |---|---|---|
+  | HIGH | 32 takty | 4 takty |
+  | NORMAL (domyślny) | 16 taktów | 1 takt (z jednym procesem w tle ok. 6% CPU) |
+  | LOW | 4 takty | 1 takt |
+
+  Proces LOW jest dodatkowo pomijany co drugą kolejkę, gdy czeka proces NORMAL/HIGH, ale nie
+  jest głodzony.
   `sleep(0)` oddaje procesor dobrowolnie. Po każdym takcie sterowanie przechodzi raz przez
   pętlę jądra, która obsługuje klawiaturę i mysz, budzi śpiące procesy i składa klatkę obrazu,
   więc dwa programy liczące bez przerwy nie zagłodzą interfejsu.
@@ -178,8 +188,10 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
    `kernel_main.c` obejmuje każdą kartę, także Radeon). Test `ATOS-SESSIONS-TEST.command`
    (`tools/sessions_pci_test.py`) na 060 + Radeon 9000 i 030 + ET4000 tworzy sesję 2
    („Add Desk”) i przełącza Shift+Alt+F10 tam i z powrotem.
-6. **Priorytety:** są tylko dwie wagi (sesja na ekranie i w tle). Przydałyby się priorytety
-   procesów, np. wyższy dla odtwarzacza muzyki niż dla rozpakowywania archiwum.
+6. ~~**Priorytety**~~ – **zrobione 29.12.2026:** HIGH / NORMAL / LOW (tabela wyżej), ABI 1.6,
+   kolumna i przycisk PRIO w Task Managerze. Test `ATOS-PRIO-TEST.command` (`tools/prio_test.py`,
+   program `PRIOTEST.APP`): trzy procesy liczące przez 5 s; na 060 + Radeon policzyły
+   HIGH 12 806, NORMAL 8 365, LOW 1 471, na 030 + ET4000 1 732 / 1 052 / 187.
 7. **Testy na sprzęcie:** wszystko powyżej jest sprawdzone w Hatari (testy `procstress`,
    `ctxswitch`, `sleepctx` w `system/*_app.S`), ale jeszcze nie pod obciążeniem na prawdziwym
    030/060.

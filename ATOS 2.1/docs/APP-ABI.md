@@ -1,4 +1,4 @@
-# ATOS — ABI natywnych aplikacji (1.0 zamrożone 2026-09-26, +1.1, +1.2)
+# ATOS — ABI natywnych aplikacji (1.0 zamrożone 2026-09-26, +1.1 … +1.6)
 
 Dokument normatywny dla programów \`.APP\` uruchamianych przez ATOS. Kontrakt jest
 **zamrożony**: znaczenie i układ pól/opkodów poniżej nie zmieniają się bez
@@ -208,3 +208,24 @@ jądra (m.in. routing klawiatury i myszy), pozostawiając proces gotowy do
 wznowienia. Nie czeka na następny takt 50 Hz. Dodatnie czasy nadal usypiają
 proces do wyznaczonego taktu. Walidacja stosu i sterty obowiązuje także dla
 zerowego czasu. To nie jest odpowiednik odczytu zegara `HIRES_CLOCK`.
+
+## ABI 1.6 — priorytety procesów (2026-12-29)
+
+Zmiana addytywna; programy 1.0–1.5 działają bez zmian (domyślny priorytet NORMAL).
+
+| Opkod | Nazwa | Argumenty | Wynik |
+|---|---|---|---|
+| 97 | `ATOS_CALL_PRIORITY` | d1 = pid (0 = wywołujący), d2 = 0 LOW, 1 NORMAL, 2 HIGH, `0xFF` = tylko odczyt | poprzedni priorytet 0..2; `-0x3d4` brak procesu, `-0x3d5` zła wartość |
+
+Kwanty planisty (takty Timer C, 50/s), sesja na ekranie / sesja w tle:
+
+| Priorytet | na ekranie | w tle |
+|---|---|---|
+| HIGH | 32 | 4 |
+| NORMAL | 16 | 1 |
+| LOW | 4 | 1, a dodatkowo co druga kolejka jest pomijana, gdy czeka proces NORMAL/HIGH |
+
+Proces LOW nie jest głodzony: gdy nikt inny nie czeka, dostaje każdą kolejkę.
+System jest jednoużytkownikowy i bez MMU, więc każdy proces może zmienić priorytet
+każdego procesu (robi to TASKMGR: przycisk PRIO / F7).
+Nowy proces zawsze startuje z priorytetem NORMAL (bez dziedziczenia).

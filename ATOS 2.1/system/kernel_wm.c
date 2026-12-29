@@ -1182,7 +1182,7 @@ uint32_t kdbg_dock_menu,kdbg_dock_add,kdbg_dock_remove;
 uint32_t kdbg_dock_minimize,kdbg_dock_close;   /* PPM na prawej ikonie */
 uint32_t kdbg_dock_save_rc,kdbg_dock_menu_draws;
 uint32_t kdbg_dock_restore,kdbg_dock_running,kdbg_dock_left_running;
-uint32_t kdbg_test_spawn;           /* hook testowy: 1 = uruchom PLASMA poza skrotami */
+uint32_t kdbg_test_spawn;           /* hook testowy: 1 = PLASMA, 2 = PRIOTEST */
 uint32_t kdbg_test_minimize;        /* hook testowy: 1 = zminimalizuj wierzchnie okno */
 uint32_t kdbg_test_close;           /* hook testowy: 1 = zamknij wierzchnie okno (WCLS) */
 
@@ -2745,7 +2745,9 @@ void kernel_wm_frame_tick(uint32_t now)
     /* Hook testowy: uruchom PLASMA poza skrotami paska (test prawej strony). */
     if(kdbg_test_spawn){
         uint32_t tp=0u;
-        (void)kernel_spawn_user_async("\\SYSTEM\\APP\\PLASMA.APP","","\\",&tp);
+        /* 1 = PLASMA, 2 = PRIOTEST (test priorytetow, 29.12.2026) */
+        (void)kernel_spawn_user_async(kdbg_test_spawn==2u?"\\SYSTEM\\APP\\PRIOTEST.APP":
+                                      "\\SYSTEM\\APP\\PLASMA.APP","","\\",&tp);
         kdbg_test_spawn=0u;
     }
     /* TOS/desktop mode: no text console at all. The desktop is graphics only

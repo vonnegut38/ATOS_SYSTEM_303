@@ -16,7 +16,7 @@
    kernel and host tests can include it.  Bump MAJOR for any layout/meaning
    change, MINOR for additive changes (new opcode / appended field). */
 #define APP_ABI_VERSION_MAJOR 1u
-#define APP_ABI_VERSION_MINOR 5u
+#define APP_ABI_VERSION_MINOR 6u
 #define APP_ABI_VERSION (((uint32_t)APP_ABI_VERSION_MAJOR << 16) | APP_ABI_VERSION_MINOR)
 /* Syscall number that returns APP_ABI_VERSION. */
 #define APP_ABI_SYSCALL_VERSION 66u

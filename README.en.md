@@ -44,6 +44,7 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 | ![Modplay](docs/zrzuty/07_modplay.png)<br>Modplay – MOD/S3M/XM player | ![Plasma](docs/zrzuty/08_plasma.png)<br>Plasma demo in a window |
 | ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – a game in a window, 256 colours | ![Desktop on 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Desktop on Aramis 060 + PCI Radeon 9000 |
 | ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS with PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS with PCI support on Aramis 060 (boot → ATOSBOOT → ATOS) |
+| ![Task Manager with priorities (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager with priorities (HIGH/NORM/LOW) – PRIOTEST on a 68060 | |
 
 The screenshots come from the Hatari emulator with a model of our hardware (test `tools/release_test.py`).
 
@@ -138,9 +139,17 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
   states: READY, RUNNING, SLEEPING (`sleep`), WAITING (waiting for a child to end), INPUT (waiting
   for keyboard or mouse), MESSAGE (waiting for a message), SUSPENDED (paused in the process
   manager), TERMINATED.
-- **Scheduler:** round robin with **time quanta**. Processes of the session on screen get 16
-  ticks, processes of a background session 1 tick each (one background process gets about 6% of
-  the CPU). `sleep(0)` gives up the CPU voluntarily. After every tick control passes once through
+- **Scheduler:** round robin with **time quanta** that depend on the **priority** (since ABI 1.6,
+  call 97 `ATOS_CALL_PRIORITY`; in the Task Manager the PRIO button / F7):
+
+  | Priority | session on screen | background session |
+  |---|---|---|
+  | HIGH | 32 ticks | 4 ticks |
+  | NORMAL (default) | 16 ticks | 1 tick (one background process gets about 6% of the CPU) |
+  | LOW | 4 ticks | 1 tick |
+
+  A LOW process is also passed over every second turn while a NORMAL/HIGH process is waiting,
+  but it is never starved. `sleep(0)` gives up the CPU voluntarily. After every tick control passes once through
   the kernel loop, which handles keyboard and mouse, wakes sleeping processes and composites a
   frame, so two programs that compute non-stop cannot starve the user interface.
 - **Communication:** every process has a mailbox for 8 messages of four 32-bit words. A process can
@@ -179,8 +188,10 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
    `kernel_main.c` covers every card, Radeon included). The test `ATOS-SESSIONS-TEST.command`
    (`tools/sessions_pci_test.py`) on 060 + Radeon 9000 and 030 + ET4000 creates session 2
    ("Add Desk") and switches back and forth with Shift+Alt+F10.
-6. **Priorities:** there are only two weights (session on screen and in the background). Process
-   priorities would help, e.g. a higher one for a music player than for unpacking an archive.
+6. ~~**Priorities**~~ – **done 2026-12-29:** HIGH / NORMAL / LOW (table above), ABI 1.6, PRIO
+   column and button in the Task Manager. Test `ATOS-PRIO-TEST.command` (`tools/prio_test.py`,
+   program `PRIOTEST.APP`): three processes counting for 5 s; on 060 + Radeon they reached
+   HIGH 12,806, NORMAL 8,365, LOW 1,471, on 030 + ET4000 1,732 / 1,052 / 187.
 7. **Tests on real hardware:** everything above is tested in Hatari (`procstress`, `ctxswitch`,
    `sleepctx` tests in `system/*_app.S`), but not yet under load on a real 030/060.
 

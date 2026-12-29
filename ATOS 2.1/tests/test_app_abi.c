@@ -11,7 +11,7 @@ int main(void)
 {
     CHECK(ATOS_APP_ABI_MAJOR == 1u);
     /* 1.1: HIRES_CLOCK, 1.2: game mode, 1.3: PSG audio opcodes 75..80 */
-    CHECK(ATOS_APP_ABI_MINOR == 5u);
+    CHECK(ATOS_APP_ABI_MINOR == 6u);
     CHECK(ATOS_APP_ABI_VERSION == 0x00010005UL);
     CHECK(ATOS_APP_SYSCALL_ABI_VERSION == 66u);
 

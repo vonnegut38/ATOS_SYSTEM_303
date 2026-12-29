@@ -183,6 +183,7 @@ typedef struct {
     uint16_t saved_sr;
     uint8_t state,terminal,registers_valid;
     uint8_t quantum_left;              /* ticks left in the current slice */
+    uint8_t prio;                      /* 0 NORMAL, 1 HIGH, 2 LOW (ATOS_CALL_PRIORITY) */
     user_file_t files[USER_FILE_HANDLES];
     user_memory_t memory[USER_MEMORY_BLOCKS];
     char working_directory[64];
@@ -1423,7 +1424,7 @@ int kernel_user_begin(const void *image,uint32_t size,const char *working_direct
  current_process->wait_pid=0;current_process->wait_status_pointer=0;
  current_process->wait_message_pointer=0;
  user_mailbox_reset(current_process);
- current_process->pid=user_allocate_pid();
+ current_process->pid=user_allocate_pid();current_process->prio=0u;
  current_process->parent_pid=0;
  user_set_program_name(current_process,"RUN.APP");
  user_memory_owner=user_owner_for_slot(slot);
@@ -1489,10 +1490,34 @@ static void user_wake_sleepers(uint32_t now)
  * re-weights the tasks with no extra API. */
 #define USER_QUANTUM_ON_SCREEN   16u
 #define USER_QUANTUM_BACKGROUND   1u
+/* Priorities (ATOS_CALL_PRIORITY, 29.12.2026).  The slice depends on the
+ * priority; NORMAL keeps the old 16/1 weights:
+ *                 on screen  background
+ *   HIGH (1)          32         4
+ *   NORMAL (0)        16         1
+ *   LOW (2)            4         1  + passed over every second turn while
+ *                                     a NORMAL/HIGH process is READY.
+ * LOW never starves: with nobody else READY it runs every turn. */
+static const uint8_t user_quantum_table[3][2]={{USER_QUANTUM_ON_SCREEN,USER_QUANTUM_BACKGROUND},
+                                               {32u,4u},{4u,1u}};
 static uint8_t user_task_quantum(const user_process_t *p)
 {
-    return (uint8_t)(p->terminal==(uint8_t)ksessions_current()
-                     ? USER_QUANTUM_ON_SCREEN : USER_QUANTUM_BACKGROUND);
+    uint8_t pr=p->prio<3u?p->prio:0u;
+    return user_quantum_table[pr][p->terminal==(uint8_t)ksessions_current()?0:1];
+}
+static uint8_t user_low_flip;
+uint32_t kdbg_low_skipped;
+/* 1 = pass this READY LOW process over this turn. */
+static int user_low_skip(const user_process_t *p)
+{
+    uint8_t i;
+    if(p->prio!=2u)return 0;
+    user_low_flip^=1u;
+    if(!user_low_flip)return 0;
+    for(i=0;i<USER_PROCESS_SLOTS;++i)
+        if(&process_table[i]!=p&&process_table[i].state==USER_PROCESS_READY&&
+           process_table[i].prio!=2u){++kdbg_low_skipped;return 1;}
+    return 0;
 }
 static user_process_t *user_next_ready(void)
 {
@@ -1502,7 +1527,7 @@ static user_process_t *user_next_ready(void)
      current_process->quantum_left=user_task_quantum(current_process);
  }
  for(i=1;i<=USER_PROCESS_SLOTS;++i){slot=(uint8_t)((start+i)%USER_PROCESS_SLOTS);
-     if(process_table[slot].state==USER_PROCESS_READY){
+     if(process_table[slot].state==USER_PROCESS_READY&&!user_low_skip(&process_table[slot])){
          process_table[slot].quantum_left=user_task_quantum(&process_table[slot]);
          return &process_table[slot];}}
  return 0;}
@@ -1561,7 +1586,7 @@ int32_t kernel_user_clone(uint32_t entry,uint32_t *child_pid)
         (void)kmem_free(stack,child->memory_owner);
         (void)kmem_free(image,child->memory_owner);return -0x365;
     }
-    child->pid=user_allocate_pid();
+    child->pid=user_allocate_pid();child->prio=0u;
     if(!child->pid){(void)kmem_free(stack,child->memory_owner);
         (void)kmem_free(image,child->memory_owner);return -0x361;}
     child->parent_pid=parent->pid;child->terminal=parent->terminal;
@@ -1605,7 +1630,7 @@ int32_t kernel_user_create_loaded(void *image,uint32_t image_size,void *stack,
     for(i=0;i<USER_PROCESS_SLOTS;++i){slot=(uint8_t)((next_process_slot+i)%USER_PROCESS_SLOTS);
         if(process_table[slot].state==USER_PROCESS_FREE){child=&process_table[slot];break;}}
     if(!child)return -0x391;
-    child->pid=user_allocate_pid();if(!child->pid)return -0x391;
+    child->pid=user_allocate_pid();child->prio=0u;if(!child->pid)return -0x391;
     child->parent_pid=user_active?parent->pid:0u;
     child->terminal=(uint8_t)kernel_user_birth_terminal();
     user_set_program_name(child,program_path);
@@ -1657,7 +1682,7 @@ static user_process_t *user_pick_ready(void)
     if(p&&p->state==USER_PROCESS_READY)p->quantum_left=user_task_quantum(p);
     for(i=0;i<USER_PROCESS_SLOTS;++i){slot=(uint8_t)((next_process_slot+i)%USER_PROCESS_SLOTS);
         p=&process_table[slot];
-        if(p->state==USER_PROCESS_READY){
+        if(p->state==USER_PROCESS_READY&&!user_low_skip(p)){
             p->quantum_left=(uint8_t)(user_task_quantum(p)-1u);
             next_process_slot=(uint8_t)((slot+1u)%USER_PROCESS_SLOTS);
             return p;}}
@@ -2313,6 +2338,22 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
     if(call==71u){user_syscall_result=kernel_user_kill(argument0);return 0;}
     if(call==72u){user_syscall_result=kernel_user_suspend(argument0);return 0;}
     if(call==73u){user_syscall_result=kernel_user_resume(argument0);return 0;}
+    /* 97: priority.  d1=pid (0 = caller), d2=0 LOW, 1 NORMAL, 2 HIGH, 0xFF query.
+       -> previous priority (0..2) or <0.  Single-user system without MMU: any
+       process may change any process (TASKMGR does). */
+    if(call==97u){uint8_t k;uint32_t pid=argument0?argument0:current_process->pid;
+        static const uint8_t to_api[3]={1u,2u,0u},from_api[3]={2u,0u,1u};
+        user_syscall_result=-0x3d4;
+        for(k=0;k<USER_PROCESS_SLOTS;++k)if(process_table[k].pid==pid&&
+           process_table[k].state!=USER_PROCESS_FREE){
+            uint8_t old=to_api[process_table[k].prio<3u?process_table[k].prio:0u];
+            if(argument1==0xFFu){user_syscall_result=old;break;}
+            if(argument1>2u){user_syscall_result=-0x3d5;break;}
+            process_table[k].prio=from_api[argument1];
+            if(process_table[k].quantum_left>user_task_quantum(&process_table[k]))
+                process_table[k].quantum_left=user_task_quantum(&process_table[k]);
+            user_syscall_result=old;break;}
+        return 0;}
     if(call==12u){if(!user_write_aligned(pointer0,24u,2u)){user_syscall_result=-0x280;return 0;}
         user_syscall_result=kernel_user_system_info((uint32_t *)pointer0);return 0;}
     if(call==61u){const kernel_shell_service_t *sh=(const kernel_shell_service_t *)kernel_find_service(KERNEL_SERVICE_SHELL,KERNEL_SHELL_VERSION);

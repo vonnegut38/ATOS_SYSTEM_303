@@ -161,6 +161,13 @@ enum atos_app_syscall {
                                    3 media change (drop the disk cache: a
                                    floppy was swapped - EJECT);
                                    -> 1 on / 0 off / -1 no 68020+ cache */,
+    ATOS_CALL_PRIORITY = 97,     /* ABI 1.6: d1=pid (0 = caller), d2=0 LOW,
+                                   1 NORMAL, 2 HIGH, 0xFF query -> previous
+                                   priority or <0 (no such pid / bad value).
+                                   Scheduler slices (screen/background):
+                                   HIGH 32/4, NORMAL 16/1, LOW 4/1 and LOW
+                                   is passed over every second turn while a
+                                   higher one is READY. */
     ATOS_CALL_UI_PUBLISH = 96    /* d1=count (<= ATOS_UI_ITEMS), a0=atos_ui_item_t[]:
                                    the named items on screen (include/atos_stats.h),
                                    replacing what this process published before */
