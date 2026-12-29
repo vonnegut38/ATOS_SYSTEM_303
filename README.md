@@ -1,5 +1,7 @@
 # ATOS 2.1 — system operacyjny dla Atari Mega ST z akceleratorem 68030 / 68040 / 68060
 
+🇵🇱 Polski · 🇬🇧 [English](README.en.md)
+
 **Wersja: 2.1-beta3 (28.12.2026)** · licencja GPL-2.0-or-later · sprzęt kart Aramis: CERN-OHL-S-2.0
 ([osobne repozytorium](https://github.com/vonnegut38/Aramis060))
 
@@ -21,13 +23,14 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 1. [Zrzuty ekranu i zdjęcia](#zrzuty-ekranu-i-zdjęcia)
 2. [Na czym to działa](#na-czym-to-działa)
 3. [Jak to działa](#jak-to-działa)
-4. [Postęp prac](#postęp-prac)
-5. [Kompilacja](#kompilacja)
-6. [Obraz dysku i karta CF/SD](#obraz-dysku-i-karta-cfsd)
-7. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
-8. [Konfiguracja](#konfiguracja)
-9. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
-10. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
+4. [Wielozadaniowość](#wielozadaniowość) – jak działa i co trzeba dokończyć
+5. [Postęp prac](#postęp-prac)
+6. [Kompilacja](#kompilacja)
+7. [Obraz dysku i karta CF/SD](#obraz-dysku-i-karta-cfsd)
+8. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
+9. [Konfiguracja](#konfiguracja)
+10. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
+11. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
 
 ---
 
@@ -117,6 +120,68 @@ Najważniejsze cechy:
 
 ---
 
+## Wielozadaniowość
+
+### Jak działa dziś
+ATOS ma **wywłaszczającą wielozadaniowość** programów natywnych (`.APP`) na jednym procesorze.
+Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania systemowe) i
+`kernel_entry.S` (przerwania, przełączanie kontekstu).
+
+- **Zegar:** przerwanie Timer C z układu MFP (wektor `$45`) to jedyne źródło przerwań MFP, jakie
+  włącza jądro. Każdy jego takt (50 na sekundę) może przerwać program użytkownika
+  (`kernel_user_preempt_context`). Jądro zapisuje wtedy rejestry D0–D7/A0–A6, USP, PC i SR
+  procesu, a planista wybiera następny.
+- **Procesy:** tabela ma **12 miejsc** (`USER_PROCESS_SLOTS`); 4 z nich zajmują od startu
+  INIT, GFX, GUI i pulpit. Programy działają w **trybie użytkownika** procesora i proszą jądro o
+  usługi przez `trap #0` (zamrożone ABI 1.0, `include/app_abi.h`, `docs/APP-ABI.md`). Stany
+  procesu: READY, RUNNING, SLEEPING (`sleep`), WAITING (czeka na zakończenie potomka),
+  INPUT (czeka na klawiaturę lub mysz), MESSAGE (czeka na wiadomość), SUSPENDED (wstrzymany
+  w menedżerze procesów), TERMINATED.
+- **Planista:** algorytm round robin z **kwantami czasu**. Procesy sesji widocznej na ekranie
+  dostają 16 taktów, procesy sesji w tle po 1 takcie (z jednym procesem w tle to ok. 6% CPU).
+  `sleep(0)` oddaje procesor dobrowolnie. Po każdym takcie sterowanie przechodzi raz przez
+  pętlę jądra, która obsługuje klawiaturę i mysz, budzi śpiące procesy i składa klatkę obrazu,
+  więc dwa programy liczące bez przerwy nie zagłodzą interfejsu.
+- **Komunikacja:** każdy proces ma skrzynkę na 8 wiadomości po 4 słowa 32-bitowe. Pod nazwą
+  można zarejestrować **usługę** (do 8: INIT, GFX, GUI...), a klienci wysyłają do niej
+  żądania. Pulpit i aplikacje rysują przez usługę GUI do własnych okien kompozytora.
+  `spawn`/`wait` uruchamiają procesy potomne i czekają na nie.
+- **Sesje:** 3 niezależne sesje (konsole lub pulpity), każda z własnym właścicielem
+  klawiatury i fokusem; przełączanie klawiszami **Shift+Alt+F10** albo z menu. Sesje działają
+  na Shifterze i ET4000/VOFA; na kartach PCI nie są jeszcze włączone (`kernel_main.c`).
+- **Ochrona i limity:** każdy proces ma limit pamięci (1 MB ST-RAM i do 16 MB TT-RAM),
+  strażników stosu i sterty sprawdzanych przy każdym przełączeniu, opcjonalny watchdog
+  czasu oraz własne uchwyty plików. Błąd procesu (bus error, address error, dzielenie przez
+  zero...) kończy tylko ten proces; menedżer procesów pokazuje go jako ZOMBIE.
+- **Świat TOS** (EmuTOS w oknie) **nie jest** procesem `.APP`: działa jako osobny wycinek czasu
+  pętli jądra, do następnego taktu Timer C. Gdy okno TOS nie ma fokusu i program czeka na
+  zdarzenia, dostaje co 8. wycinek; gdy ma fokus, dostaje dodatkowe.
+
+### Co trzeba dokończyć
+1. **Izolacja pamięci (MMU):** dziś wszystkie procesy widzą całą pamięć, a limity i strażniki
+   są programowe. Plan (`ATOS 2.1/docs/memory-and-multitasking.md`): identyfikator właściciela
+   bloku pamięci staje się identyfikatorem przestrzeni adresowej, a flagi
+   READ/WRITE/EXEC przechodzą na uprawnienia stron PMMU 68030 i MMU 68040/68060. Na 040/060
+   trzeba też obsłużyć ramki wyjątków formatu 7 (dziś start bez MMU).
+2. **Kilka programów TOS naraz:** plan G1 (`PLAN-G1-MULTITASKING.md`). Zrobione:
+   `tos_state_save/restore` i stany dla 4 programów (`TOS_MAX_PROCS`, `system/tos_prg.c`).
+   Do zrobienia: program TOS jako pełny proces planisty (G1.3), osobne okno dla każdego
+   programu (G1.4), fokus i wejście dla każdego okna (G1.5).
+3. **Jądro bez wywłaszczania:** wywłaszczane są tylko procesy użytkownika. Kod jądra, w tym
+   odczyt i zapis dysku, wykonuje się do końca, więc długie operacje dyskowe przytrzymują
+   pozostałe procesy. Potrzebne są sterowniki IDE/ACSI z przerwaniem i kolejką oraz
+   usypianie procesu na czas operacji.
+4. **Limity tablic:** 12 procesów, 8 usług i 8 wiadomości w skrzynce to wartości stałe. Większa
+   liczba wymaga dynamicznych tablic w pamięci jądra (TT-RAM).
+5. **Sesje na kartach PCI:** włączyć przełączanie sesji także dla sterowników Radeon/GeForce.
+6. **Priorytety:** są tylko dwie wagi (sesja na ekranie i w tle). Przydałyby się priorytety
+   procesów, np. wyższy dla odtwarzacza muzyki niż dla rozpakowywania archiwum.
+7. **Testy na sprzęcie:** wszystko powyżej jest sprawdzone w Hatari (testy `procstress`,
+   `ctxswitch`, `sleepctx` w `system/*_app.S`), ale jeszcze nie pod obciążeniem na prawdziwym
+   030/060.
+
+---
+
 ## Postęp prac
 
 **Gotowe (działa w Hatari, testy automatyczne):**
@@ -134,6 +199,7 @@ Najważniejsze cechy:
 - tryb ST (pełny ekran) na 040/060 – dziś tylko 030
 - ekran awaryjny (PANIC) czytelny na karcie 8 bpp
 - AES/VDI w oknie są niepełne – część programów GEM działa lepiej w trybie ST
+- pozostałe punkty wielozadaniowości z rozdziału [Co trzeba dokończyć](#co-trzeba-dokończyć)
 
 Szczegóły: `ATOS 2.1/CEL-SPRZETOWY.md` (wymagania 030/040/PCI), `ATOS 2.1/docs/BETA3-ZMIANY.TXT`.
 
@@ -165,7 +231,8 @@ Najważniejsze wyniki w `ATOS 2.1/build/`:
 | `system/*.APP`, `*.SYS` | aplikacje, usługi, sterowniki (`RADEON7K.SYS`, `RADEON9K.SYS`, `GF3.SYS`...) |
 
 EmuTOS używany w świecie TOS (`WORLD.IMG`, `STTOS.IMG`) budujesz ze źródeł EmuTOS z łatkami z
-`ATOS 2.1/port/` (wersja upstream w `port/UPSTREAM`, skrypt `tools/vendor_emutos.sh`).
+`ATOS 2.1/port/` (wersja upstream w `port/UPSTREAM`, skrypt `tools/vendor_emutos.sh`;
+budowanie: `tools/build_world.py` i `tools/build_sttos.py`).
 
 ---
 

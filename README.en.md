@@ -1,0 +1,380 @@
+# ATOS 2.1 — an operating system for the Atari Mega ST with a 68030 / 68040 / 68060 accelerator
+
+🇵🇱 [Polski](README.md) · 🇬🇧 English
+
+**Version: 2.1-beta3 (2026-12-28)** · licence GPL-2.0-or-later · Aramis card hardware: CERN-OHL-S-2.0
+([separate repository](https://github.com/vonnegut38/Aramis060))
+
+ATOS is a custom system for the Atari Mega ST with a CPU accelerator card: a BIOS in ROM/Flash,
+a multitasking kernel, a window compositor, a 256-colour desktop, a set of applications, a
+"TOS world" (EmuTOS running in a window or full screen) for classic programs and – new in this
+version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the **Aramis 040/060** cards.
+
+![ATOS 2.1-beta3 desktop on Aramis 060 + Radeon 9000](docs/zrzuty/10_pulpit_060_radeon.png)
+
+> **Status (2026-12-28):** the system runs in the Hatari emulator in every configuration listed
+> below and has earlier been run on a real TF536. **The PCI version (Aramis 060) has been tested
+> in the emulator only** – the Aramis boards have not been ordered yet.
+> This is a **beta**: back up your data before you connect a disk that holds it.
+
+---
+
+## Contents
+1. [Screenshots and pictures](#screenshots-and-pictures)
+2. [Supported hardware](#supported-hardware)
+3. [How it works](#how-it-works)
+4. [Multitasking](#multitasking) – how it works and what is left to do
+5. [Progress](#progress)
+6. [Building](#building)
+7. [Disk image and CF/SD card](#disk-image-and-cfsd-card)
+8. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
+9. [Configuration](#configuration)
+10. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
+11. [Repository layout and licences](#repository-layout-and-licences)
+
+---
+
+## Screenshots and pictures
+
+| | |
+|---|---|
+| ![Desktop on 68030 + ET4000](docs/zrzuty/01_pulpit_030_et4000.png)<br>Desktop, Mega ST + TF536 (68030) + ET4000, 800×600×256 | ![File windows](docs/zrzuty/02_okna_plikow.png)<br>Several file windows at once (My Atari, TOS) |
+| ![Atari Commander](docs/zrzuty/03_atari_commander.png)<br>Atari Commander – two-panel file manager | ![Process manager](docs/zrzuty/04_menedzer_procesow.png)<br>Process manager (Task Manager) |
+| ![Sysinfo 68030](docs/zrzuty/05_sysinfo_030.png)<br>Sysinfo on a 68030 with ET4000 (VOFA) | ![Settings](docs/zrzuty/06_settings.png)<br>Settings – screen modes |
+| ![Modplay](docs/zrzuty/07_modplay.png)<br>Modplay – MOD/S3M/XM player | ![Plasma](docs/zrzuty/08_plasma.png)<br>Plasma demo in a window |
+| ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – a game in a window, 256 colours | ![Desktop on 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Desktop on Aramis 060 + PCI Radeon 9000 |
+| ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS with PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS with PCI support on Aramis 060 (boot → ATOSBOOT → ATOS) |
+
+The screenshots come from the Hatari emulator with a model of our hardware (test `tools/release_test.py`).
+
+Renders of the Aramis 060 boards (Blender, from the KiCad files; details in the
+[Aramis060](https://github.com/vonnegut38/Aramis060) repository):
+
+| | |
+|---|---|
+| ![Aramis 060 – overview](docs/zrzuty/aramis_1_overview.jpg) | ![68060 on the board](docs/zrzuty/aramis_2_68060.jpg) |
+| ![Ribbon cables](docs/zrzuty/aramis_3_tasmy.jpg) | ![CPU board, top view](docs/zrzuty/aramis_4_cpu_gora.jpg) |
+| ![3× PCI board](docs/zrzuty/aramis_5_pci.jpg) | |
+
+---
+
+## Supported hardware
+
+| Configuration | CPU | Memory | Graphics | Disk | Status |
+|---|---|---|---|---|---|
+| Mega ST + **TF536** | 68030 50 MHz (no FPU) | 4 MB ST + 64 MB ALT-RAM | ET4000 through the **VOFA** adapter (MegaBus), 800×600×256 | IDE / **CF** | works (Hatari, earlier tests on real hardware) |
+| Mega ST + **PAK68/3 + FRAK/1** | 68030 | 4 MB ST + 16 MB TT-RAM | ET4000 / VOFA | **ACSI** (e.g. ACSI2STM, SD card) | works in Hatari |
+| Mega ST + PAK68/3 **without FRAK** | 68030 | 4 MB ST only | Shifter mono 640×400 | ACSI | works, mono desktop, no ST mode |
+| Mega ST + **Aramis 060** + 3× PCI board | 68060 50 MHz | 4 MB ST + 64 MB SDRAM | **PCI**: Radeon 7000/9000/9200, GeForce3 | IDE / CF | **emulator only** (board not produced yet) |
+| Mega ST + Aramis 040 | 68040 / 68LC040 | as above | PCI / ET4000 | IDE / CF | emulator; the 040 design was superseded by the 060 |
+| Mega ST **without an accelerator (68000)** | 68000 8 MHz | 4 MB ST | Shifter mono | ACSI | **closed** – last version: `KERNEL0.SYS` (see below) |
+
+Notes:
+- The kernel is built for the **68020 and later** (`-m68020-60 -msoft-float`): it runs on the 030,
+  040 and 060, also without an FPU (the TF536 has none, nor do the 68LC040/LC060).
+- **68000:** support was closed on 2026-12-04. On a 68000/68010 the BIOS loads the frozen kernel
+  `\SYSTEM\KERNEL0.SYS` by itself (it is on the release image); new features are 030+ only.
+- The full-screen **ST mode** (ST/STE games) needs a **68030** (it uses the 030 PMMU). On the
+  040/060 TOS programs run in a window.
+- Monitor: VGA on the ET4000/PCI card. If the card shows no picture, hold **Alt** at power-on –
+  the picture goes back to the Shifter monitor.
+
+---
+
+## How it works
+
+```
+ power-on / reset
+        │
+        ▼
+ ┌──────────────┐  or: TOS/EmuTOS in ROM → C:\AUTO\ATOSBOOT.PRG → ATOSBIOS.IMG into TT-RAM → reset
+ │  ATOS BIOS   │  or: Aramis Flash loader → menu 1 ATOS BIOS / 2 EmuTOS / 3 TOS / R Recovery
+ │  (ROM/Flash) │
+ └──────┬───────┘  POST: CPU, memory, graphics (ET4000 / PCI PnP), clock, keyboard, disk, ISA PnP
+        ▼
+   \SYSTEM\BOOT.SYS ──► \SYSTEM\KERNEL.SYS  (68000: KERNEL0.SYS, fallback: KERNEL.BAK)
+        ▼
+   kernel: processes and messages, ST/TT memory, FAT16 (reset-safe writes), drivers
+   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, sound, USB), window compositor
+        ▼
+   INIT / GFX / GUI services ──► DESKTOP.APP (desktop, file windows, dock) + .APP applications
+        ▼
+   "TOS world": EmuTOS in RAM (WORLD.IMG / STTOS.IMG) – TOS/GEM programs in a window
+   or full screen in ST mode (68030 only)
+```
+
+Main features:
+- **Window compositor** in the kernel: every window has its own buffer, only changed areas are
+  redrawn, and the upload to the card compares against a copy of the screen and writes only the
+  words that changed (fast `movem.l` / `cmpm.l` loops).
+- **Desktop**: several file windows at once, drag and drop (left button = copy, Alt = move,
+  right button = "Copy here / Move here" menu), a dock, themes, an 8×16 UI font with lower case.
+- **A/B kernel**: after 30 s of desktop uptime the kernel saves itself as `\SYSTEM\KERNEL.BAK`. If
+  `KERNEL.SYS` is damaged, the BIOS takes the copy by itself; key **B** in the BIOS menu does the same.
+- **Reset-safe file writes**: new content goes to free clusters and the directory entry switches
+  over with a single sector write – after a power loss the file is complete (old or new).
+- **PCI (Aramis)**: the BIOS detects the PLX 9054 bridge, does PCI Plug and Play and hands the
+  result to the kernel; the kernel loads the card's driver from `\SYSTEM\DRV` (Radeon R100–RV280,
+  GeForce3/4 Ti).
+- **Built-in instrumentation**: the kernel keeps statistics (`atos_stats`) and a screen description
+  (`atos_ui`) used by the automated tests (`tools/atosctl.py`, `tools/atos_perf.py`).
+
+---
+
+## Multitasking
+
+### How it works today
+ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU. The code is in
+`ATOS 2.1/system/kernel_exception.c` (processes, scheduler, system calls) and `kernel_entry.S`
+(interrupts, context switching).
+
+- **Clock:** the MFP Timer C interrupt (vector `$45`) is the only MFP interrupt source the kernel
+  enables. Each of its ticks (50 per second) can interrupt a user program
+  (`kernel_user_preempt_context`). The kernel then saves the process's registers D0–D7/A0–A6,
+  USP, PC and SR, and the scheduler picks the next one.
+- **Processes:** the table has **12 slots** (`USER_PROCESS_SLOTS`); 4 of them are taken from boot
+  by INIT, GFX, GUI and the desktop. Programs run in the CPU's **user mode** and ask the kernel
+  for services with `trap #0` (frozen ABI 1.0, `include/app_abi.h`, `docs/APP-ABI.md`). Process
+  states: READY, RUNNING, SLEEPING (`sleep`), WAITING (waiting for a child to end), INPUT (waiting
+  for keyboard or mouse), MESSAGE (waiting for a message), SUSPENDED (paused in the process
+  manager), TERMINATED.
+- **Scheduler:** round robin with **time quanta**. Processes of the session on screen get 16
+  ticks, processes of a background session 1 tick each (one background process gets about 6% of
+  the CPU). `sleep(0)` gives up the CPU voluntarily. After every tick control passes once through
+  the kernel loop, which handles keyboard and mouse, wakes sleeping processes and composites a
+  frame, so two programs that compute non-stop cannot starve the user interface.
+- **Communication:** every process has a mailbox for 8 messages of four 32-bit words. A process can
+  register a **service** under a name (up to 8: INIT, GFX, GUI...) and clients send requests to
+  it. The desktop and the applications draw into their own compositor windows through the GUI
+  service. `spawn`/`wait` start child processes and wait for them.
+- **Sessions:** 3 independent sessions (consoles or desktops), each with its own keyboard owner
+  and focus; switch with **Shift+Alt+F10** or from the menu. Sessions work on the Shifter and on
+  ET4000/VOFA; they are not enabled on PCI cards yet (`kernel_main.c`).
+- **Protection and limits:** every process has a memory quota (1 MB ST-RAM and up to 16 MB
+  TT-RAM), stack and heap guards checked at every switch, an optional time watchdog and its own
+  file handles. A fault in a process (bus error, address error, division by zero...) ends only
+  that process; the process manager shows it as ZOMBIE.
+- **The TOS world** (EmuTOS in a window) is **not** an `.APP` process: it runs as a separate time
+  slice of the kernel loop, until the next Timer C tick. When the TOS window has no focus and its
+  program is waiting for events, it gets every 8th slice; when it has the focus, it gets extra ones.
+
+### What is left to do
+1. **Memory isolation (MMU):** today every process sees all of memory, and the quotas and guards
+   are enforced in software. The plan (`ATOS 2.1/docs/memory-and-multitasking.md`): the owner ID
+   of a memory block becomes an address-space ID, and the READ/WRITE/EXEC flags become page
+   permissions of the 68030 PMMU and the 68040/68060 MMU. On the 040/060 format-7 exception
+   frames must be handled too (today the system boots with the MMU off).
+2. **Several TOS programs at once:** plan G1 (`PLAN-G1-MULTITASKING.md`). Done:
+   `tos_state_save/restore` and state slots for 4 programs (`TOS_MAX_PROCS`, `system/tos_prg.c`).
+   To do: a TOS program as a full scheduler process (G1.3), a separate window for each program
+   (G1.4), focus and input for each window (G1.5).
+3. **Non-preemptible kernel:** only user processes are preempted. Kernel code, including disk reads
+   and writes, runs to completion, so long disk operations hold up the other processes. This needs
+   interrupt-driven IDE/ACSI drivers with a queue, and putting the process to sleep while the
+   operation runs.
+4. **Table limits:** 12 processes, 8 services and 8 mailbox messages are fixed sizes. More would
+   need dynamic tables in kernel memory (TT-RAM).
+5. **Sessions on PCI cards:** enable session switching for the Radeon/GeForce drivers as well.
+6. **Priorities:** there are only two weights (session on screen and in the background). Process
+   priorities would help, e.g. a higher one for a music player than for unpacking an archive.
+7. **Tests on real hardware:** everything above is tested in Hatari (`procstress`, `ctxswitch`,
+   `sleepctx` tests in `system/*_app.S`), but not yet under load on a real 030/060.
+
+---
+
+## Progress
+
+**Done (works in Hatari, automated tests):**
+- BIOS with POST, menu, disk check after an unclean shutdown, ISA PnP and PCI PnP
+- boot from ROM, from `\AUTO` under TOS/EmuTOS (68030/040/060), from the Aramis Flash
+- 020+ kernel, `KERNEL.BAK` copy and fallback to it, `KERNEL0.SYS` for the 68000
+- 256-colour desktop, multiple windows, drag and drop, new look, fast window switching
+- TOS world in a window (EmuTOS), ST mode for games (68030), `TOS.CFG` / `.SLV` files
+- PCI drivers: Radeon 7000/9000/9200, GeForce3; ARABENCH (benchmark)
+- applications: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
+
+**In progress / to do:**
+- first run on a real **Aramis 060** card (boards not ordered yet)
+- 68040/68060 MMU and format-7 exception frames (today the system boots with the MMU off)
+- ST mode (full screen) on the 040/060 – today 030 only
+- a crash screen (PANIC) readable on an 8 bpp card
+- AES/VDI in a window are incomplete – some GEM programs work better in ST mode
+- the remaining multitasking items listed [above](#what-is-left-to-do)
+
+Details: `ATOS 2.1/CEL-SPRZETOWY.md` (030/040/PCI requirements), `ATOS 2.1/docs/BETA3-ZMIANY.TXT`
+(both in Polish).
+
+---
+
+## Building
+
+Requirements:
+- **m68k-elf-gcc** (binutils + gcc for `m68k-elf`, with 68000 and 68020 multilibs), e.g. from
+  Homebrew or built from source;
+- **GNU make 4.x** (`gmake` on macOS – the system `make` 3.81 is not enough);
+- **python3** (+ Pillow for the icons); the image tools need plain Python only.
+
+```bash
+cd "ATOS 2.1"
+gmake TOS=1 -j8          # BIOS, kernel, applications, PCI drivers, ATOSBOOT.PRG + ATOSBIOS.IMG
+gmake check              # host tests (FAT, compositor, graphics, video...)
+```
+
+Main outputs in `ATOS 2.1/build/`:
+
+| File | What it is |
+|---|---|
+| `bios_mste.bin` | 256 KB ATOS BIOS at `$E00000` (TF536 EPROM / slot 1 of the Aramis Flash) |
+| `bios_mste_hi.bin`, `_lo.bin` | the same BIOS split for two chips |
+| `atos-bios-tf536-st-dual.bin` | dual ROM: ST BIOS + TF536 BIOS (2 banks) |
+| `system/KERNEL.SYS` | kernel (68020+) |
+| `system/ATOSBOOT.PRG`, `ATOSBIOS.IMG` | booting ATOS from TOS/EmuTOS (`C:\AUTO`) |
+| `system/*.APP`, `*.SYS` | applications, services, drivers (`RADEON7K.SYS`, `RADEON9K.SYS`, `GF3.SYS`...) |
+
+The EmuTOS used by the TOS world (`WORLD.IMG`, `STTOS.IMG`) is built from the EmuTOS sources with
+the patches in `ATOS 2.1/port/` (upstream version in `port/UPSTREAM`, script `tools/vendor_emutos.sh`;
+build scripts `tools/build_world.py` and `tools/build_sttos.py`).
+
+---
+
+## Disk image and CF/SD card
+
+### Ready-made image
+[Releases](https://github.com/vonnegut38/ATOS_SYSTEM_303/releases) has
+`ATOS21_beta3_IDE_ACSI.img.zip` – a 768 MB image (C: 256 MB, D: 512 MB, AHDI/FAT16 partitions).
+**The same image works for IDE/CF (TF536, Aramis) and ACSI (PAK68/3, ACSI2STM).** It contains
+only ATOS, our programs and EmuTOS (GPL) – no Atari TOS and no commercial games.
+
+### Your own image
+```bash
+cd "ATOS 2.1"
+gmake TOS=1 -j8
+python3 tools/mk_release_image.py --source <previous-version-image.img> \
+        --build build --out ATOS21.img --version 2.1-beta3 \
+        --changes docs/BETA3-ZMIANY.TXT --readme docs/BETA3-CZYTAJ.TXT
+python3 tools/fat_fsck.py ATOS21.img          # must report: 0 errors
+```
+`--source` is the image of the previous version (e.g. beta3 from Releases): the tool takes **only**
+whitelisted files from it (system, our applications, icons), replaces the rest with fresh files
+from `build/`, creates new partitions and checks the result. To copy a whole directory onto an
+existing image use `tools/install_tree.py <image.img> <directory-in-image> <directory-on-disk>`;
+after any change it is worth checking the image with `tools/fat_fsck.py`.
+
+### Writing the card
+The image is written **1:1 to the whole card** (not to a partition):
+- macOS: `diskutil list` → `diskutil unmountDisk /dev/diskN` → `sudo dd if=ATOS21_beta3_IDE_ACSI.img of=/dev/rdiskN bs=4m`
+- Linux: `sudo dd if=ATOS21_beta3_IDE_ACSI.img of=/dev/sdX bs=4M conv=fsync`
+- Windows/macOS/Linux: **balenaEtcher**
+
+The card must be **at least 1 GB**. For the **TF536 and Aramis** use a **CF card in IDE mode**
+(CF→IDE 40/44-pin adapter); for **ACSI2STM** an SD card **up to 1 GB** (ACSI with 6-byte commands).
+After writing you can check it on the computer: `python3 tools/fat_fsck.py /dev/rdiskN` (optional).
+
+---
+
+## Booting
+
+### A. ATOS BIOS in ROM / EPROM (TF536)
+Burn `bios_mste.bin` into the EPROM (`$E00000`, 256 KB; two chips: `_hi` / `_lo`) and switch the
+computer on. The BIOS shows the POST list and after 2 s boots ATOS from drive C:.
+- any key during the countdown = BIOS menu (F1 setup, F3 hardware list, ...);
+- **B** in the menu = boot the previous kernel (`KERNEL.BAK`);
+- **Alt** at power-on = picture on the Shifter monitor (if the card shows no picture).
+
+### B. From TOS or EmuTOS in ROM (no EPROM swap) – "with a reset"
+1. Switch on the computer with TOS/EmuTOS. TOS runs `C:\AUTO\ATOSBOOT.PRG`
+   (original TOS needs a hard-disk driver – otherwise use a boot floppy).
+2. `ATOSBOOT` loads `C:\AUTO\ATOSBIOS.IMG` (the ATOS BIOS linked for TT-RAM at `$01000000`),
+   copies it into TT/ALT-RAM, turns off the caches, the MMU and interrupts, **resets** and jumps to
+   the BIOS. Works on the 68030 (PMMU) and the 68040/68060 (MOVEC TC/TT).
+3. From then on the computer boots as if the ATOS BIOS were in ROM.
+- **Alternate held at boot** = stay in TOS/EmuTOS.
+- Back to TOS: **Desk > Shut down** or **Restart** in ATOS, then power-cycle the computer or reset
+  with Alternate held (the BIOS in TT-RAM does not survive a power-off).
+- EmuTOS in ROM sees the IDE/ACSI disk by itself; to boot from a floppy press **A** on the EmuTOS screen.
+
+### C. Aramis 060 card (Flash with a loader)
+At power-on the loader shows a menu: **1** ATOS BIOS, **2** EmuTOS (with PCI), **3** TOS 2.06,
+**R** Recovery (protected EmuTOS). After 2 s the **last chosen** system starts; keys 1/2/3 change
+the default. Jumper J11 2–3 = Recovery. The choice also applies after a reset/restart.
+- **EmuTOS → ATOS**: choose **2**; EmuTOS with PCI shows the bridge and the graphics card, runs
+  `C:\AUTO\ATOSBOOT.PRG` and continues as in B.
+- The TOS 2.06 image is Atari's property and is not published – you write slot 3 yourself
+  (`mkflash.py --tos` or `ARAMFLSH.PRG` from the Atari).
+Details on the Flash, JTAG and CPLD programming: the [Aramis060](https://github.com/vonnegut38/Aramis060) repository.
+
+### Shutting down and restarting ATOS
+- **Desk > Shut down...** – safe shutdown ("IT IS NOW SAFE TO SWITCH OFF");
+- **Desk > Restart...** or **Ctrl+Alt+Del** – restart;
+- after a reset or power loss the BIOS runs a **DISK CHECK** of drive C: in the START line.
+
+---
+
+## Configuration
+
+| Where | What it sets |
+|---|---|
+| BIOS menu (a key during the countdown) | boot disk, boot delay, video driver, blitter, language |
+| `C:\BIOS.CFG` | saved BIOS settings (CRC; damaged = defaults) |
+| `\SYSTEM\DESKTOP.CFG` | resolution (`RES=`), theme, wallpaper, icon positions |
+| `\SYSTEM\LOOK.CFG` | look, `FONT=0` = classic font |
+| `\SYSTEM\DOCK.CFG`, `LAUNCH.CFG`, `MENU.CFG` | dock, desktop icons, menu |
+| `\SYSTEM\DRV\` | drivers loaded when the hardware is present (ET4000, RADEON*, GF3, sound, USB) |
+| `TOS.CFG` in a TOS program's folder | `FULLSCREEN=1`, `MACHINE=STE`, `WRITE=1`, `TTRAM=1` |
+| `PROGRAM.SLV` next to the program | `MODE=ST/STE/WINDOW`, code patches (in the style of WHDLoad) |
+
+Save `.CFG` files edited on a PC with **LF** line endings. Options inside the system:
+**Options > Settings / Themes / TOS settings / Set preferences**.
+
+---
+
+## Running in the Hatari emulator
+
+The repository has macOS scripts (double-click in Finder) built on a Hatari with a model of our
+hardware (TF536, VOFA/ET4000; for Aramis – the card and PCI model from the
+`software/hatari-aramis-pci.patch` patch in the Aramis060 repository):
+
+| Script (`ATOS 2.1/`) | What it does |
+|---|---|
+| `ATOS-DEV.command` | builds the system, makes a copy of the image and starts Hatari (TF536 + ET4000) |
+| `ATOS-040.command` | the same with a 68040 |
+| `ATOS-PERF.command` | performance test with time limits (`work/PERF.TXT`) |
+| `ATOS-AB-TEST.command` | A/B kernel test and fallback to `KERNEL.BAK` |
+| `ATOS-040-TEST.command` | boot test on the 68040 |
+| `ATOS-RELEASE-TEST.command` | release image test on three machines + screenshots |
+
+By hand (TF536 + ET4000):
+```bash
+hatari --machine megast --cpulevel 3 --cpuclock 32 --memsize 4 --tf536 on --ttram 64 \
+       --graphics-card vofa --gfx-chip et4000 --monitor rgb --mmu on \
+       --patch-tos false --tos "ATOS 2.1/build/bios_mste.bin" --ide-master ATOS21_beta3_IDE_ACSI.img
+```
+Aramis 060 + PCI Radeon 9000 (Hatari with the patches from the Aramis060 repository):
+```bash
+hatari --machine megast --cpulevel 6 --fpu internal --cpuclock 32 --memsize 4 --ttram 64 \
+       --tf536 on --mmu off --graphics-card none --aramis-pci on --aramis-pci-card r9k \
+       --monitor rgb --patch-tos false --tos "ATOS 2.1/build/bios_mste.bin" \
+       --ide-master ATOS21_beta3_IDE_ACSI.img
+```
+`--aramis-pci-card`: `r9k` (Radeon 9000), `r7k` (Radeon 7000), `gf3` (GeForce3), `vga`, `none`.
+Instead of the BIOS you can pass EmuTOS with PCI (`EMUTOS-ARAMIS-PCI.img`) – then the boot goes
+through `C:\AUTO\ATOSBOOT.PRG`. Hatari accepts `--cpuclock` 8/16/32 MHz only.
+
+---
+
+## Repository layout and licences
+
+| Path | Contents |
+|---|---|
+| `ATOS 2.1/` | **current sources**: BIOS (`boot/`, `hw/`, `loader/`, `ui/`, `main.c`), kernel and applications (`system/`), headers, linker scripts, tests, tools, documentation (`docs/`) |
+| `ATOS 2.1/port/` | EmuTOS (upstream + ATOS patches) for the TOS world |
+| `docs/zrzuty/` | screenshots and renders used in this README |
+| `display-demo/`, `commander*/`, `atari-030-port/`, `files-pasted-by-the-user-projekt/` | archive of earlier stages |
+
+Most of the in-tree documentation and comments are in Polish; the code identifiers are in English.
+
+- ATOS: **GPL-2.0-or-later**; EmuTOS: GPL-2.0; dmc_unrar: GPL; micromod: licence in `LICENSES/`.
+- Aramis hardware: boards **CERN-OHL-S-2.0**, CPLD/loader/software GPL-2.0-or-later, documentation
+  and renders CC BY-SA 4.0 (including the copies `docs/zrzuty/aramis_*.jpg`) – details in
+  `LICENSE.md` of the Aramis060 repository.
+- The repository and the images contain **no** Atari TOS and no commercial games or programs.
