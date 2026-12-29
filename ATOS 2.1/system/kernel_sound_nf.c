@@ -191,6 +191,11 @@ void ksnd_boot(void)
         } else
             kconsole_puts("USB: NETUSBEE FOUND, USB.SYS FAILED\n");
     }
+    if (kernel_netusbee_usb_present()) {   /* 29.12.2026: Ethernet half of the NetUSBee */
+        extern void knet_boot(void);
+        knet_boot();
+        { extern void knetfs_boot(void); knetfs_boot(); }
+    }
     {   /* ATOS030 card: SPI link to an ESP32 on J_ESP */
         extern uint32_t card030_probe_id(void);
         if (card030_probe_id() == 0xA3u) {

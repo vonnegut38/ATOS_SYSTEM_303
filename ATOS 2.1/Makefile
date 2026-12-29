@@ -102,7 +102,8 @@ all: build/system/INIT.APP
 all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/UNPACK.APP build/system/UNRAR.APP build/system/GFX.APP build/system/GFXTEST.APP build/system/SURFTEST.APP build/system/GUI.APP build/system/GUITEST.APP build/system/GUIKEY.APP build/system/GUISTRM.APP build/system/GUIMOD.APP build/system/GUIMOUSE.APP build/system/DESKTOP.APP
 all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
-all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS
+all: build/system/NETWORK.APP
+all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS build/system/NET.SYS build/system/SMB.SYS
 
 build/boot/mmu030.o: boot/mmu030.S
 	@mkdir -p $(@D)
@@ -2215,3 +2216,33 @@ build/system/STRESS.APP: build/system/gui_app_runtime.o build/system/stress.o li
 	$(OBJCOPY) -O binary build/system/stress.elf $@
 	python3 tools/patch_boot_checksum.py $@
 all: build/system/STRESS.APP
+
+# ---- 29.12.2026: NET.SYS - TCP/IP over the NetUSBee RTL8019 (68020+, PIC) ----
+build/system/net_entry.o: system/net_entry.S
+	$(CC) $(ASFLAGS) -c $< -o $@
+build/system/net_module.o: system/net_module.c include/kernel_net_service.h include/kernel_module.h include/kernel_timer.h
+	$(CC) $(KCFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/NET.SYS: build/system/net_entry.o build/system/net_module.o linker/net-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/net-module-sys.ld -Wl,--gc-sections -o build/system/net_module.elf build/system/net_entry.o build/system/net_module.o -lgcc
+	$(OBJCOPY) -O binary build/system/net_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# ---- 29.12.2026: SMB.SYS - SMB2 client, drive N: (68020+, PIC, uses NET.SYS) ----
+build/system/smb_entry.o: system/smb_entry.S
+	$(CC) $(ASFLAGS) -c $< -o $@
+build/system/smb_module.o: system/smb_module.c include/kernel_netfs.h include/kernel_net_service.h include/kernel_module.h include/smb_crypto.h
+	$(CC) $(KCFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/smb_crypto.o: system/smb_crypto.c include/smb_crypto.h
+	$(CC) $(KCFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/SMB.SYS: build/system/smb_entry.o build/system/smb_module.o build/system/smb_crypto.o linker/smb-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/smb-module-sys.ld -Wl,--gc-sections -o build/system/smb_module.elf build/system/smb_entry.o build/system/smb_module.o build/system/smb_crypto.o -lgcc
+	$(OBJCOPY) -O binary build/system/smb_module.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# ---- 29.12.2026: NETWORK.APP - TCP/IP (NET.CFG) and drive N: (SMB.CFG) settings ----
+build/system/network_app.o: system/network_app.c include/gui_app.h include/atos_net.h include/app_abi.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_app.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/network_app.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/network_app.elf $@
+	python3 tools/patch_boot_checksum.py $@

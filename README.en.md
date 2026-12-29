@@ -28,10 +28,11 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 6. [Building](#building)
 7. [Disk image and CF/SD card](#disk-image-and-cfsd-card)
 8. [Files from a PC: USB stick and FAT32 cards](#files-from-a-pc-usb-stick-and-fat32-cards)
-9. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
-10. [Configuration](#configuration)
-11. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
-12. [Repository layout and licences](#repository-layout-and-licences)
+9. [Network: NetUSBee and drive N: (SMB)](#network-netusbee-and-drive-n-smb)
+10. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
+11. [Configuration](#configuration)
+12. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
+13. [Repository layout and licences](#repository-layout-and-licences)
 
 ---
 
@@ -98,7 +99,7 @@ Notes:
    \SYSTEM\BOOT.SYS ──► \SYSTEM\KERNEL.SYS  (68000: KERNEL0.SYS, fallback: KERNEL.BAK)
         ▼
    kernel: processes and messages, ST/TT memory, FAT12/16/32 with an AHDI or MBR table (reset-safe writes), drivers
-   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, sound, USB with sticks), window compositor
+   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, sound, USB with sticks, NET.SYS networking, drive N: through SMB.SYS), window compositor
         ▼
    INIT / GFX / GUI services ──► DESKTOP.APP (desktop, file windows, dock) + .APP applications
         ▼
@@ -262,6 +263,7 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
 - TOS world in a window (EmuTOS), ST mode for games (68030), `TOS.CFG` / `.SLV` files
 - PCI drivers: Radeon 7000/9000/9200, GeForce3; ARABENCH (benchmark)
 - applications: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
+- NetUSBee: USB stick (FAT32/MBR) and networking – DHCP, DNS, TCP, drive **N:** from an SMB2 (Windows) share
 
 **In progress / to do:**
 - first run on a real **Aramis 060** card (boards not ordered yet)
@@ -373,6 +375,64 @@ checked by an independent FAT32 reader and `fsck.fat` – PASS. `ATOS-USB-DISK-T
 (`tools/usb_disk_test.py`) does the same through a USB stick on the NetUSBee in Hatari (the
 emulator got a mass storage device: `--netusbee on --usb-disk <image>`) – PASS. It has not
 been tested on a real NetUSBee yet.
+
+## Network: NetUSBee and drive N: (SMB)
+
+Since 29.12.2026 ATOS has networking through the **NetUSBee** (its Ethernet half: the RTL8019AS on the ROM port).
+- `\SYSTEM\DRV\NET.SYS` – RTL8019 driver (polled, the ROM port has no interrupt line) and an
+  IPv4 stack: ARP, ICMP (ping), UDP, a **DHCP** client, a **DNS** resolver and a small **TCP**
+  (outgoing connections, retransmission). It loads by itself when the kernel finds a NetUSBee.
+- `\SYSTEM\DRV\SMB.SYS` – an **SMB2** client (dialects 2.0.2 and 2.1): NTLMv2 logon in SPNEGO,
+  every request signed with HMAC-SHA256, the server's reply signatures checked. A Windows
+  (or Samba, macOS, NAS) share becomes **drive N:** in ATOS and works wherever other drives do:
+  the file window, Commander, TOS programs (open, read, write, new folder, rename/move,
+  delete). Long names show up as 8.3 (the server's short name, or `NAME~1.EXT` made by ATOS).
+
+**The NETWORK window** (`\SYSTEM\APP\NETWORK.APP`, the *Network* icon on the desktop) – like
+"Internet Protocol Version 4 (TCP/IPv4)" in Windows:
+- page **TCP/IP**: the current state (address, mask, gateway, DNS, MAC, frames received, DHCP
+  state), **DHCP** or a **static address** (IP, subnet mask, gateway), the **DNS** server (empty
+  with DHCP = from the DHCP server) and the **host name** (sent to the DHCP server);
+- page **SHARE N:**: server, share, user, password (shown as stars), domain, port;
+- **APPLY** checks the entries (bad address, mask, a gateway outside the subnet), writes
+  `\SYSTEM\NET.CFG` and `\SYSTEM\SMB.CFG` and applies them at once – **no restart**.
+Keys: TAB / arrows – next field, F1 / F2 – page, ENTER – APPLY, ESC – close.
+
+`\SYSTEM\NET.CFG` (no file = DHCP):
+```
+DHCP=0
+IP=192.168.1.50
+MASK=255.255.255.0
+GW=192.168.1.1
+DNS=192.168.1.1
+HOSTNAME=MEGAST
+```
+
+Share configuration – the file `\SYSTEM\SMB.CFG` (without it SMB.SYS does not load and there is no N:):
+```
+SERVER=192.168.1.10
+SHARE=atari
+USER=jan
+PASSWORD=secret
+DOMAIN=
+PORT=445
+```
+`SERVER` is an IP address or a name (resolved through the DNS server from DHCP). An empty
+`DOMAIN` means the domain the server announces (a local account). On Windows: share a folder
+and give the user write access. The password is stored in plain text – use an account made
+only for this share.
+
+Limits: no SMB 3 encryption (a share that requires encryption will not work), no SMB1, 8.3
+names only, operations block (the kernel waits for the server as it does for a disk), speed is
+bounded by the polled ROM port. FTP and a file server (ATOS as a share) – not yet.
+
+Tests: `ATOS-NET-ALL.command` builds the Aramis Hatari with the RTL8019 emulation (libslirp:
+network 10.0.2.x, the Mac = 10.0.2.2) and runs `tools/net_test.py` (DHCP, ping, DNS, a 20000-byte
+TCP echo – PASS), `tools/netcfg_test.py` (a static address from NET.CFG, traffic on it, the
+NETWORK window, switching to DHCP without a restart – PASS) and `tools/smb_test.py` (an impacket SMB server on the Mac: write, stat, read,
+a listing with a long name, 100000 bytes, writing inside a file, mkdir, move, delete – PASS).
+`tests/test_smb_client.py` checks SMB.SYS on the host (Linux + impacket), including detection
+of a bad signature. Not yet tested on a real NetUSBee or against a real Windows server.
 
 ## Booting
 

@@ -1,0 +1,19 @@
+ATOS 2.1-beta4 (2026-12-29)
+- wielozadaniowosc: priorytety procesow, wieksze tablice jadra, dwa
+  programy TOS naraz, duzy odczyt pliku porcjami (system nie stoi),
+  izolacja pamieci procesow przez MMU 68030/040/060 (program, ktory
+  pisze po cudzej pamieci, jest zatrzymywany, system zyje dalej)
+- STRESS.APP: test obciazeniowy (wiele procesow, pamiec, pliki, intruz
+  MMU); w Terminalu: STRESS 30  (30 sekund), wynik na ekranie
+- nosniki z peceta: tablica partycji MBR (obok AHDI), FAT32 z zapisem,
+  pendrive przez NetUSBee (USB.SYS, Bulk-Only/SCSI) jako kolejny dysk;
+  wyjecie i ponowne wlozenie w trakcie pracy
+- siec przez NetUSBee: NET.SYS (RTL8019AS: DHCP, DNS, ping, TCP)
+- dysk N: = udzial Windows/Samba (SMB2, logowanie NTLMv2, podpisy):
+  plik \SYSTEM\SMB.CFG - wzor w \SYSTEM\SMB_WZOR.CFG
+- okno NETWORK (ikona Network na pulpicie): DHCP albo staly adres IP,
+  maska, brama, DNS, nazwa komputera; udzial dysku N:; APPLY dziala od
+  razu, bez restartu (\SYSTEM\NET.CFG, \SYSTEM\SMB.CFG)
+- My Atari pokazuje dysk N:, gdy udzial jest skonfigurowany
+
+Poprzednia wersja: BETA3-ZMIANY.TXT

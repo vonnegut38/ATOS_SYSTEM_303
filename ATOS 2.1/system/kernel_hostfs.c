@@ -8,6 +8,7 @@
 #include "kernel_memory.h"
 
 extern int ksnd_nf_probe(const char *name, uint32_t *id_out);
+extern int32_t knetfs_call(void *req);        /* kernel_module.c: SMB.SYS, drive N: */
 
 typedef struct {
     uint32_t op, a1, a2, buf, cap, out0, out1;
@@ -42,15 +43,17 @@ static void put_path(char *d, const char *s)
 static int32_t call(uint32_t op, const char *path, const char *path2, uint32_t a1, uint32_t a2, const void *buf, uint32_t cap)
 {
     int32_t r;
-    if (!khost_present()) return -1;
+    int netd = path && (path[0] == 'N' || path[0] == 'n');
+    if (!netd && !khost_present()) return -1;
     req.op = op; req.a1 = a1; req.a2 = a2; req.buf = (uint32_t)(uintptr_t)buf; req.cap = cap;
     req.out0 = req.out1 = 0;
     put_path(req.path, path); put_path(req.path2, path2);
     ++kdbg_hostfs_calls;
-    r = nf(hfs_id, &req);
+    r = netd ? knetfs_call(&req) : nf(hfs_id, &req);
     if (r < 0) ++kdbg_hostfs_errors;
     return r;
 }
+static char upc_drive(const char *p) { return (char)(p[0] & 0xdf); }
 static int werr(int32_t r)
 {
     if (r >= 0) return 0;
@@ -144,7 +147,7 @@ int khost_copy(const char *src, const char *dst)
 int khost_move(const char *src, const char *dst)
 {
     int r;
-    if (khost_is(src) && khost_is(dst)) return werr(call(8, src, dst, 0, 0, 0, 0));
+    if (khost_is(src) && khost_is(dst) && upc_drive(src) == upc_drive(dst)) return werr(call(8, src, dst, 0, 0, 0, 0));
     r = khost_copy(src, dst);                 /* across drives: copy, then remove */
     if (r) return r;
     return khost_is(src) ? khost_delete(src) : kfat_delete_path(src);

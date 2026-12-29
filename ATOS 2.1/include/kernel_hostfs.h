@@ -25,7 +25,8 @@
 #else
 int khost_present(void);
 static inline int khost_is(const char *p)
-{ return p && (p[0] == 'Z' || p[0] == 'z') && p[1] == ':'; }
+{ return p && (p[0] == 'Z' || p[0] == 'z' || p[0] == 'N' || p[0] == 'n') && p[1] == ':'; }
+int knetfs_present(void);                      /* drive N: (SMB.SYS) */
 enum fat_file_state khost_stat(const char *path, uint32_t *size, uint8_t *attr);
 enum fat_file_state khost_read(const char *path, uint32_t offset, void *dst, uint32_t cap, uint32_t *got);
 enum fat_file_state khost_load(const char *path, void *dst, uint32_t cap, uint32_t *size);

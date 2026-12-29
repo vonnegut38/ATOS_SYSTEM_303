@@ -168,6 +168,11 @@ enum atos_app_syscall {
                                    HIGH 32/4, NORMAL 16/1, LOW 4/1 and LOW
                                    is passed over every second turn while a
                                    higher one is READY. */
+    ATOS_CALL_NET = 98,          /* 29.12.2026: d1=0 status: a0=atos_net_status_t,
+                                   d2=its size (include/atos_net.h) -> 0;
+                                   d1=1 apply: NET.SYS and SMB.SYS re-read
+                                   \SYSTEM\NET.CFG / SMB.CFG -> bit 0 network
+                                   reconfigured, bit 1 drive N: ready */
     ATOS_CALL_UI_PUBLISH = 96    /* d1=count (<= ATOS_UI_ITEMS), a0=atos_ui_item_t[]:
                                    the named items on screen (include/atos_stats.h),
                                    replacing what this process published before */

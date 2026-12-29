@@ -55,10 +55,10 @@ EMPTY_DIRS = ["\\USERS\\DOCUMENT", "\\USERS\\DOWNLOAD", "\\USERS\\DESKTOP", "\\T
 
 # --- fresh builds that replace the source copies ------------------------------
 FRESH_SYSTEM = ["KERNEL.SYS", "BOOT.SYS", "INPUT.SYS", "ACSI.SYS", "WORLD.IMG", "WORLD16.IMG", "STTOS.IMG", "STTOS16.IMG", "STMIRROR.BIN"]
-FRESH_APPS = ["DESKTOP.APP", "PRIOTEST.APP", "STRESS.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
+FRESH_APPS = ["DESKTOP.APP", "PRIOTEST.APP", "STRESS.APP", "NETWORK.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
               "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP", "ARABENCH.APP"]
 FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
-FRESH_DRV = ["ASND.SYS", "USB.SYS",          # \SYSTEM\DRV: loaded only when the device is found
+FRESH_DRV = ["ASND.SYS", "USB.SYS", "NET.SYS", "SMB.SYS",          # \SYSTEM\DRV: loaded only when the device is found
              # PCI video on the Aramis cards: R100-RV200, RV250/RV280, NV20-NV28 (+ the older RADEON.SYS)
              "RADEON7K.SYS", "RADEON9K.SYS", "GF3.SYS", "RADEON.SYS"]
 FRESH_TOS = {"HWTEST": ["HWTEST.TOS"],
@@ -72,6 +72,7 @@ LAUNCH_CFG = """; ATOS desktop launcher - one entry per line: LABEL=path
 ; not repeated here: the desktop keeps the computer, the folders and the trash.
 TRASH=*TRASH
 ARKANOID=\\SYSTEM\\APP\\ARKANOID.APP
+NETWORK=\\SYSTEM\\APP\\NETWORK.APP
 TOS=*D\\TOS
 GAMES=*D\\GAMES
 """

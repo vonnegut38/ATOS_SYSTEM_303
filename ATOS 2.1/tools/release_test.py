@@ -18,12 +18,25 @@ ROOT = atos_dev.ROOT
 ARAMIS = os.path.abspath(os.path.join(ROOT, "..", "aramis_v5", "hatari"))
 ARAMIS_BIN = os.path.join(ARAMIS, "hatari-src-aramis", "build", "src", "hatari")
 EMUTOS_PCI = os.path.join(ARAMIS, "EMUTOS-ARAMIS-PCI.img")
+# zwykly EmuTOS 256 KB w ROM (jak w Mega ST z TF536 u testerow)
+EMUTOS_ST = os.path.abspath(os.path.join(ROOT, "..", "OBRAZY_ATOS_2.1-beta2", "ROM_EMUTOS_256K_UK.img"))
 BIOS = os.path.join(ROOT, "build", "bios_mste.bin")
 IMG = "/tmp/atos-release-test.img"
 report = []
 
 def log(s):
     print(s, flush=True); report.append(s)
+
+def tf536_args(tos):
+    """Mega ST + TF536 (68030, 64 MB ALT-RAM, IDE) + VOFA ET4000 - jak atos_dev.start_hatari"""
+    b = atos_dev.BASE
+    return [os.path.join(b, "hatari"), "-c", os.path.join(b, "hatari.cfg"), "--cmd-fifo", atos_dev.FIFO,
+            "--machine", "megast", "--cpulevel", "3", "--cpuclock", "32", "--memsize", "4",
+            "--tf536", "on", "--ttram", "64", "--graphics-card", "vofa", "--gfx-chip", "et4000",
+            "--monitor", "rgb", "--mmu", "on", "--cpu-exact", "off", "--compatible", "off",
+            "--fast-forward", "off", "--patch-tos", "false", "--statusbar", "false", "--borders", "false",
+            "--zoom", "1", "--sound", "off", "--natfeats", "on", "--confirm-quit", "false",
+            "--tos", tos, "--ide-master", IMG, "--acsi", "0=none"]
 
 def aramis_args(tos, cards="r9k"):
     return [ARAMIS_BIN, "--machine", "megast", "--cpulevel", "6", "--fpu", "internal", "--cpuclock", "32",
@@ -150,5 +163,9 @@ if __name__ == "__main__":
     ok.append(machine("B", "Mega ST + Aramis 060 + PCI Radeon 9000, BIOS ATOS", aramis_args(BIOS), 200))
     ok.append(machine("C", "Mega ST + Aramis 060 + PCI Radeon 9000, EmuTOS z PCI -> AUTO\\ATOSBOOT -> ATOS",
                       aramis_args(EMUTOS_PCI), 260, early=(6, "emutos_pci")))
+    if os.path.exists(EMUTOS_ST):   # informacyjnie: EmuTOS w Hatari moze nie znac IDE TF536
+        d = machine("D", "Mega ST + TF536 (68030) + ET4000, EmuTOS w ROM -> AUTO\\ATOSBOOT -> ATOS",
+                    tf536_args(EMUTOS_ST), 260, early=(6, "emutos"))
+        log("  D (informacyjnie, nie wchodzi do wyniku): %s" % ("OK" if d else "NIE WYSTARTOWAL"))
     log("WYNIK: " + ("PASS" if all(ok) else "FAIL"))
     open(os.path.join(atosctl.WORK, "RELEASE-TEST.TXT"), "w").write("\n".join(report) + "\n")

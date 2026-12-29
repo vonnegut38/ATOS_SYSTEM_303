@@ -2516,6 +2516,11 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
             kernel_image_cache_sync(kernel_cpu_type);
         }
         user_syscall_result=kernel_cache_off?0:1;return 0;}
+    if(call==98u){extern int32_t knet_user_call(uint32_t,void *,uint32_t);
+        /* NETWORK.APP: status (d1=0, a0 buffer, d2 size) / apply NET.CFG+SMB.CFG (d1=1) */
+        if(argument0==0u&&(!argument1||argument1>512u||!user_write_aligned(pointer0,argument1,2u))){
+            user_syscall_result=-0x3c0;return 0;}
+        user_syscall_result=(uint32_t)knet_user_call(argument0,pointer0,argument1);return 0;}
     if(call==94u){extern int khw_report(hw_report_t *);
         /* SYSINFO: BIOS, ISA PnP, cartridge port, ATOS Sound. */
         if(argument0!=sizeof(hw_report_t)||!user_write_aligned(pointer0,sizeof(hw_report_t),2u)){

@@ -2760,7 +2760,13 @@ void kernel_wm_frame_tick(uint32_t now)
         /* 1 = PLASMA, 2 = PRIOTEST (test priorytetow, 29.12.2026) */
         /* 3 = PRIOTEST MANY (test tablic: procesy, uslugi, skrzynka) */
         /* 10 = PRIOTEST IO (punkt 3: odczyt porcjami) */
-        if(kdbg_test_spawn==14u||kdbg_test_spawn==15u){extern void kernel_fat_selftest(int);kernel_fat_selftest(kdbg_test_spawn==15u);kdbg_test_spawn=0u;}
+        /* 16..19: siec (net_test / smb_test / netcfg_test) - jeden lancuch
+           else-if, inaczej po wyzerowaniu numeru startowal tez PLASMA */
+        if(kdbg_test_spawn==16u){extern void knet_selftest(void);knet_selftest();kdbg_test_spawn=0u;}
+        else if(kdbg_test_spawn==17u){extern void knetfs_selftest(void);knetfs_selftest();kdbg_test_spawn=0u;}
+        else if(kdbg_test_spawn==18u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\NETWORK.APP","","\\",&tp);kdbg_test_spawn=0u;}
+        else if(kdbg_test_spawn==19u){extern void knet_test_dhcp(void);knet_test_dhcp();kdbg_test_spawn=0u;}
+    else if(kdbg_test_spawn==14u||kdbg_test_spawn==15u){extern void kernel_fat_selftest(int);kernel_fat_selftest(kdbg_test_spawn==15u);kdbg_test_spawn=0u;}
     else if(kdbg_test_spawn==13u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\STRESS.APP","T90","\\",&tp);kdbg_test_spawn=0u;}
     else if(kdbg_test_spawn==12u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\PRIOTEST.APP","MMU","\\",&tp);kdbg_test_spawn=0u;}
     else if(kdbg_test_spawn==10u||kdbg_test_spawn==11u){   /* 11 = linia bazowa (zapis do IOB.TXT) */

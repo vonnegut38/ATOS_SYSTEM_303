@@ -1307,6 +1307,7 @@ static void ma_path(char *out,unsigned i);
 static char ma_letter(unsigned i)
 {
     const char *id=ma_info.volume[i].id;
+    if(id[0]=='N'&&id[1]=='E'&&id[2]=='T')return 'N';
     return (id[0]=='H'&&id[1]=='S'&&id[2]=='T')?'Z':(char)('C'+(int)i);
 }
 /* "My Atari": otwiera okno plikow w trybie z kolumna boczna.

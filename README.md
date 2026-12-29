@@ -28,10 +28,11 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 6. [Kompilacja](#kompilacja)
 7. [Obraz dysku i karta CF/SD](#obraz-dysku-i-karta-cfsd)
 8. [Pliki z peceta: pendrive i karty FAT32](#pliki-z-peceta-pendrive-i-karty-fat32)
-9. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
-10. [Konfiguracja](#konfiguracja)
-11. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
-12. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
+9. [Sieć: NetUSBee i dysk N: (SMB)](#sieć-netusbee-i-dysk-n-smb)
+10. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
+11. [Konfiguracja](#konfiguracja)
+12. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
+13. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
 
 ---
 
@@ -98,7 +99,7 @@ Uwagi:
    \SYSTEM\BOOT.SYS ──► \SYSTEM\KERNEL.SYS  (68000: KERNEL0.SYS, awaryjnie: KERNEL.BAK)
         ▼
    jądro: procesy i wiadomości, pamięć ST/TT, FAT12/16/32 z tablicą AHDI albo MBR (zapis odporny na reset), sterowniki
-   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, dźwięk, USB z pendrive'em), kompozytor okien
+   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, dźwięk, USB z pendrive'em, sieć NET.SYS, dysk N: przez SMB.SYS), kompozytor okien
         ▼
    usługi INIT / GFX / GUI ──► DESKTOP.APP (pulpit, okna plików, dock) + aplikacje .APP
         ▼
@@ -263,6 +264,7 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
 - świat TOS w oknie (EmuTOS), tryb ST dla gier (68030), pliki `TOS.CFG` / `.SLV`
 - sterowniki PCI: Radeon 7000/9000/9200, GeForce3; ARABENCH (test wydajności)
 - aplikacje: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
+- NetUSBee: pendrive (FAT32/MBR) i sieć – DHCP, DNS, TCP, dysk **N:** z udziału SMB2 (Windows)
 
 **W toku / do zrobienia:**
 - pierwsze uruchomienie na prawdziwej karcie **Aramis 060** (płytki przed zamówieniem)
@@ -372,6 +374,64 @@ pliki, zapisuje nowy plik i katalog, kasuje plik, a obraz po teście sprawdza w�
 FAT32 i `fsck.fat` – PASS. `ATOS-USB-DISK-TEST.command` (`tools/usb_disk_test.py`) robi to
 samo przez pendrive na NetUSBee w Hatari (emulator dostał urządzenie pamięci masowej:
 `--netusbee on --usb-disk <obraz>`) – PASS. Na prawdziwym NetUSBee nie było jeszcze testu.
+
+## Sieć: NetUSBee i dysk N: (SMB)
+
+Od 29.12.2026 ATOS ma sieć przez **NetUSBee** (połowa Ethernet: układ RTL8019AS w porcie ROM).
+- `\SYSTEM\DRV\NET.SYS` – sterownik RTL8019 (odpytywany, port ROM nie ma przerwań) i stos
+  IPv4: ARP, ICMP (ping), UDP, klient **DHCP**, resolver **DNS**, mały **TCP** (połączenia
+  wychodzące, retransmisje). Ładuje się sam, gdy jądro znajdzie NetUSBee.
+- `\SYSTEM\DRV\SMB.SYS` – klient **SMB2** (dialekty 2.0.2 i 2.1): logowanie NTLMv2 w SPNEGO,
+  każde zapytanie podpisane HMAC-SHA256, podpisy odpowiedzi serwera sprawdzane. Udział
+  z Windows (albo Samby, macOS, NAS-a) jest w ATOS **dyskiem N:** – działa wszędzie tam,
+  gdzie inne dyski: okno plików, Commander, programy TOS (otwórz, czytaj, zapisz, nowy
+  katalog, zmień nazwę/przenieś, usuń). Długie nazwy widać jako 8.3 (krótka nazwa z serwera
+  albo `NAZWA~1.EXT` nadana przez ATOS).
+
+**Okno NETWORK** (`\SYSTEM\APP\NETWORK.APP`, ikona *Network* na pulpicie) – jak „Protokół
+TCP/IPv4” w Windows:
+- strona **TCP/IP**: bieżący stan (adres, maska, brama, DNS, MAC, odebrane ramki, stan DHCP),
+  wybór **DHCP** albo **stały adres** (IP, maska podsieci, brama), serwer **DNS** (przy DHCP
+  puste = z serwera DHCP) i **nazwa komputera** (wysyłana do serwera DHCP);
+- strona **SHARE N:**: serwer, udział, użytkownik, hasło (gwiazdki), domena, port;
+- **APPLY** sprawdza wpisy (zły adres, maska, brama spoza podsieci), zapisuje
+  `\SYSTEM\NET.CFG` i `\SYSTEM\SMB.CFG` i od razu je stosuje – **bez restartu**.
+Klawisze: TAB / strzałki – następne pole, F1 / F2 – strona, ENTER – APPLY, ESC – zamknij.
+
+`\SYSTEM\NET.CFG` (brak pliku = DHCP):
+```
+DHCP=0
+IP=192.168.1.50
+MASK=255.255.255.0
+GW=192.168.1.1
+DNS=192.168.1.1
+HOSTNAME=MEGAST
+```
+
+Konfiguracja udziału – plik `\SYSTEM\SMB.CFG` (bez niego SMB.SYS się nie ładuje i nie ma dysku N:):
+```
+SERVER=192.168.1.10
+SHARE=atari
+USER=jan
+PASSWORD=haslo
+DOMAIN=
+PORT=445
+```
+`SERVER` to adres IP albo nazwa (przez DNS z DHCP). `DOMAIN` puste = domena podana przez
+serwer (konto lokalne). Po stronie Windows: udostępnij folder, daj użytkownikowi prawo
+zapisu. Hasło leży w pliku jawnym tekstem – użyj osobnego konta tylko do tego udziału.
+
+Ograniczenia: brak szyfrowania SMB 3 (udział z wymuszonym szyfrowaniem nie zadziała), brak
+SMB1, tylko 8.3, operacje są blokujące (jądro czeka na serwer jak na dysk), prędkość
+ogranicza odpytywany port ROM. FTP i serwer plików (ATOS jako udział) – jeszcze nie.
+
+Testy: `ATOS-NET-ALL.command` buduje Hatari Aramis z emulacją RTL8019 (libslirp: sieć
+10.0.2.x, Mac = 10.0.2.2) i uruchamia `tools/net_test.py` (DHCP, ping, DNS, TCP echo 20000 B –
+PASS), `tools/netcfg_test.py` (stały adres z NET.CFG, ruch na nim, okno NETWORK, przełączenie
+na DHCP bez restartu – PASS) oraz `tools/smb_test.py` (serwer SMB impacket na Macu: zapis, stat, odczyt, lista
+z długą nazwą, 100000 B, zapis w środku pliku, mkdir, przeniesienie, kasowanie – PASS).
+`tests/test_smb_client.py` sprawdza SMB.SYS na hoście (Linux + impacket), w tym wykrycie
+złego podpisu. Na prawdziwym NetUSBee i z prawdziwym Windows nie było jeszcze testu.
 
 ## Uruchomienie
 

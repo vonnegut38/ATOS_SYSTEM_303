@@ -16,6 +16,8 @@
 #define KERNEL_SERVICE_VIDEO 0x56494445UL /* "VIDE", optional VOFA.SYS */
 #define KERNEL_SERVICE_ASND 0x41534e44UL  /* "ASND", optional ASND.SYS (sound coprocessor) */
 #define KERNEL_SERVICE_USB  0x55534220UL  /* "USB ", optional USB.SYS (NetUSBee host) */
+#define KERNEL_SERVICE_NET  0x4e455420UL  /* "NET ", optional NET.SYS (NetUSBee RTL8019, TCP/IP) */
+#define KERNEL_SERVICE_NETFS 0x4e465320UL /* "NFS ", optional SMB.SYS (drive N:, SMB2 client) */
 /* TOS compatibility: the personality's working set lives in TOS.SYS, loaded on
    demand.  TOS_CFG is published by the kernel before loading it so the module
    learns whether its buffers belong in TT RAM; TOS is what the module returns. */

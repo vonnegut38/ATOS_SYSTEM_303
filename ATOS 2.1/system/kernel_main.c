@@ -905,6 +905,7 @@ void kernel_main(const boot_handoff_t *h)
                 uint32_t now=timer_service->ticks();
                 if(now-usb_tick>=12u){usb_tick=now;ksnd_poll();}
             }
+            {extern void knet_poll(void);knet_poll();}   /* NET.SYS: frames, DHCP, TCP timers */
             world_service();	/* TOS world: one slice, back at the next tick */
             world_present();	/* ... and its screen into the TOS window */
             world_test_autorun();	/* test hook: \SYSTEM\WORLD.RUN */

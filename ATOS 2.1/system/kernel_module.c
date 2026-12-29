@@ -1,4 +1,5 @@
 #include "kernel_module.h"
+int knetfs_present(void);
 #include "kernel_mmu.h"
 #include "kernel_fat.h"
 #include "kernel_partition.h"
@@ -446,6 +447,10 @@ int kernel_system_report(system_report_t *out)
   if(khost_present()&&out->volumes<SYSREPORT_VOLUMES){
    sys_volume_t *v=&out->volume[out->volumes++];
    v->start=0;v->sectors=0;v->boot=0;v->id[0]='H';v->id[1]='S';v->id[2]='T';v->id[3]=0;}}
+ /* Drive N: (SMB share through SMB.SYS) after it, id "NET". */
+ if(knetfs_present()&&out->volumes<SYSREPORT_VOLUMES){
+   sys_volume_t *v=&out->volume[out->volumes++];
+   v->start=0;v->sectors=0;v->boot=0;v->id[0]='N';v->id[1]='E';v->id[2]='T';v->id[3]=0;}
  kernel_wm_stats(&out->wm_frames,&out->wm_damage_pixels,&out->wm_console_cells);
  kernel_wm_request_stats(&out->wm_requests_total,&out->wm_requests_last,&out->wm_requests_max);
  {extern uint32_t kmem_list_walks;extern uint32_t kblock_search_count(void);
@@ -1026,3 +1031,199 @@ enum module_state kernel_load_acsi(const boot_handoff_t *h)
 
 int kernel_input_pending(void)
 {const kernel_event_service_t *event=(const kernel_event_service_t *)kernel_find_service(KERNEL_SERVICE_EVENT,KERNEL_EVENT_VERSION);return event&&event->pending&&event->pending(0u);}
+/* ---- NET.SYS (NetUSBee RTL8019, TCP/IP), 29.12.2026 ------------------------- */
+#include "kernel_net_service.h"
+const kernel_net_service_t *knet;
+uint32_t kdbg_net[16];   /* 0 loaded, 1 ip, 2 mask, 3 gw, 4 dns, 5 dhcp, 6..7 mac, 8 ping rtt, 9 tcp result, 10 tcp bytes, 11 dns ip, 12 frames out, 13 frames in, 14 retransmits, 15 test stage */
+void knet_boot(void)
+{
+    static const char nname[11]={'N','E','T',' ',' ',' ',' ',' ','S','Y','S'};
+    const kernel_net_service_t *n;
+    extern void kconsole_puts(const char *);
+    if(knet)return;
+    if(kernel_load_driver_module(nname,0x010bu,1)!=MODULE_READY&&kernel_load_system_module(nname,0x010bu,1)!=MODULE_READY){
+        kconsole_puts("NET: NO RTL8019 (NET.SYS NOT LOADED)\n");return;}
+    n=(const kernel_net_service_t *)kernel_find_service(KERNEL_SERVICE_NET,KERNEL_NET_VERSION);
+    if(n&&n->magic==KERNEL_NET_MAGIC&&n->size>=sizeof(*n)&&n->poll){knet=n;kdbg_net[0]=1;
+        kconsole_puts("NET: NETUSBEE RTL8019 - NET.SYS LOADED, DHCP...\n");}
+}
+void knet_poll(void)
+{
+    kernel_net_status_t st;
+    if(!knet)return;
+    knet->poll();
+    if(knet->status(&st)){kdbg_net[1]=st.ip;kdbg_net[2]=st.mask;kdbg_net[3]=st.gw;kdbg_net[4]=st.dns;kdbg_net[5]=st.dhcp;
+        kdbg_net[6]=(uint32_t)st.mac[0]<<24|(uint32_t)st.mac[1]<<16|(uint32_t)st.mac[2]<<8|st.mac[3];
+        kdbg_net[7]=(uint32_t)st.mac[4]<<8|st.mac[5];}
+    if(knet->stats){kdbg_net[12]=knet->stats[0];kdbg_net[13]=knet->stats[1];kdbg_net[14]=knet->stats[3];}
+}
+/* Test (hak kdbg_test_spawn 16): ping 10.0.2.2, DNS "localhost.test"-free
+   lookup of the host name given in kdbg_net_host, TCP echo with the host's
+   port 4446: sends 20000 bytes, expects them back.  Blocks the main loop for
+   at most ~20 s (test only). */
+char kdbg_net_host[32]="10.0.2.2";
+void knet_selftest(void)
+{
+    uint32_t t0,ip=0,rtt=0,i,sent=0,got=0,bad=0;int h,r;
+    static uint8_t out[512],in[512];
+    const kernel_timer_service_t *tm=(const kernel_timer_service_t *)kernel_find_service(KERNEL_SERVICE_TIMER,KERNEL_TIMER_VERSION);
+    uint32_t hz=tm&&tm->frequency_hz?tm->frequency_hz:50u;
+    for(i=8;i<12u;++i)kdbg_net[i]=0;
+    kdbg_net[15]=1;
+    if(!knet||!tm)return;
+    /* 1. ping */
+    t0=tm->ticks();
+    while(tm->ticks()-t0<5u*hz){knet->poll();if(knet->ping(0x0a000202u,&rtt)==1){kdbg_net[8]=rtt+1u;break;}}
+    kdbg_net[15]=2;
+    /* 2. DNS of a name (a dotted address resolves at once) */
+    t0=tm->ticks();
+    while(tm->ticks()-t0<8u*hz){knet->poll();r=knet->dns_lookup(kdbg_net_host,&ip);if(r){kdbg_net[11]=r>0?ip:0xffffffffu;break;}}
+    kdbg_net[15]=3;
+    /* 3. TCP echo, 20000 bytes */
+    h=knet->tcp_open(0x0a000202u,4446);
+    if(h<=0){kdbg_net[9]=0x100u|(uint32_t)(-h);return;}
+    t0=tm->ticks();
+    while(knet->tcp_state(h)==KNET_TCP_CONNECTING&&tm->ticks()-t0<5u*hz)knet->poll();
+    if(knet->tcp_state(h)!=KNET_TCP_OPEN){kdbg_net[9]=0x200u|(uint32_t)(knet->tcp_state(h)&0xff);knet->tcp_close(h);return;}
+    kdbg_net[15]=4;
+    t0=tm->ticks();
+    while(got<20000u&&tm->ticks()-t0<20u*hz){
+        knet->poll();
+        if(sent<20000u){uint32_t k,n=20000u-sent;if(n>sizeof out)n=sizeof out;
+            for(k=0;k<n;++k)out[k]=(uint8_t)((sent+k)*7u+((sent+k)>>8));
+            r=knet->tcp_send(h,out,n);if(r>0)sent+=(uint32_t)r;}
+        r=knet->tcp_recv(h,in,sizeof in);
+        if(r<0)break;
+        for(i=0;i<(uint32_t)r;++i)if(in[i]!=(uint8_t)((got+i)*7u+((got+i)>>8)))++bad;
+        got+=(uint32_t)(r>0?r:0);
+    }
+    knet->tcp_close(h);
+    t0=tm->ticks();while(tm->ticks()-t0<hz/2u)knet->poll();
+    kdbg_net[10]=got;kdbg_net[9]=(got==20000u&&!bad)?1u:(0x300u|(bad?0x80u:0u));
+    kdbg_net[15]=5;
+}
+
+/* 29.12.2026: drive N: - SMB.SYS (SMB2 client over NET.SYS), loaded after
+   NET.SYS when \SYSTEM\SMB.CFG exists.  Requests from kernel_hostfs.c. */
+#include "kernel_netfs.h"
+static const kernel_netfs_service_t *knetfs;
+uint32_t kdbg_netfs[8];
+void knetfs_boot(void)
+{
+    static const char sname[11]={'S','M','B',' ',' ',' ',' ',' ','S','Y','S'};
+    static const char cname[11]={'S','M','B',' ',' ',' ',' ',' ','C','F','G'};
+    const kernel_netfs_service_t *f;uint32_t sz=0;
+    extern void kconsole_puts(const char *);
+    if(knetfs||!knet)return;
+    if(!system_file_size(cname,&sz))return;              /* no share configured: no N: */
+    if(kernel_load_driver_module(sname,0x010cu,1)!=MODULE_READY&&kernel_load_system_module(sname,0x010cu,1)!=MODULE_READY){
+        kconsole_puts("SMB: SMB.SYS NOT LOADED\n");return;}
+    f=(const kernel_netfs_service_t *)kernel_find_service(KERNEL_SERVICE_NETFS,KERNEL_NETFS_VERSION);
+    if(f&&f->magic==KERNEL_NETFS_MAGIC&&f->call){knetfs=f;kdbg_netfs[0]=1;kconsole_puts("SMB: DRIVE N: READY\n");}
+}
+int knetfs_present(void){return knetfs!=0;}
+int32_t knetfs_call(void *req)
+{
+    int32_t r;
+    if(!knetfs)return -1;
+    r=knetfs->call((knetfs_req_t *)req);
+    if(knetfs->stats){unsigned i;for(i=0;i<5u;i++)kdbg_netfs[1+i]=knetfs->stats[i];}
+    kdbg_netfs[6]=(uint32_t)r;
+    return r;
+}
+
+/* Self-test of drive N: (hook 17, tools/smb_test.py).  The share holds
+   BIG.BIN (100000 bytes, byte i = (i*13+(i>>9))&255) and "Long file name.txt".
+   kdbg_smbt: [0] stage reached, [1] save, [2] stat size, [3] read-back ok,
+   [4] entries listed, [5] ATOSTEST.TXT listed, [6] long name listed as 8.3,
+   [7] BIG.BIN bytes ok, [8] write_at, [9] mkdir, [10] move, [11] delete file,
+   [12] delete dir, [13] moved file gone from the root. */
+#include "kernel_hostfs.h"
+uint32_t kdbg_smbt[16];
+static uint8_t smbt_buf[4096];
+static int smbt_list_cb(const char *name,uint32_t size,uint32_t attr,uint32_t dt,void *ctx)
+{
+    uint32_t *k=(uint32_t *)ctx;(void)size;(void)attr;(void)dt;
+    k[4]++;
+    {const char *t="ATOSTEST.TXT";unsigned j=0;while(t[j]&&name[j]==t[j])j++;if(!t[j]&&!name[j])k[5]=1;}
+    if(name[0]=='L'&&name[1]=='O'&&name[2]=='N'&&name[3]=='G')k[6]=1;
+    return 1;
+}
+void knetfs_selftest(void)
+{
+    uint32_t *k=kdbg_smbt,i,sz=0,got=0,off,good;uint8_t at=0;
+    for(i=0;i<16u;i++)k[i]=0;
+    if(!knetfs)return;
+    k[0]=1;
+    for(i=0;i<3000u;i++)smbt_buf[i]=(uint8_t)(i*7u+3u);
+    k[1]=(uint32_t)khost_save("N:\\ATOSTEST.TXT",smbt_buf,3000u)+0x100u;
+    k[0]=2;
+    if(khost_stat("N:\\ATOSTEST.TXT",&sz,&at)==FAT_FILE_FOUND)k[2]=sz;
+    for(i=0;i<3000u;i++)smbt_buf[i]=0;
+    if(khost_read("N:\\ATOSTEST.TXT",0,smbt_buf,3000u,&got)==FAT_FILE_FOUND&&got==3000u){
+        good=1;for(i=0;i<3000u;i++)if(smbt_buf[i]!=(uint8_t)(i*7u+3u))good=0;k[3]=good;}
+    k[0]=3;
+    (void)khost_list("N:\\",smbt_list_cb,k);
+    k[0]=4;
+    good=1;
+    for(off=0;off<100000u;off+=got){
+        got=0;
+        if(khost_read("N:\\BIG.BIN",off,smbt_buf,sizeof smbt_buf,&got)!=FAT_FILE_FOUND||!got){good=0;break;}
+        for(i=0;i<got;i++){uint32_t x=off+i;if(smbt_buf[i]!=(uint8_t)(x*13u+(x>>9))){good=0;break;}}
+        if(!good)break;
+    }
+    k[7]=good&&off==100000u?100000u:off;
+    k[0]=5;
+    for(i=0;i<10u;i++)smbt_buf[i]=(uint8_t)('A'+i);
+    {uint32_t w=0;if(khost_write_at("N:\\ATOSTEST.TXT",100u,smbt_buf,10u,&w)==FAT_FILE_FOUND)k[8]=w;}
+    k[9]=(uint32_t)khost_mkdir("N:\\NEWDIR")+0x100u;
+    k[10]=(uint32_t)khost_move("N:\\ATOSTEST.TXT","N:\\NEWDIR\\MOVED.TXT")+0x100u;
+    k[13]=khost_stat("N:\\ATOSTEST.TXT",&sz,&at)==FAT_FILE_NOT_FOUND;
+    k[0]=6;
+    /* keep a copy for the host to check, then delete a second file and the dir */
+    k[11]=(uint32_t)khost_save("N:\\NEWDIR\\GONE.TXT",smbt_buf,10u)+0x100u;
+    k[11]=k[11]==0x100u?(uint32_t)khost_delete("N:\\NEWDIR\\GONE.TXT")+0x100u:0x1ffu;
+    (void)khost_save("N:\\EMPTY\\X.TXT",smbt_buf,1u);
+    (void)khost_delete("N:\\EMPTY\\X.TXT");
+    k[12]=(uint32_t)khost_delete("N:\\EMPTY")+0x100u;
+    k[0]=7;
+}
+
+/* ATOS_CALL_NET (98): NETWORK.APP.  op 0 = status into the caller's buffer
+   (already checked writable by the trap), op 1 = re-read NET.CFG / SMB.CFG. */
+#include "atos_net.h"
+int32_t knet_user_call(uint32_t op,void *buffer,uint32_t size)
+{
+    if(op==0u){
+        atos_net_status_t *o=(atos_net_status_t *)buffer;kernel_net_status_t st;uint8_t *z=(uint8_t *)o;uint32_t i;
+        if(!o||size<sizeof(*o))return -1;
+        for(i=0;i<sizeof(*o);i++)z[i]=0;
+        o->size=(uint16_t)sizeof(*o);o->version=ATOS_NET_STATUS_VERSION;o->dhcp_enabled=1;
+        if(knet&&knet->status&&knet->status(&st)){
+            o->present=1;o->dhcp_state=st.dhcp;for(i=0;i<6u;i++)o->mac[i]=st.mac[i];
+            o->ip=st.ip;o->mask=st.mask;o->gw=st.gw;o->dns=st.dns;
+            if(knet->stats){o->frames_out=knet->stats[0];o->frames_in=knet->stats[1];}
+            if(knet->size>=sizeof(*knet)){o->dhcp_enabled=knet->dhcp_enabled;
+                if(knet->hostname)for(i=0;i<15u&&knet->hostname[i];i++)o->hostname[i]=knet->hostname[i];}
+        }
+        if(knetfs){o->smb_state=1;if(knetfs->status&&knetfs->status(o->share,sizeof o->share))o->smb_state=2;}
+        return 0;
+    }
+    if(op==1u){
+        int32_t r=0;
+        if(knet&&knet->size>=sizeof(*knet)&&knet->reload&&knet->reload())r|=1;
+        if(knetfs){if(knetfs->size>=sizeof(*knetfs)&&knetfs->reload&&knetfs->reload())r|=2;}
+        else{knetfs_boot();if(knetfs)r|=2;}
+        return r;
+    }
+    return -2;
+}
+
+/* Test hook 19 (tools/netcfg_test.py): write NET.CFG = DHCP, apply it the way
+   NETWORK.APP does (ATOS_CALL_NET 1).  kdbg_netfs[7] = result of the apply. */
+void knet_test_dhcp(void)
+{
+    static const char cfg[]="DHCP=1\r\nHOSTNAME=MEGAST\r\n";
+    int r=kfat_save_path("\\SYSTEM\\NET.CFG",cfg,sizeof cfg-1u);
+    kdbg_netfs[7]=r<0?0x80000000u|(uint32_t)-r:(uint32_t)knet_user_call(1u,0,0)+0x100u;
+}
