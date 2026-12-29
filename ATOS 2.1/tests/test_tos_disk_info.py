@@ -12,7 +12,8 @@ code=r'''
 static uint32_t logical_sector_size,cluster_physical_sectors,root_physical_sectors;
 static uint32_t fat_sectors,fat_start,volume_start,fat_copies,data_start,cluster_count,fat_bits;
 static int io_ok=1;
-static int read_fat_entry(uint16_t c,uint16_t *e){*e=c%2;return io_ok;}
+typedef struct {uint32_t fs_free;uint8_t fsinfo_stale;} mnt_t;static mnt_t mnt0,*fat=&mnt0;
+static int read_fat_entry(uint32_t c,uint32_t *e){*e=c%2;return io_ok;}
 '''+s[a:b]+r'''
 int main(void){
  uint16_t w[9]={0};uint32_t n=123;

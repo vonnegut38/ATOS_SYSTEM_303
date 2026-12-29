@@ -22,5 +22,11 @@ int kpart_is_boot(uint8_t index);
 uint32_t kpart_boot_start(void);
 const char *kpart_boot_id(void);
 uint8_t kpart_boot_device(void);
+/* Hot plug (pendrive, 29.12.2026): scan one device and append its volumes
+   (volumes seen before on that device at the same place come back under the
+   same letter); remove marks them inaccessible.  Returns the volume count
+   added or reactivated, or < 0 on an I/O error. */
+int kpart_add_device(uint8_t device);
+void kpart_remove_device(uint8_t device);
 
 #endif

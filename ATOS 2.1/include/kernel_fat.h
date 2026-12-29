@@ -71,8 +71,8 @@ enum fat_file_state kfat_read_path_at(const char *path,uint32_t offset,
 typedef struct {
     uint32_t offset;        /* file offset the cached cluster starts at */
     uint32_t size;          /* file size seen when the cursor was filled */
-    uint16_t cluster;       /* cluster holding byte 'offset' */
-    uint16_t start_cluster; /* first cluster, so a rewind needs no lookup */
+    uint32_t cluster;       /* cluster holding byte 'offset' (FAT32: 28 bitow) */
+    uint32_t start_cluster; /* first cluster, so a rewind needs no lookup */
     uint8_t  valid;
     uint8_t  reserved;
 } fat_cursor_t;

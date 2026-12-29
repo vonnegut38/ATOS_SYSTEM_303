@@ -140,6 +140,9 @@ static void ksnd_usb_event(void)
             kconsole_puts("ATOS SOUND: ESP32 CONNECTED (USB) - ASND.SYS READY\n");
         } else
             kconsole_puts("ATOS SOUND: ESP32 ON USB, ASND.SYS MISSING\n");
+    } else if (ev == KUSB_EV_MSD_ARRIVED || ev == KUSB_EV_MSD_LEFT) {
+        extern void kernel_usb_storage_event(const kernel_usb_service_t *u, int ev, uint32_t handle);
+        kernel_usb_storage_event(ksnd_usb, ev, param);
     } else if (ev == KUSB_EV_ASND_LEFT && param == ksnd_usb_handle) {
         ksnd_usb_handle = 0;
         kconsole_puts("ATOS SOUND: ESP32 DISCONNECTED (USB)\n");

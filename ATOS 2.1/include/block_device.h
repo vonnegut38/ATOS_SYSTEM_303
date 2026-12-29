@@ -16,6 +16,9 @@
 /* Boot floppy: not a real AHDI device, but the loader reaches it through the
    same opaque id space (16-bit-FAT layout so the existing FAT reader works). */
 #define BLOCK_FLOPPY_ID  0xfeu
+/* Pendrive on NetUSBee (USB.SYS, Bulk-Only + SCSI), 29.12.2026.  Bit 7 set: the
+   block layer writes it sector by sector through kernel_acsi_write_blocks. */
+#define BLOCK_USB_ID     0xc0u
 #define BLOCK_UNIT(id)   ((uint8_t)((id)&0x7fu))
 
 typedef struct {

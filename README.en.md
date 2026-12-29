@@ -27,10 +27,11 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 5. [Progress](#progress)
 6. [Building](#building)
 7. [Disk image and CF/SD card](#disk-image-and-cfsd-card)
-8. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
-9. [Configuration](#configuration)
-10. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
-11. [Repository layout and licences](#repository-layout-and-licences)
+8. [Files from a PC: USB stick and FAT32 cards](#files-from-a-pc-usb-stick-and-fat32-cards)
+9. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
+10. [Configuration](#configuration)
+11. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
+12. [Repository layout and licences](#repository-layout-and-licences)
 
 ---
 
@@ -96,8 +97,8 @@ Notes:
         ▼
    \SYSTEM\BOOT.SYS ──► \SYSTEM\KERNEL.SYS  (68000: KERNEL0.SYS, fallback: KERNEL.BAK)
         ▼
-   kernel: processes and messages, ST/TT memory, FAT16 (reset-safe writes), drivers
-   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, sound, USB), window compositor
+   kernel: processes and messages, ST/TT memory, FAT12/16/32 with an AHDI or MBR table (reset-safe writes), drivers
+   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, sound, USB with sticks), window compositor
         ▼
    INIT / GFX / GUI services ──► DESKTOP.APP (desktop, file windows, dock) + .APP applications
         ▼
@@ -340,6 +341,38 @@ The card must be **at least 1 GB**. For the **TF536 and Aramis** use a **CF card
 After writing you can check it on the computer: `python3 tools/fat_fsck.py /dev/rdiskN` (optional).
 
 ---
+
+## Files from a PC: USB stick and FAT32 cards
+
+Since 2026-12-29 ATOS reads and writes media prepared on a PC:
+- **MBR partition table** (primary and extended partitions) next to the Atari table (AHDI),
+  and media without a partition table; the AHDI table takes precedence;
+- **FAT32** (next to FAT12/FAT16), writes included; the root directory as a cluster chain,
+  28-bit FAT entries, the free cluster count from the FSInfo sector;
+- **USB stick through NetUSBee** (`\SYSTEM\DRV\USB.SYS`, the ISP1160 on the ROM port):
+  Bulk-Only USB mass storage with SCSI commands. When plugged in its partitions get the next
+  drive letters (after C:, D:...), when removed they disappear, and when plugged in again
+  they come back under the same letter.
+
+How to move files from a PC:
+1. Format the stick or card as **FAT32 with an MBR table**. Media larger than 32 GB usually
+   come as exFAT, which ATOS does not read: reformat them as FAT32 (the Windows dialog only
+   does this up to 32 GB; for larger ones use e.g. `fat32format` or `mkfs.vfat` on Linux).
+2. Copy the files and plug the stick into the NetUSBee (or put the card into a CF/SD reader
+   on IDE).
+3. In ATOS the files appear under the next drive letter, e.g. `E:`.
+
+Limitations: **8.3 names** only (long Windows names are skipped, the file shows under its
+short name such as `LONGNA~1.TXT`, and ATOS writes 8.3 names); exFAT and NTFS are not
+supported; NetUSBee transfers are polled (no interrupts), so they are slower than IDE.
+
+Tests: `ATOS-FAT32-TEST.command` (`tools/fat32_test.py`) builds an MBR + FAT32 image with
+files also in clusters above 65535 and attaches it as a second IDE disk on the 030 and the 060;
+the kernel reads files, writes a new file and folder, deletes a file, and the image is then
+checked by an independent FAT32 reader and `fsck.fat` – PASS. `ATOS-USB-DISK-TEST.command`
+(`tools/usb_disk_test.py`) does the same through a USB stick on the NetUSBee in Hatari (the
+emulator got a mass storage device: `--netusbee on --usb-disk <image>`) – PASS. It has not
+been tested on a real NetUSBee yet.
 
 ## Booting
 

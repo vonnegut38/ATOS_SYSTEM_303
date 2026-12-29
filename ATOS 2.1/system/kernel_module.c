@@ -2,6 +2,8 @@
 #include "kernel_mmu.h"
 #include "kernel_fat.h"
 #include "kernel_partition.h"
+#include "kernel_usb_service.h"
+#include "block_device.h"
 #include "kernel_input.h"
 #include "kernel_event.h"
 #include "kernel_timer.h"
@@ -499,6 +501,54 @@ static int select_drive(uint32_t letter)
     return 0;
 }
 
+/* Test FAT32/MBR (29.12.2026, hak kdbg_test_spawn 14): przelacz na D:,
+   odczytaj pliki znane z tools/fat32_test.py, zapisz nowe, wroc na C:.
+   kdbg_fat32[]: 0 etap, 1 id woluminu, 2 wolne klastry, 3 suma README.TXT,
+   4 rozmiar BIG.BIN, 5 suma BIG.BIN, 6 pozycji w katalogu glownym,
+   7 wynik zapisu NEW.TXT, 8 suma odczytanego NEW.TXT, 9 mkdir, 10 zapis
+   w NEWDIR, 11 delete DEL.TXT, 12 kfat_health, 13 liczba woluminow, 14 litera. */
+uint32_t kdbg_fat32[16];
+static uint32_t fat_sum(const uint8_t *b,uint32_t n){uint32_t s=0,i;for(i=0;i<n;++i)s=((s<<5)|(s>>27))^b[i];return s;}
+static int fat_count_cb(const char *name,uint32_t size,uint32_t attr,uint32_t dt,void *ctx)
+{(void)name;(void)size;(void)attr;(void)dt;++*(uint32_t *)ctx;return 1;}
+void kernel_fat_selftest(int usb)
+{
+    uint8_t *buf;uint32_t n=0,i,cnt=0;
+    for(i=0;i<16u;++i)kdbg_fat32[i]=0;
+    kdbg_fat32[0]=1;
+    {uint8_t v,found=0xffu;for(v=0;v<kpart_count();++v){const char *id=kpart_id(v);
+         if(kpart_accessible(v)&&((kpart_device(v)==BLOCK_USB_ID)==(usb!=0))&&
+            (usb||(id[0]=='F'&&id[1]=='3'&&id[2]=='2'))){found=v;break;}}
+     kdbg_fat32[13]=kpart_count();
+     if(found==0xffu||!select_drive((uint32_t)('C'+found))){kdbg_fat32[0]=0x100u;return;}
+     kdbg_fat32[14]=(uint32_t)('C'+found);}
+    kdbg_fat32[0]=2;
+    {const char *id=kfat_partition_id();kdbg_fat32[1]=((uint32_t)(uint8_t)id[0]<<16)|((uint32_t)(uint8_t)id[1]<<8)|(uint8_t)id[2];}
+    (void)kfat_free_clusters(&kdbg_fat32[2]);
+    kdbg_fat32[12]=(uint32_t)kfat_health();
+    buf=(uint8_t *)kmem_alloc(262144u,16u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
+    if(!buf){kdbg_fat32[0]=0x200u;(void)select_drive('C');return;}
+    if(kfat_load_path("\\README.TXT",buf,262144u,&n)==FAT_FILE_FOUND)kdbg_fat32[3]=fat_sum(buf,n);
+    kdbg_fat32[0]=3;
+    if(kfat_load_path("\\DIR\\BIG.BIN",buf,262144u,&n)==FAT_FILE_FOUND){kdbg_fat32[4]=n;kdbg_fat32[5]=fat_sum(buf,n);}
+    kdbg_fat32[0]=4;
+    (void)kfat_list_path("\\",fat_count_cb,&cnt);kdbg_fat32[6]=cnt;
+    for(i=0;i<40000u;++i)buf[i]=(uint8_t)(i^(i>>8)^0x5au);
+    kdbg_fat32[7]=(uint32_t)kfat_save_path("\\NEW.TXT",buf,40000u);
+    for(i=0;i<40000u;++i)buf[i]=0;
+    if(kfat_load_path("\\NEW.TXT",buf,262144u,&n)==FAT_FILE_FOUND&&n==40000u)kdbg_fat32[8]=fat_sum(buf,n);
+    kdbg_fat32[0]=5;
+    kdbg_fat32[9]=(uint32_t)kfat_mkdir_path("\\NEWDIR");
+    for(i=0;i<5000u;++i)buf[i]=(uint8_t)('A'+(i%26u));
+    kdbg_fat32[10]=(uint32_t)kfat_save_path("\\NEWDIR\\A.TXT",buf,5000u);
+    kdbg_fat32[11]=(uint32_t)kfat_delete_path("\\DEL.TXT");
+    kdbg_fat32[12]|=(uint32_t)kfat_health()<<8;
+    kdbg_fat32[0]=6;
+    kmem_free(buf,KMEM_OWNER_KERNEL);
+    (void)select_drive('C');
+    kdbg_fat32[0]=7;
+}
+
 static int stat_path(const char *path,uint32_t *size,uint8_t *attributes)
 {(void)kfat_select_session(ksessions_current());return kfat_stat_path(path,size,attributes)==FAT_FILE_FOUND;}
 
@@ -892,10 +942,41 @@ int32_t kernel_tos_compat_ensure(int prefer_tt)
 static int register_acsi_read_blocks(int (*read_blocks)(uint8_t,uint32_t,uint16_t,void *))
 {if(!read_blocks||module_acsi_read_blocks)return 0;module_acsi_read_blocks=read_blocks;return 1;}
 
+/* ---- pendrive on NetUSBee (USB.SYS), 29.12.2026 ---------------------------
+   BLOCK_USB_ID is served by the USB driver; ksnd_poll() reports arrival and
+   removal, and the partitions on the stick become the next drive letters. */
+static const kernel_usb_service_t *usb_storage;
+static uint32_t usb_storage_handle;
+uint32_t kdbg_usb_msd[6];   /* 0 arrivals, 1 sectors, 2 volumes, 3 removals, 4 read errors, 5 write errors */
+static int usb_storage_ok(void)
+{return usb_storage&&usb_storage_handle&&usb_storage->size>=(uint16_t)sizeof(kernel_usb_service_t)&&usb_storage->msd_read;}
+void kernel_usb_storage_event(const kernel_usb_service_t *u,int ev,uint32_t handle)
+{
+    extern void kconsole_puts(const char *);
+    if(ev==KUSB_EV_MSD_ARRIVED){
+        int n;
+        usb_storage=u;usb_storage_handle=handle;
+        if(!usb_storage_ok()){usb_storage_handle=0;return;}
+        ++kdbg_usb_msd[0];kdbg_usb_msd[1]=u->msd_blocks?u->msd_blocks(handle):0u;
+        n=kpart_add_device(BLOCK_USB_ID);
+        kdbg_usb_msd[2]=n>0?(uint32_t)n:0u;
+        kconsole_puts(n>0?"USB: PENDRIVE CONNECTED\n":"USB: PENDRIVE WITHOUT FAT VOLUME\n");
+    }else if(ev==KUSB_EV_MSD_LEFT&&handle==usb_storage_handle){
+        ++kdbg_usb_msd[3];
+        usb_storage_handle=0;
+        kpart_remove_device(BLOCK_USB_ID);
+        kconsole_puts("USB: PENDRIVE REMOVED\n");
+    }
+}
+
 int kernel_acsi_write_blocks(uint8_t id,uint32_t sector,uint16_t count,const void *buffer)
 {
     const uint8_t *p=(const uint8_t *)buffer;
     if(!count)return 0;
+    if(id==BLOCK_USB_ID){
+        if(!usb_storage_ok()||!usb_storage->msd_write(usb_storage_handle,sector,count,buffer)){++kdbg_usb_msd[5];return 0;}
+        return 1;
+    }
     while(count--){if(!fallback_acsi_write||!fallback_acsi_write(id,sector++,p))return 0;p+=512u;}
     return 1;
 }
@@ -904,6 +985,10 @@ int kernel_acsi_read_blocks(uint8_t id,uint32_t sector,uint16_t count,void *buff
 {
     uint8_t *p=(uint8_t *)buffer;
     if(!count)return 0;
+    if(id==BLOCK_USB_ID){
+        if(!usb_storage_ok()||!usb_storage->msd_read(usb_storage_handle,sector,count,buffer)){++kdbg_usb_msd[4];return 0;}
+        return 1;
+    }
     if(module_acsi_read_blocks)return module_acsi_read_blocks(id,sector,count,buffer);
     while(count--){if(!fallback_acsi_read||!fallback_acsi_read(id,sector++,p))return 0;p+=512u;}
     return 1;

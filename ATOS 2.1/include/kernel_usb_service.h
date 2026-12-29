@@ -12,6 +12,8 @@
 #define KUSB_EV_ASND_ARRIVED 1           /* param = device handle */
 #define KUSB_EV_ASND_LEFT    2           /* param = device handle */
 #define KUSB_EV_OTHER        3           /* some other device came or went */
+#define KUSB_EV_MSD_ARRIVED  4           /* pendrive ready (SCSI answered), param = handle */
+#define KUSB_EV_MSD_LEFT     5           /* pendrive unplugged, param = handle */
 typedef struct {
     uint32_t magic;
     uint16_t version, size;
@@ -24,5 +26,11 @@ typedef struct {
     /* counters for diagnostics: [0] transfers, [1] NAK retries, [2] errors, [3] devices seen */
     const uint32_t *stats;
     const char *name;
+    /* 29.12.2026, pendrive (Bulk-Only + SCSI): appended, check size first.
+       count sectors of 512 bytes; 1 = done, 0 = error. */
+    int (*msd_read)(uint32_t handle, uint32_t lba, uint16_t count, void *buf);
+    int (*msd_write)(uint32_t handle, uint32_t lba, uint16_t count, const void *buf);
+    uint32_t (*msd_blocks)(uint32_t handle);
+    const char *(*msd_name)(uint32_t handle);
 } kernel_usb_service_t;
 #endif

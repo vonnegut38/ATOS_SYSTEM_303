@@ -27,10 +27,11 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 5. [Postęp prac](#postęp-prac)
 6. [Kompilacja](#kompilacja)
 7. [Obraz dysku i karta CF/SD](#obraz-dysku-i-karta-cfsd)
-8. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
-9. [Konfiguracja](#konfiguracja)
-10. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
-11. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
+8. [Pliki z peceta: pendrive i karty FAT32](#pliki-z-peceta-pendrive-i-karty-fat32)
+9. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
+10. [Konfiguracja](#konfiguracja)
+11. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
+12. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
 
 ---
 
@@ -96,8 +97,8 @@ Uwagi:
         ▼
    \SYSTEM\BOOT.SYS ──► \SYSTEM\KERNEL.SYS  (68000: KERNEL0.SYS, awaryjnie: KERNEL.BAK)
         ▼
-   jądro: procesy i wiadomości, pamięć ST/TT, FAT16 (zapis odporny na reset), sterowniki
-   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, dźwięk, USB), kompozytor okien
+   jądro: procesy i wiadomości, pamięć ST/TT, FAT12/16/32 z tablicą AHDI albo MBR (zapis odporny na reset), sterowniki
+   (\SYSTEM\DRV: ET4000, RADEON7K/9K, GF3, dźwięk, USB z pendrive'em), kompozytor okien
         ▼
    usługi INIT / GFX / GUI ──► DESKTOP.APP (pulpit, okna plików, dock) + aplikacje .APP
         ▼
@@ -340,6 +341,37 @@ Karta musi mieć **co najmniej 1 GB**. Dla **TF536 i Aramis** – karta **CF w t
 Po nagraniu sprawdź na komputerze: `python3 tools/fat_fsck.py /dev/rdiskN` (opcjonalnie).
 
 ---
+
+## Pliki z peceta: pendrive i karty FAT32
+
+Od 29.12.2026 ATOS czyta i zapisuje nośniki przygotowane na pececie:
+- **tablica partycji MBR** (partycje podstawowe i rozszerzone) obok tablicy Atari (AHDI),
+  a także nośnik bez tablicy partycji; tablica AHDI ma pierwszeństwo;
+- **FAT32** (obok FAT12/FAT16), także zapis; katalog główny jako łańcuch klastrów,
+  28-bitowe wpisy FAT, licznik wolnych klastrów z sektora FSInfo;
+- **pendrive przez NetUSBee** (`\SYSTEM\DRV\USB.SYS`, układ ISP1160 w porcie ROM):
+  pamięć masowa USB klasy Bulk-Only z poleceniami SCSI. Po podłączeniu jego partycje
+  dostają kolejne litery dysków (za C:, D:...), po wyjęciu znikają, a po ponownym
+  podłączeniu wracają pod tą samą literą.
+
+Jak przenieść pliki z peceta:
+1. Sformatuj pendrive albo kartę jako **FAT32 z tablicą MBR**. Nośniki większe niż 32 GB
+   przychodzą zwykle jako exFAT, a ATOS go nie czyta: trzeba je przeformatować na FAT32
+   (Windows robi to w oknie tylko do 32 GB; większe np. narzędziem `fat32format` albo
+   `mkfs.vfat` w Linuksie).
+2. Skopiuj pliki i podłącz pendrive do NetUSBee (albo włóż kartę do czytnika CF/SD na IDE).
+3. W ATOS pliki są widoczne pod następną literą dysku, np. `E:`.
+
+Ograniczenia: tylko **nazwy 8.3** (długie nazwy z Windows są pomijane, plik widać pod krótką
+nazwą typu `DLUGAN~1.TXT`, a ATOS zapisuje nazwy 8.3); exFAT i NTFS nie są obsługiwane;
+transfer przez NetUSBee jest odpytywany (bez przerwań), więc wolniejszy niż IDE.
+
+Testy: `ATOS-FAT32-TEST.command` (`tools/fat32_test.py`) tworzy obraz MBR + FAT32 z plikami
+także w klastrach powyżej 65535 i podpina go jako drugi dysk IDE na 030 i 060; jądro czyta
+pliki, zapisuje nowy plik i katalog, kasuje plik, a obraz po teście sprawdza własny czytnik
+FAT32 i `fsck.fat` – PASS. `ATOS-USB-DISK-TEST.command` (`tools/usb_disk_test.py`) robi to
+samo przez pendrive na NetUSBee w Hatari (emulator dostał urządzenie pamięci masowej:
+`--netusbee on --usb-disk <obraz>`) – PASS. Na prawdziwym NetUSBee nie było jeszcze testu.
 
 ## Uruchomienie
 

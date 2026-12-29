@@ -45,7 +45,7 @@ enum fat_file_state {FAT_FILE_NOT_FOUND,FAT_FILE_IO_FAILED,FAT_FILE_CORRUPT,FAT_
 /* The cursor contract, exactly as include/kernel_fat.h declares it. */
 typedef struct {
     uint32_t offset,size;
-    uint16_t cluster,start_cluster;
+    uint32_t cluster,start_cluster;
     uint8_t valid,reserved;
 } fat_cursor_t;
 
@@ -64,16 +64,16 @@ static uint8_t sector_buffer[512];
 uint32_t kfat_counts[4];
 static uint8_t fake_disk[(8u+CLUSTERS)*512u];
 
-static void copy_bytes(uint8_t *destination,const uint8_t *source,uint16_t count)
+static void copy_bytes(uint8_t *destination,const uint8_t *source,uint32_t count)
 {while(count--)*destination++=*source++;}
 
 static int kblock_read(uint32_t lba,uint16_t count,uint8_t *destination)
 {(void)count;memcpy(destination,fake_disk+(size_t)lba*512u,512u);return 1;}
 
-static int fat_is_eoc(uint16_t v){return v>=(fat_bits==12u?0x0ff8u:0xfff8u);}
-static int fat_is_bad(uint16_t v){return v==(fat_bits==12u?0x0ff7u:0xfff7u);}
+static int fat_is_eoc(uint32_t v){return v>=(fat_bits==12u?0x0ff8u:0xfff8u);}
+static int fat_is_bad(uint32_t v){return v==(fat_bits==12u?0x0ff7u:0xfff7u);}
 
-static int read_fat_entry(uint16_t cluster,uint16_t *next)
+static int read_fat_entry(uint32_t cluster,uint32_t *next)
 {
     uint32_t offset=(uint32_t)cluster*2u;
     ++kfat_counts[0];
@@ -83,7 +83,7 @@ static int read_fat_entry(uint16_t cluster,uint16_t *next)
 }
 
 /* Cluster c holds byte value c, so every read can be checked. */
-static enum fat_file_state resolve_path(const char *path,uint16_t *cluster,
+static enum fat_file_state resolve_path(const char *path,uint32_t *cluster,
                                         uint32_t *size,uint8_t *attributes)
 {
     (void)path;
