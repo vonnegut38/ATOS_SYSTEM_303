@@ -304,10 +304,18 @@ static void handle_mouse(uint32_t buttons,int32_t dx,int32_t dy)
 uint32_t kdbg_test_mouse[4];        /* x, y, buttons, seq */
 uint32_t kdbg_test_mouse_done;      /* ostatnio wykonany seq */
 uint32_t kdbg_console_dump_req;     /* host ustawia 1 -> zrzut tekstu konsoli */
+/* Stan sesji dla testow hosta: (enabled<<16)|(mask<<8)|current.  kdbg_sess_cmd:
+   host wpisuje 1..3 = przelacz na sesje (jak lista "Desk" na pasku; nowa sesja
+   dostaje pulpit jak po "Add Desk"), pump wykonuje i zeruje. */
+uint32_t kdbg_sess_state,kdbg_sess_cmd;
 void ksessions_pump(void)
 {
  uint32_t buttons;int32_t dx,dy;
+ kdbg_sess_state=((uint32_t)(enabled!=0)<<16)|(mask<<8)|current;
  if(!enabled)return;
+ if(kdbg_sess_cmd){uint32_t c=kdbg_sess_cmd;kdbg_sess_cmd=0u;
+  if(c>=1u&&c<=SESSION_COUNT){int fresh=!(mask&(1u<<(c-1u)));
+   if(ksessions_control(c,0)==0&&fresh)ksessions_autostart_desktop();}}
  {extern void kconsole_dump_text(void);
   if(kdbg_console_dump_req){kdbg_console_dump_req=0u;kconsole_dump_text();}
   /* Mailbox w JEDNYM slowie 32-bitowym (jedno polecenie debuggera = jedno

@@ -148,7 +148,8 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
   `spawn`/`wait` uruchamiają procesy potomne i czekają na nie.
 - **Sesje:** 3 niezależne sesje (konsole lub pulpity), każda z własnym właścicielem
   klawiatury i fokusem; przełączanie klawiszami **Shift+Alt+F10** albo z menu. Sesje działają
-  na Shifterze i ET4000/VOFA; na kartach PCI nie są jeszcze włączone (`kernel_main.c`).
+  na Shifterze, ET4000/VOFA i kartach PCI (Radeon/GeForce). Nowa sesja z listy „Desk” na pasku
+  („Add Desk”) dostaje własny pulpit.
 - **Ochrona i limity:** każdy proces ma limit pamięci (1 MB ST-RAM i do 16 MB TT-RAM),
   strażników stosu i sterty sprawdzanych przy każdym przełączeniu, opcjonalny watchdog
   czasu oraz własne uchwyty plików. Błąd procesu (bus error, address error, dzielenie przez
@@ -173,7 +174,10 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
    usypianie procesu na czas operacji.
 4. **Limity tablic:** 12 procesów, 8 usług i 8 wiadomości w skrzynce to wartości stałe. Większa
    liczba wymaga dynamicznych tablic w pamięci jądra (TT-RAM).
-5. **Sesje na kartach PCI:** włączyć przełączanie sesji także dla sterowników Radeon/GeForce.
+5. ~~**Sesje na kartach PCI**~~ – **sprawdzone 29.12.2026:** działały już wcześniej (warunek w
+   `kernel_main.c` obejmuje każdą kartę, także Radeon). Test `ATOS-SESSIONS-TEST.command`
+   (`tools/sessions_pci_test.py`) na 060 + Radeon 9000 i 030 + ET4000 tworzy sesję 2
+   („Add Desk”) i przełącza Shift+Alt+F10 tam i z powrotem.
 6. **Priorytety:** są tylko dwie wagi (sesja na ekranie i w tle). Przydałyby się priorytety
    procesów, np. wyższy dla odtwarzacza muzyki niż dla rozpakowywania archiwum.
 7. **Testy na sprzęcie:** wszystko powyżej jest sprawdzone w Hatari (testy `procstress`,

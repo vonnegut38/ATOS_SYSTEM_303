@@ -148,8 +148,9 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
   it. The desktop and the applications draw into their own compositor windows through the GUI
   service. `spawn`/`wait` start child processes and wait for them.
 - **Sessions:** 3 independent sessions (consoles or desktops), each with its own keyboard owner
-  and focus; switch with **Shift+Alt+F10** or from the menu. Sessions work on the Shifter and on
-  ET4000/VOFA; they are not enabled on PCI cards yet (`kernel_main.c`).
+  and focus; switch with **Shift+Alt+F10** or from the menu. Sessions work on the Shifter, on
+  ET4000/VOFA and on PCI cards (Radeon/GeForce). A new session from the "Desk" list in the bar
+  ("Add Desk") gets its own desktop.
 - **Protection and limits:** every process has a memory quota (1 MB ST-RAM and up to 16 MB
   TT-RAM), stack and heap guards checked at every switch, an optional time watchdog and its own
   file handles. A fault in a process (bus error, address error, division by zero...) ends only
@@ -174,7 +175,10 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
    operation runs.
 4. **Table limits:** 12 processes, 8 services and 8 mailbox messages are fixed sizes. More would
    need dynamic tables in kernel memory (TT-RAM).
-5. **Sessions on PCI cards:** enable session switching for the Radeon/GeForce drivers as well.
+5. ~~**Sessions on PCI cards**~~ – **checked 2026-12-29:** they already worked (the condition in
+   `kernel_main.c` covers every card, Radeon included). The test `ATOS-SESSIONS-TEST.command`
+   (`tools/sessions_pci_test.py`) on 060 + Radeon 9000 and 030 + ET4000 creates session 2
+   ("Add Desk") and switches back and forth with Shift+Alt+F10.
 6. **Priorities:** there are only two weights (session on screen and in the background). Process
    priorities would help, e.g. a higher one for a music player than for unpacking an archive.
 7. **Tests on real hardware:** everything above is tested in Hatari (`procstress`, `ctxswitch`,
