@@ -16,7 +16,7 @@ def word(sym, name):
 def run(tag, sym):
     log("  miejsca na procesy: %d (tablica @%08x)" % (word(sym, "kdbg_proc_slots"), word(sym, "kdbg_proc_table")))
     log("  start: rel_clear=%d desk_ok=%d" % (word(sym, "kdbg_rel_clear"), word(sym, "kdbg_desk_rejok")))
-    atosctl.send(["hatari-debug w $%x 00 00 00 %02x" % (sym["kdbg_test_spawn"], int(os.environ.get("MANYHOOK", "3"))), "sleep 3"])  # MANY: 24 procesy (4: 6)
+    atosctl.send(["hatari-debug w $%x 0 0 0 %d" % (sym["kdbg_test_spawn"], int(os.environ.get("MANYHOOK", "3"))), "sleep 3"])  # MANY: 24 procesy (4: 6)
     atosctl.send(atosctl.click(sym, 430, 573) + ["sleep 4"])        # dock: Task Manager
     log("  dock: uruchomienia=%d wynik=%d" % (word(sym, "kdbg_dock_launch"),
         int.from_bytes(atosctl.read_mem(sym, "kdbg_dock_rc", 4), "big", signed=True)))

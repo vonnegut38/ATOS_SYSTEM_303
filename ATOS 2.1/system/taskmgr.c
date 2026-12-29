@@ -120,6 +120,7 @@ static const char *state_name(uint8_t s)
     case 0u:return "FREE";case 1u:return "READY";case 2u:return "RUN";
     case 3u:return "SLEEP";case 4u:return "WAIT";case 5u:return "ZOMBIE";
     case 6u:return "INPUT";case 7u:return "SUSP";case 8u:return "MSG";
+    case 9u:return "IO";
     default:return "?";
     }
 }

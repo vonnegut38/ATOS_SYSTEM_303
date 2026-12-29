@@ -607,6 +607,8 @@ kernel_trap0:
     beq kernel_switch_user_context
     cmpi.l #11,(%sp)
     beq kernel_sleep_user_context
+    cmpi.l #3,(%sp)
+    beq kernel_read_user_context
     cmpi.l #33,(%sp)
     beq kernel_waitpid_user_context
     cmpi.l #35,(%sp)
@@ -679,6 +681,23 @@ kernel_user_output_recover:
     move.w #1,(%a0)
     movea.l #kernel_dispatch_output,%a0
     move.w #1,(%a0)
+    bra kernel_user_pause_recover
+
+/* 29.12.2026: READ (3) wiekszy niz USER_IO_CHUNK parkuje proces (stan IO), a
+   petla jadra czyta plik porcjami (kernel_user_io_pump).  0 = zwykla sciezka. */
+kernel_read_user_context:
+    lea 60(%sp),%a0
+    lea 62(%sp),%a1
+    move.l %a0,-(%sp)
+    move.l %a1,-(%sp)
+    move.l %usp,%a0
+    move.l %a0,-(%sp)
+    lea 12(%sp),%a0
+    move.l %a0,-(%sp)
+    jsr kernel_user_read_context
+    lea 16(%sp),%sp
+    tst.l %d0
+    beq kernel_trap0_regular
     bra kernel_user_pause_recover
 
 kernel_sleep_user_context:

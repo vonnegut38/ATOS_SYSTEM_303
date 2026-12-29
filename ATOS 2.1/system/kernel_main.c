@@ -953,6 +953,8 @@ void kernel_main(const boot_handoff_t *h)
                 }
             }
             kernel_notify_pending(&runtime_handoff,shell);
+            /* 29.12.2026: jedna porcja odczytu dla procesu w stanie IO (punkt 3). */
+            {extern void kernel_user_io_pump(void);kernel_user_io_pump();}
             kernel_dispatch_ready_user();
             {
                 int output=kernel_dispatch_output_user();

@@ -190,10 +190,15 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
    **Left (2b, plan G1.3–G1.5):** more than two programs – several persona instances (today about
    200 globals in `tos_prg.c`, `tos_vdi.c`, `tos_gdos.c`, `tos_audio.c` describe one program),
    each with its own window, keyboard and page 0; the persona on the 040/060.
-3. **Non-preemptible kernel:** only user processes are preempted. Kernel code, including disk reads
-   and writes, runs to completion, so long disk operations hold up the other processes. This needs
-   interrupt-driven IDE/ACSI drivers with a queue, and putting the process to sleep while the
-   operation runs.
+3. **Non-preemptible kernel** – **partly done 2026-12-29 (3a):** a large file read (a READ call
+   over 16 KB) no longer blocks the system. The process enters the `IO` state (shown in the Task
+   Manager) and the kernel reads for it in 16 KB chunks between the time slices of other
+   processes; after the last chunk the process returns with the result. Test
+   `ATOS-IO-TEST.command` (`tools/io_test.py`, `PRIOTEST IO`/`IOB`) reads 1 MB while a second
+   process measures its longest stall: on 060 + Radeon it drops from 574 ms to 53 ms, on
+   030 + ET4000 from 5.9 s to 0.6 s. The cost: the read itself takes about 1.6 times longer.
+   **Left (3b):** writes (SAVE), copying and directory operations are still synchronous; the
+   IDE/ACSI drivers still use PIO without interrupts or a queue.
 4. ~~**Table limits**~~ – **done 2026-12-29:** the process table is allocated at boot in TT/ALT-RAM
    (32 slots, 12 without TT-RAM), there are 16 services and the mailbox holds 16 messages; the
    Task Manager lists processes from all slots. Test `ATOS-TABLES-TEST.command`

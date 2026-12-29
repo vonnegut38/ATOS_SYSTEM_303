@@ -149,6 +149,8 @@ static uint8_t user_process_slots;
 #define USER_PROCESS_INPUT 6u
 #define USER_PROCESS_SUSPENDED 7u
 #define USER_PROCESS_MESSAGE 8u
+#define USER_PROCESS_IO 9u          /* 29.12.2026: czeka na odczyt pliku porcjami (READ) */
+#define USER_IO_CHUNK 16384u        /* odczyt wiekszy niz to idzie porcjami przez petle jadra */
 #define USER_STACK_GUARD_BYTES 4u
 #define USER_STACK_GUARD 0x5354414bu
 #define USER_STACK_UNUSED 0xa5u
@@ -190,6 +192,9 @@ typedef struct {
     uint8_t state,terminal,registers_valid;
     uint8_t quantum_left;              /* ticks left in the current slice */
     uint8_t prio;                      /* 0 NORMAL, 1 HIGH, 2 LOW (ATOS_CALL_PRIORITY) */
+    uint8_t io_fd;                     /* USER_PROCESS_IO: uchwyt, bufor, ile zostalo, ile juz */
+    uint8_t *io_buf;
+    uint32_t io_left,io_done;
     user_file_t files[USER_FILE_HANDLES];
     user_memory_t memory[USER_MEMORY_BLOCKS];
     char working_directory[64];
@@ -1822,6 +1827,57 @@ uint32_t kernel_user_preempt_context(uint32_t *registers,uint32_t usp,uint32_t *
 
 uint32_t kernel_user_switch_after_exit(uint32_t *registers,uint32_t *pc,uint16_t *sr)
 {return user_switch_frame(registers,0,pc,sr,0,0);}
+
+/* 29.12.2026 (wielozadaniowosc, punkt 3): duzy READ nie blokuje systemu.
+ * Odczyt wiekszy niz USER_IO_CHUNK parkuje proces w stanie USER_PROCESS_IO;
+ * petla jadra (kernel_user_io_pump) czyta plik porcjami po USER_IO_CHUNK miedzy
+ * przydzialami czasu dla innych procesow, a po ostatniej porcji wpisuje wynik
+ * do d0 procesu i zmienia stan na READY.  Sterowniki IDE (PIO) i ACSI zostaja
+ * synchroniczne - dzielenie na porcje daje ten sam efekt: zadna operacja
+ * dyskowa nie trzyma procesora dluzej niz jedna porcja.  0 = zwykla sciezka
+ * (maly odczyt albo bledne argumenty - zwykly kod zglosi blad), -1 = zaparkowany. */
+uint32_t kdbg_io_parked,kdbg_io_chunks,kdbg_io_done;
+uint32_t kdbg_io_disable;   /* test: 1 = stara sciezka (caly odczyt naraz), do porownania */
+uint32_t kernel_user_read_context(uint32_t *registers,uint32_t usp,uint32_t *pc,uint16_t *sr)
+{
+    uint8_t i;uint32_t fd,count;uint8_t *buf;int32_t now;
+    if(!registers||!pc||!sr||!user_active)return 0;
+    fd=registers[1];count=registers[2];buf=(uint8_t *)(uintptr_t)registers[8];
+    if(kdbg_io_disable||count<=USER_IO_CHUNK||fd>=USER_FILE_HANDLES||!user_files[fd].open||
+       !user_write_range(buf,count))return 0;
+    if(!user_heaps_valid_current()||!user_stack_valid(current_process,usp))return 0;
+    now=kernel_user_yield();if(now<0)return 0;
+    for(i=0;i<15u;++i)current_process->saved_registers[i]=registers[i];
+    current_process->saved_usp=usp;current_process->saved_pc=*pc;current_process->saved_sr=*sr;
+    current_process->registers_valid=1u;
+    current_process->io_fd=(uint8_t)fd;current_process->io_buf=buf;
+    current_process->io_left=count;current_process->io_done=0u;
+    current_process->saved_registers[0]=0u;
+    current_process->state=USER_PROCESS_IO;
+    ++kdbg_io_parked;
+    return (uint32_t)-1;
+}
+/* Jedna porcja dla jednego czekajacego procesu (po kolei), wolana z petli jadra. */
+void kernel_user_io_pump(void)
+{
+    static uint8_t next;uint8_t k;
+    for(k=0;k<USER_PROCESS_SLOTS;++k){
+        user_process_t *p=&process_table[(uint8_t)((next+k)%USER_PROCESS_SLOTS)];
+        user_file_t *f;uint32_t chunk,got=0u;int err;
+        if(p->state!=USER_PROCESS_IO)continue;
+        next=(uint8_t)((next+k+1u)%USER_PROCESS_SLOTS);
+        f=&p->files[p->io_fd];
+        chunk=p->io_left<USER_IO_CHUNK?p->io_left:USER_IO_CHUNK;
+        err=!f->open||kfat_read_cursor(f->path,f->offset,p->io_buf+p->io_done,chunk,&got,&f->cursor)!=FAT_FILE_FOUND;
+        ++kdbg_io_chunks;
+        if(!err){f->offset+=got;p->io_done+=got;p->io_left-=got;}
+        if(err||got<chunk||!p->io_left){
+            p->saved_registers[0]=(err&&!p->io_done)?(uint32_t)-0x222:p->io_done;
+            p->io_left=0u;p->state=USER_PROCESS_READY;++kdbg_io_done;
+        }
+        return;
+    }
+}
 
 uint32_t kernel_user_sleep_context(uint32_t *registers,uint32_t usp,uint32_t *pc,
                                    uint16_t *sr,uint32_t ticks)

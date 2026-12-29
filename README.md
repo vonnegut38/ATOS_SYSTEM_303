@@ -189,10 +189,15 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
    **Zostaje (2b, plan G1.3–G1.5):** więcej niż dwa programy – kilka instancji persony
    (dziś ok. 200 zmiennych globalnych w `tos_prg.c`, `tos_vdi.c`, `tos_gdos.c`, `tos_audio.c`
    opisuje jeden program), każda z własnym oknem, klawiaturą i stroną 0; persona na 040/060.
-3. **Jądro bez wywłaszczania:** wywłaszczane są tylko procesy użytkownika. Kod jądra, w tym
-   odczyt i zapis dysku, wykonuje się do końca, więc długie operacje dyskowe przytrzymują
-   pozostałe procesy. Potrzebne są sterowniki IDE/ACSI z przerwaniem i kolejką oraz
-   usypianie procesu na czas operacji.
+3. **Jądro bez wywłaszczania** – **częściowo zrobione 29.12.2026 (3a):** duży odczyt pliku
+   (wywołanie READ powyżej 16 KB) nie blokuje już systemu. Proces przechodzi w stan `IO`
+   (widoczny w Task Managerze), a jądro czyta za niego porcjami po 16 KB między przydziałami
+   czasu innych procesów; po ostatniej porcji proces wraca z wynikiem. Test
+   `ATOS-IO-TEST.command` (`tools/io_test.py`, `PRIOTEST IO`/`IOB`) czyta 1 MB, a drugi proces
+   mierzy najdłuższą przerwę w swoim działaniu: na 060 + Radeon spada ona z 574 ms do 53 ms,
+   na 030 + ET4000 z 5,9 s do 0,6 s. Cena: sam odczyt trwa ok. 1,6 raza dłużej.
+   **Zostaje (3b):** zapis (SAVE), kopiowanie i operacje katalogowe są nadal synchroniczne;
+   sterowniki IDE/ACSI dalej pracują w trybie PIO bez przerwań i kolejki.
 4. ~~**Limity tablic**~~ – **zrobione 29.12.2026:** tablica procesów jest przydzielana przy starcie
    w TT/ALT-RAM (32 miejsca, bez TT-RAM 12), usług jest 16, skrzynka mieści 16 wiadomości; Task
    Manager pokazuje procesy ze wszystkich miejsc. Test `ATOS-TABLES-TEST.command`

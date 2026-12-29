@@ -48,6 +48,45 @@ static int many(unsigned cap,char only)
     return 0;
 }
 
+/* Tryb IO (punkt 3): proces G liczy najdluzsza przerwe, w ktorej nie dostal
+   procesora (hires, 12288/s), a rodzic czyta jednym READ 1 MB pliku.  Wynik
+   C:\\IO.TXT: "READ <bajty> TIME <hires> GAPMAX <hires>". */
+#define IO_BYTES (1024u*1024u)
+static int gap_child(void)
+{
+    uint32_t last,now,max=0;int32_t t0,parent;volatile uint32_t spin;unsigned k;
+    parent=lookup("PRIOTEST");
+    t0=ticks();last=hires();
+    while(ticks()-t0<300){
+        for(k=0;k<50u;++k)spin=k;
+        now=hires();if(now-last>max)max=now-last;last=now;
+    }
+    (void)spin;
+    if(parent>0)(void)send((uint32_t)parent,MAGIC,'G',max,0);
+    return 0;
+}
+static int io_test(int base)
+{
+    uint8_t *buf;int32_t fd,r;uint32_t t0,t1,gap=0;gui_message_t m;
+    if(gui_call(SYS_SERVICE_ADD,0,0,(void *)"PRIOTEST",0)<0){put("NO SERVICE");goto save;}
+    zero(&job,sizeof job);
+    copytext(job.path,"\\SYSTEM\\APP\\PRIOTEST.APP",sizeof job.path);
+    job.args[0]='G';
+    (void)gui_call(SYS_SPAWN_ASYNC,0,0,&job,0);
+    gui_call(11,50,0,0,0);                                /* 1 s: G sie rozpedza */
+    buf=(uint8_t *)(uintptr_t)gui_call(16,IO_BYTES,1,0,0);  /* ALLOC, TT */
+    fd=gui_call(2,0,0,(void *)"\\SYSTEM\\TOSDISK.IMG",0);
+    if(!buf||fd<0){put("NO BUF/FILE");goto save;}
+    t0=hires();r=gui_call(3,(uint32_t)fd,IO_BYTES,buf,0);t1=hires();
+    (void)gui_call(4,(uint32_t)fd,0,0,0);
+    while(receive(&m,1)==0){if(m.v[0]==MAGIC&&m.v[1]=='G'){gap=m.v[2];break;}}
+    put("READ ");putnum((uint32_t)r);put(" TIME ");putnum(t1-t0);put(" GAPMAX ");putnum(gap);
+save:
+    put("\r\n");
+    (void)gui_call(SYS_SAVE,outlen,0,(void *)(base?"\\IOB.TXT":"\\IO.TXT"),out);
+    return 0;
+}
+
 static int child(char tag)
 {
     volatile uint32_t spin;uint32_t count=0;int32_t t0,parent;unsigned k;
@@ -73,6 +112,8 @@ int app_main(void)
     (void)gui_call(SYS_ARGS,sizeof args,0,args,0);
     copytext(g_args,args,sizeof g_args);
     if(args[0]=='S'){int32_t t0=ticks();while(ticks()-t0<400)gui_call(11,25,0,0,0);return 0;}
+    if(args[0]=='G')return gap_child();
+    if(args[0]=='I'&&args[1]=='O')return io_test(args[2]=='B');
     if(args[0]=='M'&&args[1]=='A')return many(args[4]>='1'&&args[4]<='9'?(unsigned)(args[4]-'0'):24u,args[4]?args[5]:0);
     if(args[0]=='H'||args[0]=='N'||args[0]=='L')return child(args[0]);
     if(gui_call(SYS_SERVICE_ADD,0,0,(void *)"PRIOTEST",0)<0){put("NO SERVICE");goto save;}
