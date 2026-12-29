@@ -2196,3 +2196,12 @@ build/system/PRIOTEST.APP: build/system/gui_app_runtime.o build/system/priotest.
 	$(OBJCOPY) -O binary build/system/priotest.elf $@
 	python3 tools/patch_boot_checksum.py $@
 all: build/system/PRIOTEST.APP
+
+# ---- 29.12.2026: TOSCOUNT.TOS - test wielu programow TOS naraz ----
+build/system/toscount.o: system/toscount.c
+	@mkdir -p $(@D)
+	$(CC) -m68000 -Os -ffreestanding -fomit-frame-pointer -Wall -Wextra -Werror -std=gnu11 -c $< -o $@
+build/system/TOSCOUNT.TOS: build/system/toscount.o build/system/tos_start.o linker/tos-prg.ld tools/mk_tosprg.py
+	$(CC) -m68000 -nostdlib -nostartfiles -Wl,-T,linker/tos-prg.ld -Wl,--gc-sections -Wl,--emit-relocs -o build/system/toscount.elf build/system/tos_start.o build/system/toscount.o -lgcc
+	python3 tools/mk_tosprg.py build/system/toscount.elf $@
+all: build/system/TOSCOUNT.TOS

@@ -61,7 +61,9 @@ FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
 FRESH_DRV = ["ASND.SYS", "USB.SYS",          # \SYSTEM\DRV: loaded only when the device is found
              # PCI video on the Aramis cards: R100-RV200, RV250/RV280, NV20-NV28 (+ the older RADEON.SYS)
              "RADEON7K.SYS", "RADEON9K.SYS", "GF3.SYS", "RADEON.SYS"]
-FRESH_TOS = {"HWTEST": ["HWTEST.TOS"]}
+FRESH_TOS = {"HWTEST": ["HWTEST.TOS"],
+             # test wielu programow TOS naraz: dwie kopie w osobnych folderach
+             "COUNT1": ["TOSCOUNT.TOS"], "COUNT2": ["TOSCOUNT.TOS"]}
 
 # --- clean desktop configuration ---------------------------------------------
 LAUNCH_CFG = """; ATOS desktop launcher - one entry per line: LABEL=path
@@ -242,6 +244,8 @@ def main():
         (S / "TOS" / d).mkdir(parents=True, exist_ok=True)
         for f in files:
             shutil.copy(bs / f, S / "TOS" / d / f)
+        if d.startswith("COUNT"):
+            (S / "TOS" / d / "TOS.CFG").write_bytes(b"WRITE=1\r\n")
     # clean configuration
     menu = HERE.parent / "config" / "system" / "MENU.CFG"
     shutil.copy(menu, sysd / "MENU.CFG")

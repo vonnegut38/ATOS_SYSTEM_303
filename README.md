@@ -45,6 +45,7 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 | ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – gra w oknie, 256 kolorów | ![Pulpit na 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Pulpit na Aramis 060 + PCI Radeon 9000 |
 | ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS z PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS z obsługą PCI na Aramis 060 (start → ATOSBOOT → ATOS) |
 | ![Task Manager z priorytetami (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager z priorytetami (HIGH/NORM/LOW) – test PRIOTEST na 68060 | ![Task Manager](docs/zrzuty/14_taskmgr_32_procesy.png)<br>Task Manager: 29 procesów (12 wierszy + „+17 MORE”), 32 miejsca |
+| ![Dwa programy TOS naraz](docs/zrzuty/15_dwa_programy_tos.png)<br>Dwa programy TOS naraz: świat EmuTOS i persona TOS, każdy w swoim oknie (68030) | |
 
 Zrzuty pochodzą z emulatora Hatari z modelem naszego sprzętu (test `tools/release_test.py`).
 
@@ -176,10 +177,18 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
    bloku pamięci staje się identyfikatorem przestrzeni adresowej, a flagi
    READ/WRITE/EXEC przechodzą na uprawnienia stron PMMU 68030 i MMU 68040/68060. Na 040/060
    trzeba też obsłużyć ramki wyjątków formatu 7 (dziś start bez MMU).
-2. **Kilka programów TOS naraz:** plan G1 (`PLAN-G1-MULTITASKING.md`). Zrobione:
-   `tos_state_save/restore` i stany dla 4 programów (`TOS_MAX_PROCS`, `system/tos_prg.c`).
-   Do zrobienia: program TOS jako pełny proces planisty (G1.3), osobne okno dla każdego
-   programu (G1.4), fokus i wejście dla każdego okna (G1.5).
+2. **Kilka programów TOS naraz** – **częściowo zrobione 29.12.2026 (2a):** świat TOS (EmuTOS
+   w oknie) uruchamia jeden program naraz. Gdy jest zajęty, drugi program TOS idzie teraz do
+   **persony TOS** (`tos_prg.c`) i działa we własnym oknie obok – dwa programy TOS naraz
+   (dotąd drugi dostawał odmowę). Persona działa na 68000–68030; na 040/060 drugi program
+   nadal czeka. Przy okazji naprawione w personie: ścieżki względne liczone od bieżącego
+   katalogu (start = folder programu), Fcreate/Fdelete/Dcreate/Ddelete/Frename (zawsze
+   zgłaszały błąd) i zapis powiększający plik. Test `ATOS-TOS-MULTI-TEST.command`
+   (`tools/tos_multi_test.py`, program `TOSCOUNT.TOS` w `\TOS\COUNT1` i `\TOS\COUNT2`):
+   na 030 dwa okna liczą równocześnie przez 20 s i oba zapisują wynik.
+   **Zostaje (2b, plan G1.3–G1.5):** więcej niż dwa programy – kilka instancji persony
+   (dziś ok. 200 zmiennych globalnych w `tos_prg.c`, `tos_vdi.c`, `tos_gdos.c`, `tos_audio.c`
+   opisuje jeden program), każda z własnym oknem, klawiaturą i stroną 0; persona na 040/060.
 3. **Jądro bez wywłaszczania:** wywłaszczane są tylko procesy użytkownika. Kod jądra, w tym
    odczyt i zapis dysku, wykonuje się do końca, więc długie operacje dyskowe przytrzymują
    pozostałe procesy. Potrzebne są sterowniki IDE/ACSI z przerwaniem i kolejką oraz

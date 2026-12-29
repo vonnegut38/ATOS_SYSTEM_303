@@ -1173,6 +1173,23 @@ static int tos_dir_count,tos_dir_index;
    attribute filter of the active Fsfirst search. */
 static char tos_cur_path[96]="\\";
 static uint16_t tos_dir_attr=0xffffu;
+/* 29.12.2026: GEMDOS sciezka wzgledna ("CNTA.TXT", "DANE\\X.DAT") liczy sie od
+   biezacego katalogu (Dsetpath), jak w TOS.  Wczesniej szla do warstwy FAT
+   bez zmian, wiec plik programu z podfolderu ladowal w katalogu glownym albo
+   wcale.  "C:" (dysk startowy) jest zdejmowane; inne litery zostaja. */
+char kdbg_tos_create_path[64];int32_t kdbg_tos_create_rc;uint32_t kdbg_tos_create_n;
+static const char *tos_resolve(const char *in,char out[96])
+{
+    unsigned n=0,k=0;
+    if(!in)return in;
+    if((in[0]=='C'||in[0]=='c')&&in[1]==':')in+=2;
+    if(in[0]=='\\'||(in[0]&&in[1]==':'))return in;
+    while(tos_cur_path[k]&&n<94u)out[n++]=tos_cur_path[k++];
+    if(!n||out[n-1u]!='\\')out[n++]='\\';
+    for(k=0;in[k]&&n<95u;++k)out[n++]=in[k];
+    out[n]=0;
+    return out;
+}
 static int tos_attr_ok(uint8_t a)
 {
     if(a&0x08u)return 0;                              /* volume label: never listed */
@@ -1437,6 +1454,26 @@ static int32_t tos_fwrite(uint16_t handle,uint32_t count,const void *buf)
     uint32_t written=0u;
     if(handle>=TOS_MAX_HANDLES||!tos_files[handle].used)return -37;
     if(count==0u)return 0;
+    /* 29.12.2026: zapis poza koniec pliku.  kfat_write_path_at() pisze tylko
+       wewnatrz istniejacego pliku, wiec nowy plik (Fcreate) dostawal 0 bajtow.
+       Plik rosnie przez kfat_save_path(): stara tresc + nowe dane w pamieci,
+       zapis calosci (bezpieczny przy resecie). */
+    if(tos_files[handle].pos+count>tos_files[handle].size){
+        uint32_t newsize=tos_files[handle].pos+count,got=0u,k;
+        uint8_t *nb=(uint8_t *)kmem_alloc(newsize,4u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
+        int ok;
+        if(!nb)return -39;
+        for(k=0;k<newsize;++k)nb[k]=0;
+        if(tos_files[handle].size&&
+           kfat_load_path(tos_files[handle].path,nb,tos_files[handle].size,&got)!=FAT_FILE_FOUND){
+            kmem_free(nb,KMEM_OWNER_KERNEL);return -37;}
+        for(k=0;k<count;++k)nb[tos_files[handle].pos+k]=((const uint8_t *)buf)[k];
+        ok=kfat_save_path(tos_files[handle].path,nb,newsize)==0;
+        kmem_free(nb,KMEM_OWNER_KERNEL);
+        if(!ok)return -37;
+        tos_files[handle].pos=newsize;tos_files[handle].size=newsize;
+        return (int32_t)count;
+    }
     if(kfat_write_path_at(tos_files[handle].path,tos_files[handle].pos,buf,count,&written)!=FAT_FILE_FOUND)return -37;
     tos_files[handle].pos+=written;
     if(tos_files[handle].pos>tos_files[handle].size)tos_files[handle].size=tos_files[handle].pos;
@@ -1728,7 +1765,9 @@ static int32_t tos_gemdos_impl(uint32_t fn,uint32_t *frame,uint32_t usp)
         uint32_t dp=((uint32_t)a[0]<<16)|a[1];
         const char *src=(const char *)(uintptr_t)dp;
         uint32_t sz=0;uint8_t at=0;unsigned n=0;
+        char full[96];
         if(!src)return -1;
+        src=tos_resolve(src,full);   /* "..\\X" nie jest obslugiwane: tylko "X" i "\\X" */
         /* The directory must exist; the FAT layer reports directories with the
            0x10 attribute bit. */
         if(kfat_stat_path(src,&sz,&at)!=FAT_FILE_FOUND)return -1;
@@ -1737,32 +1776,42 @@ static int32_t tos_gemdos_impl(uint32_t fn,uint32_t *frame,uint32_t usp)
         tos_cur_path[n]=0;
         return 0;
     }
-    case 0x39u: {uint32_t p=((uint32_t)a[0]<<16)|a[1];                   /* Dcreate */
+    /* 29.12.2026: kfat_create_dir/kfat_delete_path/kfat_create_path to nowe API
+       zwracajace 0 przy sukcesie; persona porownywala wynik z FAT_FILE_FOUND (3),
+       wiec Dcreate, Ddelete, Fcreate i Fdelete zawsze zglaszaly blad. */
+    case 0x39u: {uint32_t p=((uint32_t)a[0]<<16)|a[1];char full[96];     /* Dcreate */
         if(!p)return -33;
-        return kfat_create_dir((const char *)(uintptr_t)p)==FAT_FILE_FOUND?0:-33;}
-    case 0x3au: {uint32_t p=((uint32_t)a[0]<<16)|a[1];                   /* Ddelete */
+        return kfat_create_dir(tos_resolve((const char *)(uintptr_t)p,full))==0?0:-36;}
+    case 0x3au: {uint32_t p=((uint32_t)a[0]<<16)|a[1];char full[96];     /* Ddelete */
         if(!p)return -33;
-        return kfat_delete_path((const char *)(uintptr_t)p)==FAT_FILE_FOUND?0:-33;} 
+        return kfat_delete_path(tos_resolve((const char *)(uintptr_t)p,full))==0?0:-36;} 
     case 0x1au: {uint32_t p=((uint32_t)a[0]<<16)|a[1];if(p)tos_dta=(uint8_t *)(uintptr_t)p;return 0;} /* Fsetdta */
     case 0x2fu: return (int32_t)(uintptr_t)(tos_dta?tos_dta:tos_dta_default);  /* Fgetdta */
-    case 0x3cu: {uint32_t p=((uint32_t)a[0]<<16)|a[1];                    /* Fcreate */
+    case 0x3cu: {uint32_t p=((uint32_t)a[0]<<16)|a[1];char full[96];const char *f;  /* Fcreate */
         if(!p)return -33;
-        if(kfat_create_path((const char *)(uintptr_t)p)!=FAT_FILE_FOUND)return -33;
-        return tos_fopen((const char *)(uintptr_t)p,0u);}
-    case 0x3du: {uint32_t p=((uint32_t)a[0]<<16)|a[1];return tos_fopen((const char *)(uintptr_t)p,rd16((const uint8_t *)a+4u));} /* Fopen */
+        f=tos_resolve((const char *)(uintptr_t)p,full);
+        {unsigned z;for(z=0;z<63u&&f[z];++z)kdbg_tos_create_path[z]=f[z];kdbg_tos_create_path[z]=0;}
+        ++kdbg_tos_create_n;
+        /* GEMDOS Fcreate obcina istniejacy plik: usun i utworz od nowa. */
+        if(kfat_create_path(f)!=0&&(kfat_delete_path(f)!=0||kfat_create_path(f)!=0)){kdbg_tos_create_rc=-36;return -36;}
+        kdbg_tos_create_rc=tos_fopen(f,0u);return kdbg_tos_create_rc;}
+    case 0x3du: {uint32_t p=((uint32_t)a[0]<<16)|a[1];char full[96];                  /* Fopen */
+        if(!p)return -33;
+        return tos_fopen(tos_resolve((const char *)(uintptr_t)p,full),rd16((const uint8_t *)a+4u));}
     case 0x3eu: return tos_fclose(rd16((const uint8_t *)a));             /* Fclose */
     case 0x3fu: return tos_fread(rd16((const uint8_t *)a),rd32((const uint8_t *)a+2u),(void *)(uintptr_t)rd32((const uint8_t *)a+6u)); /* Fread */
     case 0x40u: return tos_fwrite(rd16((const uint8_t *)a),rd32((const uint8_t *)a+2u),(const void *)(uintptr_t)rd32((const uint8_t *)a+6u)); /* Fwrite */
-    case 0x41u: {uint32_t p=((uint32_t)a[0]<<16)|a[1];                    /* Fdelete */
+    case 0x41u: {uint32_t p=((uint32_t)a[0]<<16)|a[1];char full[96];      /* Fdelete */
         if(!p)return -33;
-        return kfat_delete_path((const char *)(uintptr_t)p)==FAT_FILE_FOUND?0:-33;}
+        return kfat_delete_path(tos_resolve((const char *)(uintptr_t)p,full))==0?0:-33;}
     case 0x42u: return tos_fseek((int32_t)rd32((const uint8_t *)a),rd16((const uint8_t *)a+4u),rd16((const uint8_t *)a+6u)); /* Fseek */
     case 0x43u: {uint32_t p=((uint32_t)a[0]<<16)|a[1];                   /* Fattrib */
         uint8_t old=0;
         if(!p)return -33;
+        {char full[96];p=(uint32_t)(uintptr_t)tos_resolve((const char *)(uintptr_t)p,full);
         if(kfat_attrib_path((const char *)(uintptr_t)p,rd16((const uint8_t *)a+4u),
                             (uint8_t)rd16((const uint8_t *)a+6u),&old)!=FAT_FILE_FOUND)return -33;
-        return (int32_t)old;}
+        return (int32_t)old;}}
     case 0x14u: { /* Existing ATOS Getcookie extension (not a TOS GEMDOS API). */
         uint32_t tag=rd32((const uint8_t *)a),out=rd32((const uint8_t *)a+4u);
         unsigned e;
@@ -1836,7 +1885,8 @@ static int32_t tos_gemdos_impl(uint32_t fn,uint32_t *frame,uint32_t usp)
     case 0x56u: {uint32_t f=rd32((const uint8_t *)a+2u);               /* Frename: reserved WORD first */
         uint32_t t=rd32((const uint8_t *)a+6u);
         if(!f||!t)return -33;
-        return kfat_rename_path((const char *)(uintptr_t)f,(const char *)(uintptr_t)t)==FAT_FILE_FOUND?0:-33;}
+        {char ff[96],tt[96];   /* kfat_move_path: 0 = sukces */
+         return kfat_rename_path(tos_resolve((const char *)(uintptr_t)f,ff),tos_resolve((const char *)(uintptr_t)t,tt))==0?0:-33;}}
     default: tos_note_unsupported_at(1u,fn,-32,(const int16_t *)a,4);
              return -32;                                                /* EINVFN: unsupported */
     }
@@ -2127,7 +2177,7 @@ static void tos_diskpd(void)
     static const char path[]="\\DISKPD.TMP";
     uint32_t chunk=8192u,total=64u*1024u,i,t0,t1,wt,rt,st,kbs,guard;
     uint8_t *buf=0;
-    if(kfat_create_path(path)!=FAT_FILE_FOUND){tos_print("DISKPD: cannot create temp file\n");return;}
+    if(kfat_create_path(path)!=0){tos_print("DISKPD: cannot create temp file\n");return;}
     buf=(uint8_t *)kmem_alloc(chunk,512u,KMEM_OWNER_KERNEL,KMEM_READ|KMEM_WRITE,1);
     if(!buf){tos_print("DISKPD: no memory\n");return;}
     for(i=0u;i<chunk;i++)buf[i]=(uint8_t)(i*7u);
@@ -4111,6 +4161,12 @@ static int32_t tos_run_program_impl(const char *path)
         }
         tos_keyq_head=tos_keyq_tail=0u;
         {unsigned z=0;tos_cur_path[0]='\\';tos_cur_path[1]=0;for(z=0;z<TOS_DIR_MAX;++z)tos_dir[z].name[0]=0;}
+        /* 29.12.2026: biezacy katalog = folder programu (jak po starcie z pulpitu
+           TOS), zeby pliki z wzgledna nazwa trafialy obok programu. */
+        {const char *q=path;unsigned z,cut=0;
+         if(q&&(q[0]=='C'||q[0]=='c')&&q[1]==':')q+=2;
+         if(q&&q[0]=='\\'){for(z=0;q[z]&&z<95u;++z)if(q[z]=='\\')cut=z;
+             if(cut){for(z=0;z<cut;++z)tos_cur_path[z]=q[z];tos_cur_path[cut]=0;}}}
         tos_dir_count=tos_dir_index=0;tos_dir_attr=0xffffu;
         tos_shift=tos_caps=tos_kbshift=0u;
         /* A previous run can have ended INSIDE an event wait, because those
@@ -4289,16 +4345,28 @@ static void tos_async_yield(void)
 static void tos_async_entry(void)
 {
     tos_async_unlock(0x2500u);
-    kernel_tos_async_result=kernel_tos_run_program(tos_async_path);
+    /* kernel_tos_start_async() juz zapytal swiat TOS; tu program idzie prosto do
+       persony.  kernel_tos_run_program() pytal swiat drugi raz, a zajety swiat
+       (punkt 2a: drugi program) konczyl goscia od razu z -0x2b1. */
+    kernel_tos_async_result=tos_run_program_impl(tos_async_path);
+    kdbg_tos_last_rc=(uint32_t)kernel_tos_async_result;
     tos_async_state=3u;
     tos_async_park();
     for(;;){} /* completion is collected by the supervisor, never resumed */
 }
+uint32_t kdbg_tos_second_persona;   /* drugi program TOS poszedl do persony (swiat zajety) */
 int32_t kernel_tos_start_async(const char *path)
 {
     unsigned i;uint32_t size=0u;uint8_t attr=0;
-    /* The TOS world (EmuTOS in a window) runs TOS programs when it is up. */
-    {extern int32_t world_request_run(const char *);int32_t wr=world_request_run(path);if(wr!=-1)return wr;}
+    /* The TOS world (EmuTOS in a window) runs TOS programs when it is up.
+       29.12.2026 (wielozadaniowosc, punkt 2a): swiat uruchamia jeden program
+       naraz.  Gdy jest zajety (-0x2b1), a persona TOS jest wolna, drugi program
+       idzie do persony - we wlasnym oknie, obok okna swiata. */
+    {extern int32_t world_request_run(const char *);int32_t wr=world_request_run(path);
+     if(wr!=-1){
+         if(wr!=-0x2b1||tos_async_state||tos_active||tos_cpu_type>3u)return wr;
+         ++kdbg_tos_second_persona;
+     }}
     if(tos_async_state||tos_active)return -0x2b1;
     if(tos_cpu_type>3u)return -0x2ff; /* cache/FPU context for 040+ is not implemented */
     if(!path||!*path)return -1;

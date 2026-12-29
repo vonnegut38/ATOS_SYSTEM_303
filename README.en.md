@@ -45,6 +45,7 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 | ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – a game in a window, 256 colours | ![Desktop on 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Desktop on Aramis 060 + PCI Radeon 9000 |
 | ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS with PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS with PCI support on Aramis 060 (boot → ATOSBOOT → ATOS) |
 | ![Task Manager with priorities (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager with priorities (HIGH/NORM/LOW) – PRIOTEST on a 68060 | ![Task Manager](docs/zrzuty/14_taskmgr_32_procesy.png)<br>Task Manager: 29 processes (12 rows + "+17 MORE"), 32 slots |
+| ![Two TOS programs at once](docs/zrzuty/15_dwa_programy_tos.png)<br>Two TOS programs at once: the EmuTOS world and the TOS persona, each in its own window (68030) | |
 
 The screenshots come from the Hatari emulator with a model of our hardware (test `tools/release_test.py`).
 
@@ -176,10 +177,19 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
    of a memory block becomes an address-space ID, and the READ/WRITE/EXEC flags become page
    permissions of the 68030 PMMU and the 68040/68060 MMU. On the 040/060 format-7 exception
    frames must be handled too (today the system boots with the MMU off).
-2. **Several TOS programs at once:** plan G1 (`PLAN-G1-MULTITASKING.md`). Done:
-   `tos_state_save/restore` and state slots for 4 programs (`TOS_MAX_PROCS`, `system/tos_prg.c`).
-   To do: a TOS program as a full scheduler process (G1.3), a separate window for each program
-   (G1.4), focus and input for each window (G1.5).
+2. **Several TOS programs at once** – **partly done 2026-12-29 (2a):** the TOS world (EmuTOS in a
+   window) runs one program at a time. When it is busy, a second TOS program now goes to the
+   **TOS persona** (`tos_prg.c`) and runs in its own window next to it – two TOS programs at
+   once (before, the second one was refused). The persona runs on the 68000–68030; on the
+   040/060 the second program still has to wait. Fixed in the persona on the way: relative paths
+   are resolved against the current directory (start = the program's folder),
+   Fcreate/Fdelete/Dcreate/Ddelete/Frename (they always reported an error) and writes that grow
+   a file. Test `ATOS-TOS-MULTI-TEST.command` (`tools/tos_multi_test.py`, program `TOSCOUNT.TOS`
+   in `\TOS\COUNT1` and `\TOS\COUNT2`): on the 030 two windows count at the same time for 20 s
+   and both save their result.
+   **Left (2b, plan G1.3–G1.5):** more than two programs – several persona instances (today about
+   200 globals in `tos_prg.c`, `tos_vdi.c`, `tos_gdos.c`, `tos_audio.c` describe one program),
+   each with its own window, keyboard and page 0; the persona on the 040/060.
 3. **Non-preemptible kernel:** only user processes are preempted. Kernel code, including disk reads
    and writes, runs to completion, so long disk operations hold up the other processes. This needs
    interrupt-driven IDE/ACSI drivers with a queue, and putting the process to sleep while the

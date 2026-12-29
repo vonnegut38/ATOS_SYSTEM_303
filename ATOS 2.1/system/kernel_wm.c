@@ -1182,7 +1182,8 @@ uint32_t kdbg_dock_menu,kdbg_dock_add,kdbg_dock_remove;
 uint32_t kdbg_dock_minimize,kdbg_dock_close;   /* PPM na prawej ikonie */
 uint32_t kdbg_dock_save_rc,kdbg_dock_menu_draws;
 uint32_t kdbg_dock_restore,kdbg_dock_running,kdbg_dock_left_running;
-uint32_t kdbg_test_spawn;           /* hook testowy: 1 = PLASMA, 2 = PRIOTEST, 3 = PRIOTEST MANY */
+uint32_t kdbg_test_spawn;           /* hook testowy: 1 = PLASMA, 2 = PRIOTEST, 3 = PRIOTEST MANY, 8/9 = TOSCOUNT 1/2 */
+int32_t kdbg_tos_start_rc[2];
 uint32_t kdbg_test_minimize;        /* hook testowy: 1 = zminimalizuj wierzchnie okno */
 uint32_t kdbg_test_close;           /* hook testowy: 1 = zamknij wierzchnie okno (WCLS) */
 
@@ -2745,6 +2746,15 @@ void kernel_wm_frame_tick(uint32_t now)
     {extern void kernel_user_debug_states(void);static uint8_t dbg_frames;
      if(!(++dbg_frames&63u))kernel_user_debug_states();}
     /* Hook testowy: uruchom PLASMA poza skrotami paska (test prawej strony). */
+    /* 8/9 = program TOS TOSCOUNT z \TOS\COUNT1 / \TOS\COUNT2 przez
+       kernel_tos_start_async (ta sama droga co dock i okno plikow). */
+    if(kdbg_test_spawn==8u||kdbg_test_spawn==9u){
+        extern int32_t kernel_tos_start_async(const char *path);
+        extern int32_t kdbg_tos_start_rc[2];
+        unsigned k=kdbg_test_spawn-8u;
+        kdbg_tos_start_rc[k]=kernel_tos_start_async(k?"\\TOS\\COUNT2\\TOSCOUNT.TOS":"\\TOS\\COUNT1\\TOSCOUNT.TOS");
+        kdbg_test_spawn=0u;
+    }
     if(kdbg_test_spawn){
         uint32_t tp=0u;
         /* 1 = PLASMA, 2 = PRIOTEST (test priorytetow, 29.12.2026) */
