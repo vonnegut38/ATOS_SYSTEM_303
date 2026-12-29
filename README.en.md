@@ -44,7 +44,7 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 | ![Modplay](docs/zrzuty/07_modplay.png)<br>Modplay – MOD/S3M/XM player | ![Plasma](docs/zrzuty/08_plasma.png)<br>Plasma demo in a window |
 | ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – a game in a window, 256 colours | ![Desktop on 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Desktop on Aramis 060 + PCI Radeon 9000 |
 | ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS with PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS with PCI support on Aramis 060 (boot → ATOSBOOT → ATOS) |
-| ![Task Manager with priorities (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager with priorities (HIGH/NORM/LOW) – PRIOTEST on a 68060 | |
+| ![Task Manager with priorities (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager with priorities (HIGH/NORM/LOW) – PRIOTEST on a 68060 | ![Task Manager](docs/zrzuty/14_taskmgr_32_procesy.png)<br>Task Manager: 29 processes (12 rows + "+17 MORE"), 32 slots |
 
 The screenshots come from the Hatari emulator with a model of our hardware (test `tools/release_test.py`).
 
@@ -133,8 +133,9 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
   enables. Each of its ticks (50 per second) can interrupt a user program
   (`kernel_user_preempt_context`). The kernel then saves the process's registers D0–D7/A0–A6,
   USP, PC and SR, and the scheduler picks the next one.
-- **Processes:** the table has **12 slots** (`USER_PROCESS_SLOTS`); 4 of them are taken from boot
-  by INIT, GFX, GUI and the desktop. Programs run in the CPU's **user mode** and ask the kernel
+- **Processes:** the table has **32 slots** when there are at least 4 MB of TT/ALT-RAM (the table
+  itself lives in TT-RAM) and **12** on an ST without TT-RAM (`kernel_user_tables_init`); 4 of
+  them are taken from boot by INIT, GFX, GUI and the desktop. Programs run in the CPU's **user mode** and ask the kernel
   for services with `trap #0` (frozen ABI 1.0, `include/app_abi.h`, `docs/APP-ABI.md`). Process
   states: READY, RUNNING, SLEEPING (`sleep`), WAITING (waiting for a child to end), INPUT (waiting
   for keyboard or mouse), MESSAGE (waiting for a message), SUSPENDED (paused in the process
@@ -152,8 +153,9 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
   but it is never starved. `sleep(0)` gives up the CPU voluntarily. After every tick control passes once through
   the kernel loop, which handles keyboard and mouse, wakes sleeping processes and composites a
   frame, so two programs that compute non-stop cannot starve the user interface.
-- **Communication:** every process has a mailbox for 8 messages of four 32-bit words. A process can
-  register a **service** under a name (up to 8: INIT, GFX, GUI...) and clients send requests to
+- **Communication:** every process has a mailbox for 16 messages of four 32-bit words (keyboard and
+  mouse events may take at most 4, the rest is kept for service replies). A process can
+  register a **service** under a name (up to 16: INIT, GFX, GUI...) and clients send requests to
   it. The desktop and the applications draw into their own compositor windows through the GUI
   service. `spawn`/`wait` start child processes and wait for them.
 - **Sessions:** 3 independent sessions (consoles or desktops), each with its own keyboard owner
@@ -182,8 +184,13 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
    and writes, runs to completion, so long disk operations hold up the other processes. This needs
    interrupt-driven IDE/ACSI drivers with a queue, and putting the process to sleep while the
    operation runs.
-4. **Table limits:** 12 processes, 8 services and 8 mailbox messages are fixed sizes. More would
-   need dynamic tables in kernel memory (TT-RAM).
+4. ~~**Table limits**~~ – **done 2026-12-29:** the process table is allocated at boot in TT/ALT-RAM
+   (32 slots, 12 without TT-RAM), there are 16 services and the mailbox holds 16 messages; the
+   Task Manager lists processes from all slots. Test `ATOS-TABLES-TEST.command`
+   (`tools/tables_test.py`, `PRIOTEST MANY`): on 060 + Radeon and 030 + ET4000 it starts
+   24 extra processes, 12 new services and 15 messages at once; the Task Manager then shows
+   12 rows and "+17 MORE". Bug fixed on the way: with a full list the Task Manager sent more
+   than 80 draw items in one batch, the kernel rejected it and the window never appeared.
 5. ~~**Sessions on PCI cards**~~ – **checked 2026-12-29:** they already worked (the condition in
    `kernel_main.c` covers every card, Radeon included). The test `ATOS-SESSIONS-TEST.command`
    (`tools/sessions_pci_test.py`) on 060 + Radeon 9000 and 030 + ET4000 creates session 2

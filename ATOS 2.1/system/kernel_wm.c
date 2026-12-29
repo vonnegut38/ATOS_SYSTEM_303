@@ -1182,7 +1182,7 @@ uint32_t kdbg_dock_menu,kdbg_dock_add,kdbg_dock_remove;
 uint32_t kdbg_dock_minimize,kdbg_dock_close;   /* PPM na prawej ikonie */
 uint32_t kdbg_dock_save_rc,kdbg_dock_menu_draws;
 uint32_t kdbg_dock_restore,kdbg_dock_running,kdbg_dock_left_running;
-uint32_t kdbg_test_spawn;           /* hook testowy: 1 = PLASMA, 2 = PRIOTEST */
+uint32_t kdbg_test_spawn;           /* hook testowy: 1 = PLASMA, 2 = PRIOTEST, 3 = PRIOTEST MANY */
 uint32_t kdbg_test_minimize;        /* hook testowy: 1 = zminimalizuj wierzchnie okno */
 uint32_t kdbg_test_close;           /* hook testowy: 1 = zamknij wierzchnie okno (WCLS) */
 
@@ -2742,12 +2742,18 @@ void kernel_wm_frame_tick(uint32_t now)
             if((wm.win[ci].flags&1u)&&!(wm.win[ci].flags&4u)){window_close(ci);break;}
         kdbg_test_close=0u;
     }
+    {extern void kernel_user_debug_states(void);static uint8_t dbg_frames;
+     if(!(++dbg_frames&63u))kernel_user_debug_states();}
     /* Hook testowy: uruchom PLASMA poza skrotami paska (test prawej strony). */
     if(kdbg_test_spawn){
         uint32_t tp=0u;
         /* 1 = PLASMA, 2 = PRIOTEST (test priorytetow, 29.12.2026) */
-        (void)kernel_spawn_user_async(kdbg_test_spawn==2u?"\\SYSTEM\\APP\\PRIOTEST.APP":
-                                      "\\SYSTEM\\APP\\PLASMA.APP","","\\",&tp);
+        /* 3 = PRIOTEST MANY (test tablic: procesy, uslugi, skrzynka) */
+        (void)kernel_spawn_user_async(kdbg_test_spawn>=2u?"\\SYSTEM\\APP\\PRIOTEST.APP":
+                                      "\\SYSTEM\\APP\\PLASMA.APP",
+                                      kdbg_test_spawn==3u?"MANY":kdbg_test_spawn==4u?"MANY6":
+                                      kdbg_test_spawn==5u?"MANY6P":kdbg_test_spawn==6u?"MANY6S":
+                                      kdbg_test_spawn==7u?"MANY6M":"","\\",&tp);
         kdbg_test_spawn=0u;
     }
     /* TOS/desktop mode: no text console at all. The desktop is graphics only

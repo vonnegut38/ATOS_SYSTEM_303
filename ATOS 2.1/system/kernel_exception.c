@@ -128,12 +128,18 @@ static int open_with(char *path,char *arguments)
 #define USER_MEMORY_QUOTA_TT (16u*1024u*1024u)
 #define USER_FAST_RAM_BASE 0x01000000u
 /* 4 slots sa zajete od bootu (INIT, GFX, GUI + pulpit), a WM miesci do 6
-   okien aplikacji: 4+6=10, wiec 12 daje jeszcze zapas na procesy potomne. */
-#define USER_PROCESS_SLOTS 12u
+   okien aplikacji: 4+6=10, wiec 12 daje jeszcze zapas na procesy potomne.
+   29.12.2026: tablica procesow jest przydzielana przy starcie (kernel_user_tables_init),
+   w TT/ALT-RAM: 32 miejsca z >= 4 MB TT-RAM, inaczej 12 (jak dawniej).  Przed
+   przydzialem dziala jedno miejsce zastepcze, a petle po USER_PROCESS_SLOTS sa puste. */
+#define USER_PROCESS_SLOTS_MAX 32u
+#define USER_PROCESS_SLOTS_MIN 12u
+static uint8_t user_process_slots;
+#define USER_PROCESS_SLOTS ((uint8_t)user_process_slots)
 #define USER_MAILBOX_CLIENT_DEPTH 4u
 #define USER_MAILBOX_INPUT_DEPTH 4u
-#define USER_MAILBOX_DEPTH 8u
-#define USER_SERVICE_SLOTS 8u
+#define USER_MAILBOX_DEPTH 16u      /* 29.12.2026: 8 -> 16 (wejscie nadal do 4) */
+#define USER_SERVICE_SLOTS 16u      /* 29.12.2026: 8 -> 16 */
 #define USER_PROCESS_FREE 0u
 #define USER_PROCESS_READY 1u
 #define USER_PROCESS_RUNNING 2u
@@ -193,10 +199,11 @@ typedef struct {
     uint8_t mailbox_head,mailbox_tail,mailbox_count;
 } user_process_t;
 static const boot_handoff_t *services;
-static user_process_t process_table[USER_PROCESS_SLOTS];
-static user_process_t *current_process=process_table;
+static user_process_t user_boot_slot;   /* placeholder until kernel_user_tables_init() */
+static user_process_t *process_table=&user_boot_slot;
+static user_process_t *current_process=&user_boot_slot;
 static int32_t user_stack_fault=USER_STACK_FAULT;
-static user_process_t *suspended_parents[USER_PROCESS_SLOTS];
+static user_process_t *suspended_parents[USER_PROCESS_SLOTS_MAX];
 static uint8_t suspended_depth;
 static char pending_arguments[64];
 static uint32_t next_user_pid=1u;
@@ -312,6 +319,34 @@ static int user_write_aligned(const void *pointer,uint32_t bytes,uint32_t alignm
 static int user_pc_valid_image(const uint8_t *image,uint32_t memory_size,uint32_t pc);
 void kernel_user_end(void);
 void kernel_exception_bind(const boot_handoff_t *h){services=h;}
+
+/* Process table in kernel memory, preferably TT/ALT-RAM.  Called once, right
+   after kmem_init() and before the first process.  Returns the slot count. */
+uint32_t kdbg_proc_slots,kdbg_proc_table,kdbg_proc_states[USER_PROCESS_SLOTS_MAX];
+/* Diagnostyka hosta: (pid<<8)|stan kazdego miejsca; wola ja petla WM co 64 klatki. */
+void kernel_user_debug_states(void)
+{
+    uint8_t j;
+    for(j=0;j<USER_PROCESS_SLOTS;++j)kdbg_proc_states[j]=(process_table[j].pid<<8)|process_table[j].state;
+}
+unsigned kernel_user_tables_init(uint32_t tt_ram_bytes)
+{
+    uint32_t n=tt_ram_bytes>=0x00400000UL?USER_PROCESS_SLOTS_MAX:USER_PROCESS_SLOTS_MIN,i;
+    user_process_t *t;uint8_t *b;
+    if(user_process_slots)return user_process_slots;
+    t=(user_process_t *)kmem_alloc(n*(uint32_t)sizeof(user_process_t),4u,KMEM_OWNER_KERNEL,
+                                    KMEM_READ|KMEM_WRITE,1);
+    if(!t&&n>USER_PROCESS_SLOTS_MIN){
+        n=USER_PROCESS_SLOTS_MIN;
+        t=(user_process_t *)kmem_alloc(n*(uint32_t)sizeof(user_process_t),4u,KMEM_OWNER_KERNEL,
+                                        KMEM_READ|KMEM_WRITE,1);
+    }
+    if(!t){n=1u;t=&user_boot_slot;}
+    b=(uint8_t *)t;for(i=0;i<n*(uint32_t)sizeof(user_process_t);++i)b[i]=0;
+    process_table=t;current_process=t;user_process_slots=(uint8_t)n;
+    kdbg_proc_slots=n;kdbg_proc_table=(uint32_t)(uintptr_t)t;
+    return n;
+}
 
 static void user_mailbox_reset(user_process_t *process)
 {process->mailbox_head=0;process->mailbox_tail=0;process->mailbox_count=0;}
@@ -1399,7 +1434,7 @@ const char *kernel_user_get_arguments(void){return pending_arguments;}
 
 int kernel_user_begin(const void *image,uint32_t size,const char *working_directory,
                       void *stack_top)
-{uint8_t i,slot;uint32_t stack_size;
+{uint8_t i,slot=0;uint32_t stack_size;
  stack_size=(image&&size>=32u)?user_be32((const uint8_t *)image+24u):0u;
  user_reclaim_zombie_if_full();
  for(i=0;i<USER_PROCESS_SLOTS;++i){slot=(uint8_t)((next_process_slot+i)%USER_PROCESS_SLOTS);
@@ -1691,6 +1726,7 @@ static user_process_t *user_pick_ready(void)
 uint32_t kernel_user_take_ready(uint32_t *registers,uint32_t *pc,uint16_t *sr)
 {
     uint8_t j;user_process_t *p;
+
     if(!registers||!pc||!sr)return 0;
     /* No user IRQ can wake sleepers when all users are blocked. */
     user_wake_sleepers(kernel_user_clock());

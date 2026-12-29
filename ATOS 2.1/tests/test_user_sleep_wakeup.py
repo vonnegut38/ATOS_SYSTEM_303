@@ -17,7 +17,7 @@ class UserSleepWakeup(unittest.TestCase):
 #define USER_PROCESS_RUNNING 2
 #define USER_PROCESS_SLEEPING 3
 #define USER_PROCESS_MESSAGE 8
-typedef struct {uint32_t terminal,state,wake_tick,saved_registers[15],saved_pc,saved_usp;uint16_t saved_sr;uint8_t quantum_left;} user_process_t;
+typedef struct {uint32_t terminal,state,wake_tick,saved_registers[15],saved_pc,saved_usp;uint16_t saved_sr;uint8_t quantum_left,prio;} user_process_t;
 static user_process_t process_table[3],*current_process;
 static uint8_t next_process_slot;
 static uint32_t now;

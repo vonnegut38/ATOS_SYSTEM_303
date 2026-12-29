@@ -44,7 +44,7 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 | ![Modplay](docs/zrzuty/07_modplay.png)<br>Modplay – odtwarzacz MOD/S3M/XM | ![Plasma](docs/zrzuty/08_plasma.png)<br>Demo Plasma w oknie |
 | ![Arkanoid](docs/zrzuty/09_arkanoid.png)<br>Arkanoid – gra w oknie, 256 kolorów | ![Pulpit na 68060 + Radeon](docs/zrzuty/10_pulpit_060_radeon.png)<br>Pulpit na Aramis 060 + PCI Radeon 9000 |
 | ![Sysinfo 68060 Radeon](docs/zrzuty/11_sysinfo_060_radeon9000.png)<br>Sysinfo: Motorola 68060, ATI Radeon 9000 RV250 | ![EmuTOS z PCI](docs/zrzuty/12_emutos_pci_aramis.png)<br>EmuTOS z obsługą PCI na Aramis 060 (start → ATOSBOOT → ATOS) |
-| ![Task Manager z priorytetami (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager z priorytetami (HIGH/NORM/LOW) – test PRIOTEST na 68060 | |
+| ![Task Manager z priorytetami (HIGH/NORM/LOW)](docs/zrzuty/13_taskmgr_priorytety.png)<br>Task Manager z priorytetami (HIGH/NORM/LOW) – test PRIOTEST na 68060 | ![Task Manager](docs/zrzuty/14_taskmgr_32_procesy.png)<br>Task Manager: 29 procesów (12 wierszy + „+17 MORE”), 32 miejsca |
 
 Zrzuty pochodzą z emulatora Hatari z modelem naszego sprzętu (test `tools/release_test.py`).
 
@@ -132,8 +132,9 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
   włącza jądro. Każdy jego takt (50 na sekundę) może przerwać program użytkownika
   (`kernel_user_preempt_context`). Jądro zapisuje wtedy rejestry D0–D7/A0–A6, USP, PC i SR
   procesu, a planista wybiera następny.
-- **Procesy:** tabela ma **12 miejsc** (`USER_PROCESS_SLOTS`); 4 z nich zajmują od startu
-  INIT, GFX, GUI i pulpit. Programy działają w **trybie użytkownika** procesora i proszą jądro o
+- **Procesy:** tabela ma **32 miejsca**, gdy jest co najmniej 4 MB TT/ALT-RAM (sama tabela też
+  leży w TT-RAM), a **12** na ST bez TT-RAM (`kernel_user_tables_init`); 4 z nich zajmują od
+  startu INIT, GFX, GUI i pulpit. Programy działają w **trybie użytkownika** procesora i proszą jądro o
   usługi przez `trap #0` (zamrożone ABI 1.0, `include/app_abi.h`, `docs/APP-ABI.md`). Stany
   procesu: READY, RUNNING, SLEEPING (`sleep`), WAITING (czeka na zakończenie potomka),
   INPUT (czeka na klawiaturę lub mysz), MESSAGE (czeka na wiadomość), SUSPENDED (wstrzymany
@@ -152,8 +153,9 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
   `sleep(0)` oddaje procesor dobrowolnie. Po każdym takcie sterowanie przechodzi raz przez
   pętlę jądra, która obsługuje klawiaturę i mysz, budzi śpiące procesy i składa klatkę obrazu,
   więc dwa programy liczące bez przerwy nie zagłodzą interfejsu.
-- **Komunikacja:** każdy proces ma skrzynkę na 8 wiadomości po 4 słowa 32-bitowe. Pod nazwą
-  można zarejestrować **usługę** (do 8: INIT, GFX, GUI...), a klienci wysyłają do niej
+- **Komunikacja:** każdy proces ma skrzynkę na 16 wiadomości po 4 słowa 32-bitowe (zdarzenia
+  klawiatury i myszy mogą zająć najwyżej 4, reszta zostaje na odpowiedzi usług). Pod nazwą
+  można zarejestrować **usługę** (do 16: INIT, GFX, GUI...), a klienci wysyłają do niej
   żądania. Pulpit i aplikacje rysują przez usługę GUI do własnych okien kompozytora.
   `spawn`/`wait` uruchamiają procesy potomne i czekają na nie.
 - **Sesje:** 3 niezależne sesje (konsole lub pulpity), każda z własnym właścicielem
@@ -182,8 +184,13 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
    odczyt i zapis dysku, wykonuje się do końca, więc długie operacje dyskowe przytrzymują
    pozostałe procesy. Potrzebne są sterowniki IDE/ACSI z przerwaniem i kolejką oraz
    usypianie procesu na czas operacji.
-4. **Limity tablic:** 12 procesów, 8 usług i 8 wiadomości w skrzynce to wartości stałe. Większa
-   liczba wymaga dynamicznych tablic w pamięci jądra (TT-RAM).
+4. ~~**Limity tablic**~~ – **zrobione 29.12.2026:** tablica procesów jest przydzielana przy starcie
+   w TT/ALT-RAM (32 miejsca, bez TT-RAM 12), usług jest 16, skrzynka mieści 16 wiadomości; Task
+   Manager pokazuje procesy ze wszystkich miejsc. Test `ATOS-TABLES-TEST.command`
+   (`tools/tables_test.py`, `PRIOTEST MANY`): na 060 + Radeon i 030 + ET4000 uruchamia
+   24 dodatkowe procesy, 12 nowych usług i 15 wiadomości naraz; Task Manager pokazuje wtedy
+   12 wierszy i „+17 MORE”. Przy okazji naprawiony błąd: przy pełnej liście Task Manager wysyłał
+   ponad 80 elementów rysowania w jednej paczce, jądro ją odrzucało i okno się nie pojawiało.
 5. ~~**Sesje na kartach PCI**~~ – **sprawdzone 29.12.2026:** działały już wcześniej (warunek w
    `kernel_main.c` obejmuje każdą kartę, także Radeon). Test `ATOS-SESSIONS-TEST.command`
    (`tools/sessions_pci_test.py`) na 060 + Radeon 9000 i 030 + ET4000 tworzy sesję 2

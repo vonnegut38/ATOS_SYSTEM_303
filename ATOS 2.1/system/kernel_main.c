@@ -555,6 +555,8 @@ void kernel_main(const boot_handoff_t *h)
          uint32_t need=(kernel_tt_text_hi-0x01000000UL+0xFFFFUL)&~0xFFFFUL;
          if(kmem_tt_reserved_low<need)kmem_tt_reserved_low=need;}}
     if(!kmem_init(h->st_ram_bytes,h->tt_ram_bytes,(uint32_t)(uintptr_t)&__image_memory_end)){h->console_puts("MEMORY MANAGER: FAILED\n");for(;;)__asm__ volatile("stop #0x2700");}
+    /* 29.12.2026: process table in kernel memory (TT/ALT-RAM preferred). */
+    {extern unsigned kernel_user_tables_init(uint32_t);(void)kernel_user_tables_init(h->tt_ram_bytes);}
     /* TOS disables the blitter when an 030 is present, and the TF536 community
        removes the chip outright: an accelerator replaces the 68000, so the
        blitter's fixed ST-RAM bus cycles cannot be trusted at accelerator

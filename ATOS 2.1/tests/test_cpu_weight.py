@@ -19,28 +19,47 @@ import unittest
 PRE = '''
 #include <stdint.h>
 #include <assert.h>
-#define USER_PROCESS_SLOTS 3
+#define USER_PROCESS_SLOTS 3u
 #define USER_PROCESS_READY 1
 #define USER_PROCESS_RUNNING 2
-typedef struct {uint32_t terminal,state,saved_pc,saved_usp;uint16_t saved_sr;uint8_t quantum_left;} user_process_t;
+typedef struct {uint32_t terminal,state,saved_pc,saved_usp;uint16_t saved_sr;uint8_t quantum_left,prio;} user_process_t;
 static user_process_t process_table[3],*current_process;
 static uint8_t next_process_slot;
 static unsigned ksessions_current(void){return 0;}
 '''
 
 MAIN = '''
-int main(void){
-    unsigned ticks,on=0,bg=0;user_process_t *p;
-    process_table[0].terminal=0;process_table[0].state=USER_PROCESS_READY;
-    process_table[1].terminal=1;process_table[1].state=USER_PROCESS_READY;
-    for(ticks=0;ticks<1700u;++ticks){
+static unsigned run(unsigned n,unsigned ticks_total,unsigned *count){
+    unsigned ticks,i;user_process_t *p;
+    for(i=0;i<n;++i)count[i]=0;
+    current_process=0;next_process_slot=0;
+    for(ticks=0;ticks<ticks_total;++ticks){
         if(current_process)current_process->state=USER_PROCESS_READY; /* Timer-C preempt */
         p=user_pick_ready();assert(p);
         p->state=USER_PROCESS_RUNNING;current_process=p;
-        if(p==&process_table[0])++on;else ++bg;
+        ++count[p-process_table];
     }
-    assert(on==1600u&&bg==100u);   /* 16:1 over 100 slices */
-    assert(bg>=1700u/20u);          /* background still makes progress */
+    return 0;}
+int main(void){
+    unsigned c[3];
+    /* NORMAL on screen vs NORMAL in the background: 16:1 (unchanged by priorities) */
+    process_table[0].terminal=0;process_table[0].state=USER_PROCESS_READY;process_table[0].prio=0;
+    process_table[1].terminal=1;process_table[1].state=USER_PROCESS_READY;process_table[1].prio=0;
+    process_table[2].state=0;
+    run(2,1700u,c);
+    assert(c[0]==1600u&&c[1]==100u);   /* 16:1 over 100 slices */
+    assert(c[1]>=1700u/20u);            /* background still makes progress */
+    /* priorities in the session on screen: HIGH > NORMAL > LOW, LOW not starved */
+    process_table[0].terminal=0;process_table[0].prio=1;process_table[0].state=USER_PROCESS_READY;
+    process_table[1].terminal=0;process_table[1].prio=0;process_table[1].state=USER_PROCESS_READY;
+    process_table[2].terminal=0;process_table[2].prio=2;process_table[2].state=USER_PROCESS_READY;
+    run(3,5200u,c);
+    assert(c[0]>c[1]&&c[1]>c[2]&&c[2]>0u);
+    assert(c[0]>=c[1]*3u/2u);          /* HIGH 32 vs NORMAL 16 */
+    /* a lone LOW process gets every tick */
+    process_table[0].state=0;process_table[1].state=0;process_table[2].state=USER_PROCESS_READY;
+    run(3,100u,c);
+    assert(c[2]==100u);
     return 0;}
 '''
 
@@ -51,6 +70,7 @@ class CpuWeight(unittest.TestCase):
         src = (root / 'system/kernel_exception.c').read_text()
         quantum = src[src.index('#define USER_QUANTUM_ON_SCREEN'):
                       src.index('static user_process_t *user_next_ready(')]
+        quantum = quantum.replace('uint32_t kdbg_low_skipped;', 'static uint32_t kdbg_low_skipped;')
         pick = src[src.index('static user_process_t *user_pick_ready('):
                    src.index('uint32_t kernel_user_take_ready(')]
         with tempfile.TemporaryDirectory() as d:

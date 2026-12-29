@@ -37,8 +37,9 @@
 #define SYS_RSME 73u
 #define SYS_PRIO 97u   /* d1=pid d2=0 LOW 1 NORMAL 2 HIGH 0xFF query -> old */
 
-#define SLOTS 12u   /* == USER_PROCESS_SLOTS w kernel_exception.c */
-#define ROW_H 16u   /* 12 wierszy miesci sie w oknie 480x320 */
+#define SLOTS 12u   /* widoczne wiersze (12 miesci sie w oknie 480x320) */
+#define SCAN 32u    /* USER_PROCESS_SLOTS_MAX: jadro ma 12 albo 32 miejsca */
+#define ROW_H 16u
 
 static gui_message_t m;
 static int32_t gfx_pid,gui_pid;
@@ -55,6 +56,7 @@ static uint32_t sel_pid;
 typedef struct {uint32_t pid;uint8_t state;char name[13];
                 uint32_t cpu,priv;int32_t prio;} proc_row;   /* cpu = %, priv = total bytes */
 static proc_row rows[SLOTS];
+static unsigned more;      /* zywe procesy, ktore nie zmiescily sie na liscie */
 
 /* ---- service plumbing (same as SYSINFO) --------------------------------- */
 static gui_message_t pend[16];static unsigned pend_head,pend_tail;
@@ -84,9 +86,15 @@ static int32_t gui_op(uint32_t op)
         pend_push(&m);
     }
 }
+static void flush(void);
 static void add(uint16_t kind,int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t color,const char *text)
 {
     gui_draw_t *d;uint8_t *p;unsigned i;
+    /* 29.12.2026: jadro przyjmuje najwyzej GUI_DRAW_MAX (80) elementow w jednej
+       paczce i odrzuca wieksza w calosci (-0x3e0).  Przy pelnej liscie (12
+       procesow x 6 kolumn + naglowki + przyciski) bylo ich ponad 80: okno nie
+       powstawalo wcale.  Wysylamy wiec kolejne paczki po 80. */
+    if(n>=GUI_DRAW_MAX)flush();
     if(n>=sizeof(list)/sizeof(list[0]))return;
     d=&list[n++];p=(uint8_t *)d;
     for(i=0;i<sizeof(*d);++i)p[i]=0;
@@ -119,20 +127,24 @@ static const char *state_name(uint8_t s)
 /* ---- process table snapshot --------------------------------------------- */
 static void snapshot(void)
 {
-    unsigned i;
-    for(i=0;i<SLOTS;++i){
+    unsigned i,r=0;
+    more=0;
+    for(i=0;i<SLOTS;++i){rows[i].pid=0;rows[i].state=0;rows[i].name[0]=0;rows[i].cpu=0;rows[i].priv=0;rows[i].prio=-1;}
+    /* Lista zwarta: zywe procesy z wszystkich miejsc jadra (12 albo 32). */
+    for(i=0;i<SCAN;++i){
         uint32_t info[4];
         info[0]=info[1]=info[2]=info[3]=0;
-        rows[i].pid=0;rows[i].state=0;rows[i].name[0]=0;rows[i].cpu=0;rows[i].priv=0;
         if(gui_call(20,i,0,info,0))continue;
         if(!info[0])continue;
-        rows[i].pid=info[0];rows[i].state=(uint8_t)info[1];
-        (void)gui_call(SYS_NAME,i,0,rows[i].name,0);
+        if(r>=SLOTS){++more;continue;}
+        rows[r].pid=info[0];rows[r].state=(uint8_t)info[1];
+        (void)gui_call(SYS_NAME,i,0,rows[r].name,0);
         {uint32_t res[4];
          res[0]=res[1]=res[2]=res[3]=0;
-         if(!gui_call(SYS_RES,i,0,res,0))rows[i].priv=res[0]+res[1]+res[2];} /* image+stack+heap */
-        rows[i].cpu=(uint32_t)gui_call(SYS_CPU,i,0,0,0);   /* % z jadra (1 s) */
-        rows[i].prio=gui_call(SYS_PRIO,rows[i].pid,0xFFu,0,0); /* <0: starsze jadro */
+         if(!gui_call(SYS_RES,i,0,res,0))rows[r].priv=res[0]+res[1]+res[2];} /* image+stack+heap */
+        rows[r].cpu=(uint32_t)gui_call(SYS_CPU,i,0,0,0);   /* % z jadra (1 s) */
+        rows[r].prio=gui_call(SYS_PRIO,rows[r].pid,0xFFu,0,0); /* <0: starsze jadro */
+        ++r;
     }
     /* Wybor trzymamy po PID, nie po indeksie: nowy/zakonczony proces zmienia
        kolejnosc wierszy i indeks wskazywalby inny proces (albo wolny slot). */
@@ -181,6 +193,8 @@ static void paint(void)
         s[0]=0;addnum(s,rows[i].priv/1024u);append(s,"K");add(GUI_TEXT,400,y,0,0,chunky?0u:0u,s);
     }
     /* six buttons, 72 px each, 76 px apart (8..460) */
+    if(more){char t[32];t[0]=0;append(t,"+");addnum(t,more);append(t," MORE");
+             add(GUI_TEXT,(int)WW-104,(int)(CLIENT_H-44),0,0,chunky?0u:0u,t);}
     button(8,(int)(CLIENT_H-24),72,"KILL",sel>=0);
     button(84,(int)(CLIENT_H-24),72,"SUSPEND",sel>=0);
     button(160,(int)(CLIENT_H-24),72,"RESUME",sel>=0);
