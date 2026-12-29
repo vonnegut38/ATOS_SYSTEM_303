@@ -3899,6 +3899,7 @@ uint32_t kdbg_tos_last_rc;
 uint32_t kdbg_tos_load_stage;
 static int32_t tos_run_program_impl(const char *path)
 {
+    {extern void kmmu_leave(void);kmmu_leave();}
     uint32_t size=0u,tlen,dlen,blen,slen,reloc,total,loaded=0u,i,tpa_mark;
     int tpa_top_level;
     uint8_t attr=0;
@@ -4402,6 +4403,7 @@ void kernel_tos_async_pump(void)
         if(tos_cpu_type)asf_tos_set_vbr(tos_async_guest_vbr);
         if(tos_cpu_type>=2u&&tos_cpu_type<=3u)tos_async_write_cacr(tos_async_guest_cacr|8u);
     }else tos_async_state=2u;
+    {extern void kmmu_leave(void);kmmu_leave();}   /* punkt 1: gosc TOS bez drzewa MMU */
     tos_async_in_guest=1u;tos_async_slice=kernel_user_hires_clock();
     tos_async_switch(&tos_async_native_sp,tos_async_guest_sp);
     tos_async_unlock(sr);

@@ -195,6 +195,9 @@ typedef struct {
     uint8_t io_fd;                     /* USER_PROCESS_IO: uchwyt, bufor, ile zostalo, ile juz */
     uint8_t *io_buf;
     uint32_t io_left,io_done;
+    void *mmu_tree;                    /* punkt 1: drzewo stron MMU tego procesu */
+    uint32_t mmu_tree_size;
+    uint8_t mmu_dirty;                 /* obszary zmienione: przebuduj przed wejsciem */
     user_file_t files[USER_FILE_HANDLES];
     user_memory_t memory[USER_MEMORY_BLOCKS];
     char working_directory[64];
@@ -324,6 +327,28 @@ static int user_write_aligned(const void *pointer,uint32_t bytes,uint32_t alignm
 static int user_pc_valid_image(const uint8_t *image,uint32_t memory_size,uint32_t pc);
 void kernel_user_end(void);
 void kernel_exception_bind(const boot_handoff_t *h){services=h;}
+#include "kernel_mmu.h"
+/* Punkt 1: wejscie do procesu laduje jego drzewo stron (obraz, stos, bloki
+   ALLOC - te same obszary, ktore sprawdza user_process_range).  Proces bez
+   wlasnego stosu albo obrazu dziala bez ochrony (tlumaczenie wylaczone). */
+uint32_t kdbg_mmu_off_pid;      /* host: ten pid bez ochrony (diagnostyka) */
+static void user_mmu_enter(void)
+{user_process_t *p=current_process;kmmu_region_t r[2u+USER_MEMORY_BLOCKS];unsigned n=0,i;int force=0;
+ if(!kmmu_cpu)return;
+ if(!p->image||!p->image_size||!p->runtime_stack||p->pid==kdbg_mmu_off_pid){kmmu_leave();return;}
+ if(p->mmu_dirty||!p->mmu_tree){
+     r[n].base=(uint32_t)(uintptr_t)p->image;r[n++].size=p->image_size;
+     r[n].base=(uint32_t)(uintptr_t)p->runtime_stack;
+     r[n++].size=p->runtime_stack_size+2u*USER_STACK_GUARD_BYTES;
+     for(i=0;i<USER_MEMORY_BLOCKS;++i)if(p->memory[i].allocation){
+         r[n].base=(uint32_t)(uintptr_t)p->memory[i].allocation;
+         r[n++].size=p->memory[i].size+2u*USER_HEAP_GUARD_BYTES;}
+     p->mmu_tree=kmmu_build(p->mmu_tree,&p->mmu_tree_size,r,n);p->mmu_dirty=0u;force=1;}
+ if(p->mmu_tree)kmmu_load(p->mmu_tree,force);else kmmu_leave();}
+/* Wolane z kernel_trap0 przed powrotem do procesu: ALLOC/FREE zmienily
+   obszary albo w czasie wywolania dzialalo okno TOS (kmmu_leave). */
+void kernel_user_mmu_sync(void)
+{if(kmmu_cpu&&user_active)user_mmu_enter();}
 
 /* Process table in kernel memory, preferably TT/ALT-RAM.  Called once, right
    after kmem_init() and before the first process.  Returns the slot count. */
@@ -1426,7 +1451,7 @@ uint32_t kernel_user_current_pid(void)
 
 void kernel_user_resume_parent(void)
 {if(suspended_depth){current_process=suspended_parents[--suspended_depth];
- suspended_parents[suspended_depth]=0;current_process->state=USER_PROCESS_RUNNING;}}
+ suspended_parents[suspended_depth]=0;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();}}
 
 void kernel_user_set_arguments(const char *arguments)
 {uint8_t i;for(i=0;i<63u&&arguments&&arguments[i];++i)pending_arguments[i]=arguments[i];pending_arguments[i]='\0';}
@@ -1464,7 +1489,7 @@ int kernel_user_begin(const void *image,uint32_t size,const char *working_direct
  current_process->wait_pid=0;current_process->wait_status_pointer=0;
  current_process->wait_message_pointer=0;
  user_mailbox_reset(current_process);
- current_process->pid=user_allocate_pid();current_process->prio=0u;
+ current_process->pid=user_allocate_pid();current_process->prio=0u;current_process->mmu_dirty=1u;
  current_process->parent_pid=0;
  user_set_program_name(current_process,"RUN.APP");
  user_memory_owner=user_owner_for_slot(slot);
@@ -1481,7 +1506,7 @@ int kernel_user_begin(const void *image,uint32_t size,const char *working_direct
  if(current_process->runtime_stack&&
     !kmem_pin(current_process->runtime_stack,current_process->runtime_stack_owner)){
      (void)kmem_release((void *)image,current_process->runtime_image_owner);return 0;}
- current_process->state=USER_PROCESS_READY;current_process->state=USER_PROCESS_RUNNING;
+ current_process->state=USER_PROCESS_READY;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();
  return 1;}
 
 void kernel_user_end(void)
@@ -1610,13 +1635,13 @@ int32_t kernel_user_clone(uint32_t entry,uint32_t *child_pid)
     if(!child)return -0x361;
     child->memory_owner=user_owner_for_slot(slot);
     entry_offset=entry-(uint32_t)(uintptr_t)user_image;
-    image=(uint8_t *)kmem_alloc(user_image_size,16u,child->memory_owner,
+    image=(uint8_t *)kmem_alloc(kmmu_round(user_image_size),kmmu_page_align,child->memory_owner,
                                 KMEM_READ|KMEM_WRITE|KMEM_EXEC|KMEM_SUPERVISOR,1);
     if(!image)return -0x362;
     for(copy_offset=0;copy_offset<user_image_size;++copy_offset)
         image[copy_offset]=user_image[copy_offset];
     /* Stack is CPU-only (never DMA), so it can live in the faster TT-RAM. */
-    stack=kmem_alloc(2048u+2u*USER_STACK_GUARD_BYTES,16u,child->memory_owner,
+    stack=kmem_alloc(kmmu_round(2048u+2u*USER_STACK_GUARD_BYTES),kmmu_page_align,child->memory_owner,
                      KMEM_READ|KMEM_WRITE,1);
     if(!stack){(void)kmem_free(image,child->memory_owner);return -0x362;}
     parent_stack=(uint32_t)(uintptr_t)parent->runtime_stack;
@@ -1626,7 +1651,7 @@ int32_t kernel_user_clone(uint32_t entry,uint32_t *child_pid)
         (void)kmem_free(stack,child->memory_owner);
         (void)kmem_free(image,child->memory_owner);return -0x365;
     }
-    child->pid=user_allocate_pid();child->prio=0u;
+    child->pid=user_allocate_pid();child->prio=0u;child->mmu_dirty=1u;
     if(!child->pid){(void)kmem_free(stack,child->memory_owner);
         (void)kmem_free(image,child->memory_owner);return -0x361;}
     child->parent_pid=parent->pid;child->terminal=parent->terminal;
@@ -1670,7 +1695,7 @@ int32_t kernel_user_create_loaded(void *image,uint32_t image_size,void *stack,
     for(i=0;i<USER_PROCESS_SLOTS;++i){slot=(uint8_t)((next_process_slot+i)%USER_PROCESS_SLOTS);
         if(process_table[slot].state==USER_PROCESS_FREE){child=&process_table[slot];break;}}
     if(!child)return -0x391;
-    child->pid=user_allocate_pid();child->prio=0u;if(!child->pid)return -0x391;
+    child->pid=user_allocate_pid();child->prio=0u;child->mmu_dirty=1u;if(!child->pid)return -0x391;
     child->parent_pid=user_active?parent->pid:0u;
     child->terminal=(uint8_t)kernel_user_birth_terminal();
     user_set_program_name(child,program_path);
@@ -1737,7 +1762,7 @@ uint32_t kernel_user_take_ready(uint32_t *registers,uint32_t *pc,uint16_t *sr)
     user_wake_sleepers(kernel_user_clock());
     p=user_pick_ready();
     if(!p)return 0;
-    current_process=p;current_process->state=USER_PROCESS_RUNNING;
+    current_process=p;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();
     for(j=0;j<15u;++j)registers[j]=current_process->saved_registers[j];
     *pc=current_process->saved_pc;*sr=current_process->saved_sr;
     return current_process->saved_usp;
@@ -1773,7 +1798,7 @@ static uint32_t user_switch_frame(uint32_t *registers,uint32_t usp,uint32_t *pc,
         if(return_tick)current_process->saved_registers[0]=(uint32_t)now;
         current_process->saved_usp=usp;current_process->saved_pc=*pc;current_process->saved_sr=*sr;
         current_process->registers_valid=1u;current_process->state=USER_PROCESS_READY;}
-    current_process=next;current_process->state=USER_PROCESS_RUNNING;
+    current_process=next;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();
     for(i=0;i<15u;++i)registers[i]=current_process->saved_registers[i];
     *pc=current_process->saved_pc;*sr=current_process->saved_sr;
     return current_process->saved_usp;
@@ -1928,7 +1953,7 @@ uint32_t kernel_user_wait_input_context(uint32_t *registers,uint32_t usp,
     current_process->state=USER_PROCESS_INPUT;next=user_next_ready();
     if(!next){if(user_console_flags[current_process->terminal]){
                 unsigned t=current_process->terminal;user_console_flags[t]=0;return t==ksessions_current()?2u:1u;}return 1u;}
-    current_process=next;current_process->state=USER_PROCESS_RUNNING;
+    current_process=next;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();
     for(i=0;i<15u;++i)registers[i]=current_process->saved_registers[i];
     *pc=current_process->saved_pc;*sr=current_process->saved_sr;
     return current_process->saved_usp;
@@ -1956,7 +1981,7 @@ uint32_t kernel_user_wait_message_context(uint32_t *registers,uint32_t usp,
     current_process->state=USER_PROCESS_MESSAGE;next=user_next_ready();
     if(!next){if(user_console_flags[current_process->terminal]){
                 unsigned t=current_process->terminal;user_console_flags[t]=0;return t==ksessions_current()?2u:1u;}return 1u;}
-    current_process=next;current_process->state=USER_PROCESS_RUNNING;
+    current_process=next;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();
     for(i=0;i<15u;++i)registers[i]=current_process->saved_registers[i];
     *pc=current_process->saved_pc;*sr=current_process->saved_sr;
     return current_process->saved_usp;
@@ -1981,7 +2006,7 @@ uint32_t kernel_user_waitpid_context(uint32_t *registers,uint32_t usp,uint32_t *
     current_process->saved_pc=*pc;current_process->saved_sr=*sr;
     current_process->wait_pid=pid;current_process->wait_status_pointer=status;
     current_process->registers_valid=1u;current_process->state=USER_PROCESS_WAITING;
-    current_process=child;current_process->state=USER_PROCESS_RUNNING;
+    current_process=child;current_process->state=USER_PROCESS_RUNNING;user_mmu_enter();
     for(i=0;i<15u;++i)registers[i]=current_process->saved_registers[i];
     *pc=current_process->saved_pc;*sr=current_process->saved_sr;return current_process->saved_usp;
 }
@@ -2611,7 +2636,7 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         }else if(private_bytes>USER_MEMORY_QUOTA||argument0>USER_MEMORY_QUOTA-private_bytes){user_syscall_result=-0x2c3;return 0;}
         for(i=0;i<USER_MEMORY_BLOCKS&&user_memory[i].pointer;++i){}
         if(i==USER_MEMORY_BLOCKS){user_syscall_result=-0x2c1;return 0;}
-        allocation=kmem_alloc_user(argument0+2u*USER_HEAP_GUARD_BYTES,16u,user_memory_owner,KMEM_READ|KMEM_WRITE,argument1!=0u);
+        allocation=kmem_alloc_user(kmmu_round(argument0+2u*USER_HEAP_GUARD_BYTES),kmmu_page_align,user_memory_owner,KMEM_READ|KMEM_WRITE,argument1!=0u);
         if(!allocation){user_syscall_result=-0x2c2;return 0;}
         if((uint32_t)(uintptr_t)allocation<USER_FAST_RAM_BASE&&
            (private_bytes>USER_MEMORY_QUOTA||argument0>USER_MEMORY_QUOTA-private_bytes)){
@@ -2621,10 +2646,11 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
             user_syscall_result=-0x2c3;return 0;}
         user_memory[i].allocation=allocation;
         user_memory[i].pointer=(uint8_t *)allocation+USER_HEAP_GUARD_BYTES;
-        user_memory[i].size=argument0;user_heap_init(&user_memory[i]);
+        user_memory[i].size=argument0;user_heap_init(&user_memory[i]);current_process->mmu_dirty=1u;
         user_syscall_result=(int32_t)(uintptr_t)user_memory[i].pointer;return 0;}
     if(call==17u){for(i=0;i<USER_MEMORY_BLOCKS;++i)if(user_memory[i].pointer==pointer0){
             int valid=user_heap_valid(&user_memory[i]);
+            current_process->mmu_dirty=1u;
             if(!user_heap_release(&user_memory[i],user_memory_owner)){user_syscall_result=-0x2d1;return 0;}
             user_syscall_result=valid?0:USER_HEAP_FAULT;return 0;}
         user_syscall_result=-0x2d0;return 0;}

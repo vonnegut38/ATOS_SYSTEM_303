@@ -1,4 +1,5 @@
 #include "kernel_module.h"
+#include "kernel_mmu.h"
 #include "kernel_fat.h"
 #include "kernel_partition.h"
 #include "kernel_input.h"
@@ -661,14 +662,14 @@ int32_t kernel_spawn_user_async(const char *path,const char *arguments,
     if(child_pid)*child_pid=0;
     state=kfat_stat_path(path,&file_size,&attributes);
     if(state!=FAT_FILE_FOUND||(attributes&0x10u)||file_size<32u||file_size>APP_IMAGE_MAX_FILE)return -1;
-    image=(uint8_t *)kmem_alloc(file_size,16u,0x0410u,KMEM_READ|KMEM_WRITE|KMEM_EXEC|KMEM_SUPERVISOR,1);
+    image=(uint8_t *)kmem_alloc(kmmu_round(file_size),kmmu_page_align,0x0410u,KMEM_READ|KMEM_WRITE|KMEM_EXEC|KMEM_SUPERVISOR,1);
     if(!image)return -2;
     if(kfat_load_path(path,image,file_size,&loaded)!=FAT_FILE_FOUND||loaded!=file_size||!verify_app_image(image,file_size)){result=-3;goto done;}
     memory_size=be32(image+16);stack_size=be32(image+24);entry=be32(image+20);
-    if(memory_size>file_size){uint8_t *expanded=(uint8_t *)kmem_alloc(memory_size,16u,0x0410u,KMEM_READ|KMEM_WRITE|KMEM_EXEC|KMEM_SUPERVISOR,1);
+    if(memory_size>file_size){uint8_t *expanded=(uint8_t *)kmem_alloc(kmmu_round(memory_size),kmmu_page_align,0x0410u,KMEM_READ|KMEM_WRITE|KMEM_EXEC|KMEM_SUPERVISOR,1);
         if(!expanded){result=-2;goto done;}for(i=0;i<file_size;++i)expanded[i]=image[i];for(;i<memory_size;++i)expanded[i]=0;
         kmem_free(image,0x0410u);image=expanded;}
-    stack=(uint8_t *)kmem_alloc(stack_size+8u,16u,0x0411u,
+    stack=(uint8_t *)kmem_alloc(kmmu_round(stack_size+8u),kmmu_page_align,0x0411u,
                                KMEM_READ|KMEM_WRITE|KMEM_SUPERVISOR,1);
     if(!stack){result=-2;goto done;}
     kernel_image_cache_sync(module_cpu_type);

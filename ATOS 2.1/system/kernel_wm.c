@@ -2760,7 +2760,8 @@ void kernel_wm_frame_tick(uint32_t now)
         /* 1 = PLASMA, 2 = PRIOTEST (test priorytetow, 29.12.2026) */
         /* 3 = PRIOTEST MANY (test tablic: procesy, uslugi, skrzynka) */
         /* 10 = PRIOTEST IO (punkt 3: odczyt porcjami) */
-        if(kdbg_test_spawn==10u||kdbg_test_spawn==11u){   /* 11 = linia bazowa (zapis do IOB.TXT) */
+        if(kdbg_test_spawn==12u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\PRIOTEST.APP","MMU","\\",&tp);kdbg_test_spawn=0u;}
+    else if(kdbg_test_spawn==10u||kdbg_test_spawn==11u){   /* 11 = linia bazowa (zapis do IOB.TXT) */
             (void)kernel_spawn_user_async("\\SYSTEM\\APP\\PRIOTEST.APP",kdbg_test_spawn==11u?"IOB":"IO","\\",&tp);kdbg_test_spawn=0u;}
         else
         (void)kernel_spawn_user_async(kdbg_test_spawn>=2u?"\\SYSTEM\\APP\\PRIOTEST.APP":

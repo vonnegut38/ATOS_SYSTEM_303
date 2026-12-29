@@ -163,7 +163,7 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
   and focus; switch with **Shift+Alt+F10** or from the menu. Sessions work on the Shifter, on
   ET4000/VOFA and on PCI cards (Radeon/GeForce). A new session from the "Desk" list in the bar
   ("Add Desk") gets its own desktop.
-- **Protection and limits:** every process has a memory quota (1 MB ST-RAM and up to 16 MB
+- **Protection and limits:** every process has its own MMU address space (item 1 below), a memory quota (1 MB ST-RAM and up to 16 MB
   TT-RAM), stack and heap guards checked at every switch, an optional time watchdog and its own
   file handles. A fault in a process (bus error, address error, division by zero...) ends only
   that process; the process manager shows it as ZOMBIE.
@@ -172,11 +172,21 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
   program is waiting for events, it gets every 8th slice; when it has the focus, it gets extra ones.
 
 ### What is left to do
-1. **Memory isolation (MMU):** today every process sees all of memory, and the quotas and guards
-   are enforced in software. The plan (`ATOS 2.1/docs/memory-and-multitasking.md`): the owner ID
-   of a memory block becomes an address-space ID, and the READ/WRITE/EXEC flags become page
-   permissions of the 68030 PMMU and the 68040/68060 MMU. On the 040/060 format-7 exception
-   frames must be handled too (today the system boots with the MMU off).
+1. ~~**Memory isolation (MMU)**~~ – **done 2026-12-29 (1a):** every `.APP` program has its own
+   4 KB page tree (`system/kernel_mmu.c`) that holds only its image, stack and ALLOC blocks.
+   Writing or reading someone else's memory (another process or the kernel) raises a bus error
+   and ends only that program (-258). The kernel, interrupts, the TOS window and the TOS persona
+   still see all memory: on the 68030 through TT0 for the supervisor function codes, on the
+   68040/060 through DTT0/ITT0 for supervisor mode only. Translation is on only while an ATOS
+   program runs, and the kernel sets the TT registers on every switch, because EmuTOS in the
+   window changes them when it starts. Program images, stacks and ALLOC blocks are aligned to
+   4 KB, so they do not share a page with kernel data. The MMU is enabled only after a probe (a
+   `MOVES` read through a page remapped elsewhere): a CPU without an MMU, or Hatari with
+   `--mmu off`, runs as before. Test `ATOS-MMU-TEST.command` (`tools/mmu_test.py`,
+   `PRIOTEST MMU`): on 030 + ET4000 and 060 + Radeon (Hatari `--mmu on`) a child that tries to
+   write and read its parent's block dies, the parent's marker stays, the system keeps running.
+   **Left (1b):** read-only code pages, protecting programs started through the old RUN path
+   (unaligned image), choosing the 040/060 cache mode on the real Aramis card.
 2. **Several TOS programs at once** – **partly done 2026-12-29 (2a):** the TOS world (EmuTOS in a
    window) runs one program at a time. When it is busy, a second TOS program now goes to the
    **TOS persona** (`tos_prg.c`) and runs in its own window next to it – two TOS programs at

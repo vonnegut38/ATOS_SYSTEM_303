@@ -633,6 +633,7 @@ kernel_trap0_regular:
     bne.s 2f
     jsr kernel_user_syscall_result
     move.l %d0,(%sp)
+    jsr kernel_user_mmu_sync        /* punkt 1: drzewo MMU procesu aktualne */
 1:  movem.l (%sp)+,%d0-%d7/%a0-%a6
     rte
 2:
@@ -857,7 +858,7 @@ kernel_run_user:
     jsr kernel_user_begin
     lea 16(%sp),%sp
     tst.l %d0
-    beq.s kernel_user_slot_failed
+    beq kernel_user_slot_failed
     move.l %d3,%a0
     move.l %a0,%usp
     clr.w -(%sp)                 /* 68010+ format/vector word (format 0) */
@@ -865,7 +866,14 @@ kernel_run_user:
     move.w #0x0500,-(%sp)        /* user mode; only level 6 Timer-C may preempt */
     rte
 
+    /* Punkt 1: powrot do jadra wylacza tlumaczenie MMU procesu. */
+    .macro KMMU_LEAVE
+    movem.l %d0-%d1/%a0-%a1,-(%sp)
+    jsr kmmu_leave
+    movem.l (%sp)+,%d0-%d1/%a0-%a1
+    .endm
 kernel_user_recover:
+    KMMU_LEAVE
     lea kernel_user_saved_depth,%a0
     subq.w #1,(%a0)
     moveq #0,%d1
@@ -888,6 +896,7 @@ kernel_user_recover:
     rts
 
 kernel_user_pause_recover:
+    KMMU_LEAVE
     lea kernel_user_saved_depth,%a0
     subq.w #1,(%a0)
     moveq #0,%d1

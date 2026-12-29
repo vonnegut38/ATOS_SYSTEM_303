@@ -99,6 +99,7 @@ int st_excl_slv_add(const uint8_t *find, const uint8_t *rep, unsigned len, uint3
    that came back without a reboot. */
 int32_t st_excl_start(uint32_t bootdrive, const char *prg)
 {
+    {extern void kmmu_leave(void);kmmu_leave();}
     static st_kops_t ops;
     uint32_t size = 0, got = 0;
     uint8_t attr = 0, *mod;

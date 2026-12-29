@@ -72,6 +72,7 @@ def start_hatari(window=True, rom=None, cpulevel=3):
             "--fast-forward", "off", "--patch-tos", "false", "--statusbar", "false", "--borders", "false",
             "--zoom", "1", "--sound", "off", "--natfeats", "on", "--confirm-quit", "false",
             "--tos", rom or os.path.join(BASE, "BIOS.bin"), "--ide-master", IMG, "--acsi", "0=none"]
+    args += os.environ.get("HATARI_EXTRA", "").split()
     if window:
         args.append("--window")
     env = dict(os.environ) if window else dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")

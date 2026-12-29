@@ -553,6 +553,8 @@ void world_service(void)
     {
         extern uint32_t kernel_user_hires_clock(void);
         uint32_t t0 = kernel_user_hires_clock(), k;
+        extern void kmmu_leave(void);
+        kmmu_leave();   /* programy TOS w oknie: bez drzewa MMU procesu ATOS */
         world_run_slice();
         /* Foreground boost: the TOS window has the focus and its program
            runs - up to WORLD_BOOST_SLICES ticks in a row before the rest of

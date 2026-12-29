@@ -65,6 +65,48 @@ static int gap_child(void)
     if(parent>0)(void)send((uint32_t)parent,MAGIC,'G',max,0);
     return 0;
 }
+/* Tryb MMU (punkt 1): rodzic ma blok ALLOC ze znacznikiem 11223344.  Kopia
+   "X<adres>" probuje tam zapisac DEADBEEF, kopia "R<adres>" go odczytac; obie
+   odsylaja wiadomosc, jesli przezyja.  Z ochrona MMU obie gina (-258), a
+   znacznik zostaje.  Wynik C:\MMU.TXT: "MARK <hex> WRITE <OK|KILLED>
+   READ <hex|KILLED>". */
+static void puthex(uint32_t v){char t[9];unsigned i;for(i=0;i<8u;++i){unsigned d=(v>>(28u-4u*i))&15u;t[i]=(char)(d<10u?'0'+d:'A'+d-10u);}t[8]=0;put(t);}
+static uint32_t gethex(const char *a){uint32_t v=0;while(*a){char c=*a++;unsigned d;
+    if(c>='0'&&c<='9')d=(unsigned)(c-'0');else if(c>='A'&&c<='F')d=(unsigned)(c-'A'+10);else break;v=(v<<4)|d;}return v;}
+static int mmu_child(char kind,const char *a)
+{
+    volatile uint32_t *p=(volatile uint32_t *)(uintptr_t)gethex(a);uint32_t v;int32_t parent=lookup("PRIOTEST");
+    if(kind=='X'){*p=0xdeadbeefu;v=1u;}else v=*p;
+    if(parent>0)(void)send((uint32_t)parent,MAGIC,(uint32_t)kind,v,0);
+    return 0;
+}
+static int mmu_test(void)
+{
+    volatile uint32_t *buf;unsigned k,i;uint32_t got[2]={0,0},seen[2]={0,0};gui_message_t m;
+    static const char kinds[2]={'X','R'};
+    if(gui_call(SYS_SERVICE_ADD,0,0,(void *)"PRIOTEST",0)<0){put("NO SERVICE");goto save;}
+    buf=(volatile uint32_t *)(uintptr_t)gui_call(16,4096u,1,0,0);
+    if(!buf){put("NO BUF");goto save;}
+    buf[0]=0x11223344u;
+    for(k=0;k<2u;++k){
+        zero(&job,sizeof job);
+        copytext(job.path,"\\SYSTEM\\APP\\PRIOTEST.APP",sizeof job.path);
+        job.args[0]=kinds[k];
+        {uint32_t v=(uint32_t)(uintptr_t)buf;for(i=0;i<8u;++i){unsigned d=(v>>(28u-4u*i))&15u;job.args[1u+i]=(char)(d<10u?'0'+d:'A'+d-10u);}job.args[9]=0;}
+        (void)gui_call(SYS_SPAWN_ASYNC,0,0,&job,0);
+        for(i=0;i<100u;++i){
+            if(receive(&m,0)==0){if(m.v[0]==MAGIC&&m.v[1]==(uint32_t)kinds[k]){seen[k]=1u;got[k]=m.v[2];break;}}
+            else gui_call(11,2,0,0,0);
+        }
+    }
+    put("MARK ");puthex(buf[0]);
+    put(" WRITE ");put(seen[0]?"OK":"KILLED");
+    put(" READ ");if(seen[1])puthex(got[1]);else put("KILLED");
+save:
+    put("\r\n");
+    (void)gui_call(SYS_SAVE,outlen,0,(void *)"\\MMU.TXT",out);
+    return 0;
+}
 static int io_test(int base)
 {
     uint8_t *buf;int32_t fd,r;uint32_t t0,t1,gap=0;gui_message_t m;
@@ -114,6 +156,8 @@ int app_main(void)
     if(args[0]=='S'){int32_t t0=ticks();while(ticks()-t0<400)gui_call(11,25,0,0,0);return 0;}
     if(args[0]=='G')return gap_child();
     if(args[0]=='I'&&args[1]=='O')return io_test(args[2]=='B');
+    if(args[0]=='M'&&args[1]=='M'&&args[2]=='U')return mmu_test();
+    if((args[0]=='X'||args[0]=='R')&&args[1])return mmu_child(args[0],args+1);
     if(args[0]=='M'&&args[1]=='A')return many(args[4]>='1'&&args[4]<='9'?(unsigned)(args[4]-'0'):24u,args[4]?args[5]:0);
     if(args[0]=='H'||args[0]=='N'||args[0]=='L')return child(args[0]);
     if(gui_call(SYS_SERVICE_ADD,0,0,(void *)"PRIOTEST",0)<0){put("NO SERVICE");goto save;}

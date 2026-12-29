@@ -163,7 +163,7 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
   klawiatury i fokusem; przełączanie klawiszami **Shift+Alt+F10** albo z menu. Sesje działają
   na Shifterze, ET4000/VOFA i kartach PCI (Radeon/GeForce). Nowa sesja z listy „Desk” na pasku
   („Add Desk”) dostaje własny pulpit.
-- **Ochrona i limity:** każdy proces ma limit pamięci (1 MB ST-RAM i do 16 MB TT-RAM),
+- **Ochrona i limity:** każdy proces ma własną przestrzeń adresową MMU (punkt 1 niżej), limit pamięci (1 MB ST-RAM i do 16 MB TT-RAM),
   strażników stosu i sterty sprawdzanych przy każdym przełączeniu, opcjonalny watchdog
   czasu oraz własne uchwyty plików. Błąd procesu (bus error, address error, dzielenie przez
   zero...) kończy tylko ten proces; menedżer procesów pokazuje go jako ZOMBIE.
@@ -172,11 +172,22 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
   zdarzenia, dostaje co 8. wycinek; gdy ma fokus, dostaje dodatkowe.
 
 ### Co trzeba dokończyć
-1. **Izolacja pamięci (MMU):** dziś wszystkie procesy widzą całą pamięć, a limity i strażniki
-   są programowe. Plan (`ATOS 2.1/docs/memory-and-multitasking.md`): identyfikator właściciela
-   bloku pamięci staje się identyfikatorem przestrzeni adresowej, a flagi
-   READ/WRITE/EXEC przechodzą na uprawnienia stron PMMU 68030 i MMU 68040/68060. Na 040/060
-   trzeba też obsłużyć ramki wyjątków formatu 7 (dziś start bez MMU).
+1. ~~**Izolacja pamięci (MMU)**~~ – **zrobione 29.12.2026 (1a):** każdy program `.APP` ma własne
+   drzewo stron 4 KB (`system/kernel_mmu.c`), w którym są tylko jego obraz, stos i bloki ALLOC.
+   Zapis lub odczyt cudzej pamięci (innego procesu albo jądra) daje błąd magistrali i kończy
+   tylko ten program (-258). Jądro, przerwania, okno TOS i persona TOS dalej widzą całą pamięć:
+   na 68030 przez rejestr TT0 dla kodów funkcji nadzorcy, na 68040/060 przez DTT0/ITT0 tylko
+   dla trybu nadzorcy. Tłumaczenie jest włączone tylko wtedy, gdy działa program ATOS, a jądro
+   ustawia rejestry TT przy każdym przełączeniu, bo EmuTOS w oknie zmienia je przy starcie.
+   Obrazy programów, stosy i bloki ALLOC są wyrównane do 4 KB, więc nie dzielą strony z
+   danymi jądra. MMU włącza się dopiero po próbie (odczyt `MOVES` przez stronę przestawioną
+   na inną): procesor bez MMU albo Hatari z `--mmu off` działa jak dawniej. Test
+   `ATOS-MMU-TEST.command` (`tools/mmu_test.py`, `PRIOTEST MMU`): na 030 + ET4000 i 060 +
+   Radeon (Hatari `--mmu on`) proces potomny próbujący zapisać i odczytać blok rodzica ginie,
+   znacznik rodzica zostaje, system działa dalej.
+   **Zostaje (1b):** strony kodu tylko do odczytu, ochrona obszarów programów uruchamianych
+   starą ścieżką RUN (obraz niewyrównany), dobór trybu pamięci podręcznej 040/060 na prawdziwej
+   karcie Aramis.
 2. **Kilka programów TOS naraz** – **częściowo zrobione 29.12.2026 (2a):** świat TOS (EmuTOS
    w oknie) uruchamia jeden program naraz. Gdy jest zajęty, drugi program TOS idzie teraz do
    **persony TOS** (`tos_prg.c`) i działa we własnym oknie obok – dwa programy TOS naraz
