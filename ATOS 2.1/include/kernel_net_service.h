@@ -40,5 +40,8 @@ typedef struct {
     int (*reload)(void);                 /* re-read NET.CFG and apply (DHCP restart or static) */
     const char *hostname;                /* HOSTNAME= (sent to the DHCP server) */
     uint8_t dhcp_enabled;                /* DHCP=1 (default) / 0 = static address */
+    /* since 30.12.2026: incoming connections (SMBD.SYS) */
+    int (*tcp_listen)(uint16_t port);    /* listening handle (>= 100) or < 0; tcp_close() stops it */
+    int (*tcp_accept)(int listener);     /* an established connection (handle > 0) or 0 */
 } kernel_net_service_t;
 #endif

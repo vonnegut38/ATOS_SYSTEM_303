@@ -264,7 +264,8 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
 - świat TOS w oknie (EmuTOS), tryb ST dla gier (68030), pliki `TOS.CFG` / `.SLV`
 - sterowniki PCI: Radeon 7000/9000/9200, GeForce3; ARABENCH (test wydajności)
 - aplikacje: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
-- NetUSBee: pendrive (FAT32/MBR) i sieć – DHCP, DNS, TCP, dysk **N:** z udziału SMB2 (Windows)
+- NetUSBee: pendrive (FAT32/MBR) i sieć – DHCP, DNS, TCP, dysk **N:** z udziału SMB2 (Windows),
+  udostępnianie katalogu Atari dla Windows (serwer SMB2), okno ustawień NETWORK
 
 **W toku / do zrobienia:**
 - pierwsze uruchomienie na prawdziwej karcie **Aramis 060** (płytki przed zamówieniem)
@@ -432,6 +433,35 @@ na DHCP bez restartu – PASS) oraz `tools/smb_test.py` (serwer SMB impacket na 
 z długą nazwą, 100000 B, zapis w środku pliku, mkdir, przeniesienie, kasowanie – PASS).
 `tests/test_smb_client.py` sprawdza SMB.SYS na hoście (Linux + impacket), w tym wykrycie
 złego podpisu. Na prawdziwym NetUSBee i z prawdziwym Windows nie było jeszcze testu.
+
+### Udostępnianie: katalog Atari jako dysk w Windows
+
+ATOS może też działać jako **serwer plików** dla Windows: wybrany katalog dysku C: widać
+w Windows jako dysk sieciowy („Mapuj dysk sieciowy”, np. `\\MEGAST\ATARI` albo
+`\\192.168.1.50\ATARI`).
+- `\SYSTEM\DRV\SMBD.SYS` – serwer **SMB2** (2.0.2 / 2.1 – mówią nim Windows 7, 10 i 11):
+  logowanie **NTLMv2** z hasłem sprawdzanym na Atari (bez dostępu dla gościa), wymiana klucza
+  sesji, podpisy HMAC-SHA256 odpowiedzi i sprawdzanie podpisów zapytań; do 2 klientów naraz.
+- NET.SYS przyjmuje połączenia przychodzące (port 445) i odpowiada na zapytania NetBIOS
+  o nazwę komputera (`HOSTNAME`), więc Windows znajduje Atari pod nazwą, nie tylko po IP.
+- W oknie NETWORK, strona **SHARING**: `[X] SHARE FOLDER`, nazwa udziału, katalog (na C:),
+  użytkownik, hasło, `[X] READ ONLY`. APPLY uruchamia serwer od razu. Plik:
+  `\SYSTEM\SMBD.CFG` (`ENABLE=1`, `NAME=ATARI`, `PATH=C:\`, `READONLY=0`, `USER=`, `PASSWORD=`).
+
+W Windows: Eksplorator → Ten komputer → Mapuj dysk sieciowy → `\\MEGAST\ATARI`, zaznacz
+„Połącz, używając innych poświadczeń” i podaj użytkownika i hasło z okna SHARING.
+
+Ograniczenia: tylko **nazwy 8.3** (plik o długiej nazwie Windows odrzuci z błędem nazwy –
+skróć nazwę przed kopiowaniem); tylko dysk C:; plik zapisywany z Windows jest trzymany
+w pamięci i zapisywany na dysk Atari przy zamknięciu (do 32 MB na plik); brak
+powiadomień o zmianach (Eksplorator odświeża się klawiszem F5); prędkość ogranicza
+NetUSBee (dziesiątki KB/s).
+
+Testy: `ATOS-SMBD-TEST.command` (`tools/smbd_test.py`) – w Hatari slirp przekierowuje port
+44500 Maca na 445 Atari, klient impacket (SMB2 + NTLMv2 + SPNEGO, jak Windows) loguje się,
+czyta, zapisuje, tworzy katalog, przenosi, kasuje; złe hasło i długa nazwa są odrzucane;
+po teście fsck obrazu. Serwer jest też testowany na hoście (`tests/smbd_host.c`) klientami
+impacket i smbprotocol – ten drugi wymaga podpisów i używa zapytań złożonych (compound).
 
 ## Uruchomienie
 

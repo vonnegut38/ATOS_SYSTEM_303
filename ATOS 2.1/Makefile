@@ -103,7 +103,7 @@ all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/UNPACK.APP 
 all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
 all: build/system/NETWORK.APP
-all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS build/system/NET.SYS build/system/SMB.SYS
+all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS build/system/NET.SYS build/system/SMB.SYS build/system/SMBD.SYS
 
 build/boot/mmu030.o: boot/mmu030.S
 	@mkdir -p $(@D)
@@ -2245,4 +2245,14 @@ build/system/network_app.o: system/network_app.c include/gui_app.h include/atos_
 build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_app.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
 	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/network_app.elf $(filter %.o,$^) -lgcc
 	$(OBJCOPY) -O binary build/system/network_app.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# ---- 30.12.2026: SMBD.SYS - SMB2 server (an Atari folder as a Windows drive) ----
+build/system/smbd_entry.o: system/smbd_entry.S
+	$(CC) $(ASFLAGS) -c $< -o $@
+build/system/smbd_module.o: system/smbd_module.c include/kernel_files.h include/kernel_net_service.h include/kernel_module.h include/smb_crypto.h
+	$(CC) $(KCFLAGS) -mpcrel -fno-tree-loop-distribute-patterns -MMD -MP -ffunction-sections -fdata-sections -c $< -o $@
+build/system/SMBD.SYS: build/system/smbd_entry.o build/system/smbd_module.o build/system/smb_crypto.o linker/smbd-module-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(KCPU) -nostdlib -nostartfiles -Wl,-T,linker/smbd-module-sys.ld -Wl,--gc-sections -o build/system/smbd_module.elf build/system/smbd_entry.o build/system/smbd_module.o build/system/smb_crypto.o -lgcc
+	$(OBJCOPY) -O binary build/system/smbd_module.elf $@
 	python3 tools/patch_boot_checksum.py $@

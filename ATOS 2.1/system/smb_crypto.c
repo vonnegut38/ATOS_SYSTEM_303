@@ -164,3 +164,19 @@ void smb_hmac_sha256(const uint8_t key[16], const uint8_t *m, uint32_t n, uint8_
     for (i = 0; i < 64u; ++i) pad[i] = (uint8_t)((i < 16u ? key[i] : 0) ^ 0x5c);
     smb_sha256_init(&s); smb_sha256_add(&s, pad, 64); smb_sha256_add(&s, inner, 32); smb_sha256_done(&s, out);
 }
+
+/* --- RC4 (NTLM key exchange: 16-byte session key) ----------------------------- */
+void smb_rc4(const uint8_t *key, uint32_t klen, const uint8_t *in, uint8_t *out, uint32_t n)
+{
+    static uint8_t S[256];
+    uint32_t i, j = 0, k;
+    uint8_t t;
+    for (i = 0; i < 256u; ++i) S[i] = (uint8_t)i;
+    for (i = 0; i < 256u; ++i) { j = (j + S[i] + key[i % klen]) & 255u; t = S[i]; S[i] = S[j]; S[j] = t; }
+    i = j = 0;
+    for (k = 0; k < n; ++k) {
+        i = (i + 1u) & 255u; j = (j + S[i]) & 255u;
+        t = S[i]; S[i] = S[j]; S[j] = t;
+        out[k] = in[k] ^ S[(S[i] + S[j]) & 255u];
+    }
+}

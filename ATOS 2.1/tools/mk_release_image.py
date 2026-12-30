@@ -58,7 +58,7 @@ FRESH_SYSTEM = ["KERNEL.SYS", "BOOT.SYS", "INPUT.SYS", "ACSI.SYS", "WORLD.IMG", 
 FRESH_APPS = ["DESKTOP.APP", "PRIOTEST.APP", "STRESS.APP", "NETWORK.APP", "FILEOPS.APP", "AC.APP", "UNPACK.APP", "UNRAR.APP", "SETTINGS.APP",
               "SYSINFO.APP", "TASKMGR.APP", "MODPLAY.APP", "ARABENCH.APP"]
 FRESH_AUTO = ["ATOSBOOT.PRG", "ATOSBIOS.IMG"]
-FRESH_DRV = ["ASND.SYS", "USB.SYS", "NET.SYS", "SMB.SYS",          # \SYSTEM\DRV: loaded only when the device is found
+FRESH_DRV = ["ASND.SYS", "USB.SYS", "NET.SYS", "SMB.SYS", "SMBD.SYS",          # \SYSTEM\DRV: loaded only when the device is found
              # PCI video on the Aramis cards: R100-RV200, RV250/RV280, NV20-NV28 (+ the older RADEON.SYS)
              "RADEON7K.SYS", "RADEON9K.SYS", "GF3.SYS", "RADEON.SYS"]
 FRESH_TOS = {"HWTEST": ["HWTEST.TOS"],

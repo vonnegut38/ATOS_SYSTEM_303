@@ -17,5 +17,10 @@ typedef struct {
     uint32_t frames_out, frames_in;
     char hostname[16];
     char share[48];                    /* "\\SERVER\SHARE" of drive N: */
+    /* sharing (SMBD.SYS) */
+    uint8_t server_state;              /* 0 off, 1 sharing, waiting, 2 client(s) connected */
+    uint8_t server_clients, reserved2[2];
+    uint32_t server_logons, server_failed;
+    char served[48];                   /* "\\MEGAST\ATARI = C:\" */
 } atos_net_status_t;
 #endif

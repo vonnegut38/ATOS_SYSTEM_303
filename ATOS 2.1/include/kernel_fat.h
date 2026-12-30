@@ -41,6 +41,7 @@ extern uint32_t kfat_check_fixed;    /* repairs written so far, for the label */
    is mounted or its geometry cannot be represented by the nine BPB words. */
 int kfat_tos_bpb(uint16_t words[9]);
 int kfat_free_clusters(uint32_t *count);
+int kfat_space(uint32_t *total,uint32_t *free_count,uint32_t *cluster_bytes);
 enum fat_file_state kfat_find_system_file(const char name[11],uint32_t *size);
 /* Graphics drivers live in \SYSTEM\DRV; the normal loader reads \SYSTEM flat. */
 enum fat_file_state kfat_find_driver_file(const char name[11],uint32_t *size);

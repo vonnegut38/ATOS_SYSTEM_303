@@ -414,7 +414,7 @@ static int net_dns_lookup(const char *name, uint32_t *ip)
 }
 
 /* --- TCP (client connections) ---------------------------------------------- */
-#define TCP_SLOTS 4u
+#define TCP_SLOTS 6u
 #define SBUF 8192u
 #define RBUF 16384u
 #define T_FREE 0u
@@ -423,8 +423,9 @@ static int net_dns_lookup(const char *name, uint32_t *ip)
 #define T_PEERFIN 3u
 #define T_DONE 4u
 #define T_ERR 5u
+#define T_SYNRCV 6u                    /* passive open: SYN-ACK sent */
 typedef struct {
-    uint8_t state, close_req, fin_sent, fin_acked, peer_fin;
+    uint8_t state, close_req, fin_sent, fin_acked, peer_fin, passive, accepted;
     uint16_t lport, rport, mss, peer_wnd;
     uint32_t rip, iss, snd_una, snd_nxt, rcv_nxt;
     uint32_t s_len;                     /* bytes in sbuf, sbuf[0] = seq snd_una */
@@ -434,6 +435,8 @@ typedef struct {
     uint8_t *rbuf;                      /* RBUF bytes */
 } tcb_t;
 static tcb_t tcbs[TCP_SLOTS];
+#define LISTENERS 2u
+static uint16_t listen_port[LISTENERS];
 static uint16_t next_port = 49200;
 
 static void tcp_raw(uint32_t rip, unsigned lport, unsigned rport, uint32_t seq, uint32_t ackno,
@@ -461,8 +464,11 @@ static void tcp_seg(tcb_t *t, uint32_t seq, unsigned flags, const uint8_t *data,
 static void tcp_output(tcb_t *t)
 {
     uint32_t inflight, wnd, room;
-    if (t->state == T_SYN) {
-        if (t->snd_nxt == t->iss) { tcp_seg(t, t->iss, 0x02, 0, 0); t->snd_nxt = t->iss + 1u; t->rto_at = now() + t->rto; }
+    if (t->state == T_SYN || t->state == T_SYNRCV) {
+        if (t->snd_nxt == t->iss) {
+            tcp_seg(t, t->iss, t->state == T_SYN ? 0x02 : 0x12, 0, 0);
+            t->snd_nxt = t->iss + 1u; t->rto_at = now() + t->rto;
+        }
         return;
     }
     if (t->state != T_OPEN && t->state != T_PEERFIN) return;
@@ -504,9 +510,42 @@ static void tcp_input(uint32_t src, const uint8_t *h, unsigned n)
     fl = h[13]; seq = g32(h + 4); ack = g32(h + 8); dlen = n - hl;
     for (i = 0; i < TCP_SLOTS; ++i)
         if (tcbs[i].state != T_FREE && tcbs[i].rip == src && tcbs[i].rport == g16(h) && tcbs[i].lport == g16(h + 2)) { t = &tcbs[i]; break; }
+    if (!t && (fl & 0x17u) == 0x02u) {                        /* SYN to a listening port */
+        unsigned l, port = g16(h + 2);
+        for (l = 0; l < LISTENERS; ++l) if (listen_port[l] && listen_port[l] == port) break;
+        if (l < LISTENERS) {
+            for (i = 0; i < TCP_SLOTS && tcbs[i].state != T_FREE; ++i) {}
+            if (i < TCP_SLOTS) {
+                unsigned o;
+                t = &tcbs[i];
+                {   uint8_t *sb = t->sbuf, *rb = t->rbuf;
+                    mzero(t, sizeof *t);
+                    t->sbuf = sb; t->rbuf = rb; }
+                t->rip = src; t->rport = g16(h); t->lport = (uint16_t)port; t->passive = 1;
+                t->iss = now() * 2654435761u + ((uint32_t)i << 24) + seq;
+                t->snd_una = t->snd_nxt = t->iss; t->rcv_nxt = seq + 1u; t->mss = 536; t->peer_wnd = g16(h + 14);
+                for (o = 20; o + 1u < hl; ) {
+                    unsigned k = h[o];
+                    if (k == 0) break;
+                    if (k == 1) { ++o; continue; }
+                    if (k == 2 && h[o + 1] == 4 && o + 4u <= hl) { t->mss = g16(h + o + 2); if (t->mss > 1460u) t->mss = 1460u; if (t->mss < 256u) t->mss = 256u; }
+                    o += h[o + 1] ? h[o + 1] : 1u;
+                }
+                t->rto = hz; t->born = now(); t->state = T_SYNRCV;
+                tcp_output(t);                                  /* SYN-ACK */
+                return;
+            }
+        }
+    }
     if (!t) { tcp_reset_to(src, h, dlen); return; }
     if (fl & 0x04u) { if (t->state != T_DONE) t->state = T_ERR; return; }
     t->peer_wnd = g16(h + 14);
+    if (t->state == T_SYNRCV) {
+        if ((fl & 0x02u) && !(fl & 0x10u)) { t->snd_nxt = t->iss; tcp_output(t); return; }   /* SYN again */
+        if (!(fl & 0x10u) || ack != t->iss + 1u) return;
+        t->snd_una = t->snd_nxt = t->iss + 1u;
+        t->state = T_OPEN; t->tries = 0; t->rto = hz;
+    }
     if (t->state == T_SYN) {
         if ((fl & 0x12u) == 0x12u && ack == t->iss + 1u) {
             unsigned o;
@@ -563,11 +602,12 @@ static void tcp_tick(void)
             t->state = T_FREE; continue;
         }
         if (t->state == T_DONE || t->state == T_ERR) continue;
-        outstanding = t->state == T_SYN || t->snd_nxt != t->snd_una || (t->fin_sent && !t->fin_acked);
+        if (t->passive && !t->accepted && now() - t->born > 30u * hz) { t->state = T_FREE; continue; }
+        outstanding = t->state == T_SYN || t->state == T_SYNRCV || t->snd_nxt != t->snd_una || (t->fin_sent && !t->fin_acked);
         if (outstanding && (int32_t)(now() - t->rto_at) >= 0) {
-            if (++t->tries > 8u) { t->state = T_ERR; continue; }
+            if (++t->tries > 8u) { t->state = (t->passive && !t->accepted) ? T_FREE : T_ERR; continue; }
             ++stats[3];
-            if (t->state == T_SYN) t->snd_nxt = t->iss;
+            if (t->state == T_SYN || t->state == T_SYNRCV) t->snd_nxt = t->iss;
             else { t->snd_nxt = t->snd_una; if (t->fin_sent && !t->fin_acked) t->fin_sent = 0; }
             t->rto *= 2u; if (t->rto > 8u * hz) t->rto = 8u * hz;
             t->rto_at = now() + t->rto;
@@ -600,7 +640,7 @@ static int net_tcp_state(int h)
     tcb_t *t = tcb_of(h);
     if (!t) return KNET_TCP_CLOSED;
     switch (t->state) {
-    case T_SYN: return KNET_TCP_CONNECTING;
+    case T_SYN: case T_SYNRCV: return KNET_TCP_CONNECTING;
     case T_OPEN: return KNET_TCP_OPEN;
     case T_PEERFIN: return KNET_TCP_PEER_CLOSED;
     case T_ERR: return KNET_TCP_ERROR;
@@ -613,7 +653,7 @@ static int32_t net_tcp_send(int h, const void *data, uint32_t len)
     uint32_t take;
     if (!t || t->close_req) return -1;
     if (t->state == T_ERR) return -1;
-    if (t->state == T_SYN) return 0;
+    if (t->state == T_SYN || t->state == T_SYNRCV) return 0;
     take = SBUF - t->s_len; if (take > len) take = len;
     mcopy(t->sbuf + t->s_len, data, take);
     t->s_len += take;
@@ -639,11 +679,58 @@ static int32_t net_tcp_recv(int h, void *data, uint32_t cap)
 }
 static void net_tcp_close(int h)
 {
-    tcb_t *t = tcb_of(h);
+    tcb_t *t;
+    if (h >= 100 && h < 100 + (int)LISTENERS) { listen_port[h - 100] = 0; return; }
+    t = tcb_of(h);
     if (!t) return;
     t->close_req = 1;
     if (t->state == T_SYN || t->state == T_ERR) { t->state = T_FREE; return; }
     tcp_output(t);
+}
+
+static int net_tcp_listen(uint16_t port)
+{
+    unsigned l;
+    if (!port) return -1;
+    for (l = 0; l < LISTENERS; ++l) if (listen_port[l] == port) return -2;
+    for (l = 0; l < LISTENERS && listen_port[l]; ++l) {}
+    if (l == LISTENERS) return -3;
+    listen_port[l] = port;
+    return 100 + (int)l;
+}
+static int net_tcp_accept(int lh)
+{
+    unsigned i;
+    if (lh < 100 || lh >= 100 + (int)LISTENERS || !listen_port[lh - 100]) return -1;
+    for (i = 0; i < TCP_SLOTS; ++i) {
+        tcb_t *t = &tcbs[i];
+        if (t->passive && !t->accepted && t->lport == listen_port[lh - 100] &&
+            (t->state == T_OPEN || t->state == T_PEERFIN)) { t->accepted = 1; t->born = now(); return (int)i + 1; }
+    }
+    return 0;
+}
+
+/* --- NetBIOS name service: answer "who is HOSTNAME" (UDP 137) ------------------ */
+static void nbns_input(uint32_t src, unsigned sport, const uint8_t *d, unsigned n)
+{
+    uint8_t *o = UDPDATA;
+    char want[16];
+    unsigned i, hl = 0;
+    if (n < 50u || (d[2] & 0xf8u) != 0 || g16(d + 4) != 1u || d[12] != 32u) return;   /* query, 1 question */
+    for (i = 0; i < 16u; ++i) want[i] = (char)(((d[13 + 2 * i] - 'A') << 4) | (d[14 + 2 * i] - 'A'));
+    while (cfg_host[hl] && hl < 15u) ++hl;
+    if (!hl || !my_ip) return;
+    for (i = 0; i < 15u; ++i) {
+        char c = i < hl ? cfg_host[i] : ' ';
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        if (want[i] != c) return;
+    }
+    if (want[15] != 0x00 && want[15] != 0x20) return;          /* workstation / file server */
+    mcopy(o, d, 2); p16(o + 2, 0x8500); p16(o + 4, 0); p16(o + 6, 1); p16(o + 8, 0); p16(o + 10, 0);
+    mcopy(o + 12, d + 12, 34);                                  /* the name */
+    p16(o + 46, 0x0020); p16(o + 48, 1); p32(o + 50, 300000u); p16(o + 54, 6); p16(o + 56, 0); p32(o + 58, my_ip);
+    /* udp_send writes the UDP header in front of UDPDATA */
+    (void)udp_send(137, src, sport, 62);
 }
 
 /* --- input dispatch ---------------------------------------------------------- */
@@ -666,6 +753,7 @@ static void ip_input(const uint8_t *p, unsigned n)
         if (n < 8u) break;
         if (g16(p + 2) == 68) dhcp_input(p + 8, n - 8u);
         else if (g16(p + 2) == 1053 && g16(p) == 53) dns_input(p + 8, n - 8u);
+        else if (g16(p + 2) == 137) nbns_input(src, g16(p), p + 8, n - 8u);
         break;
     }
 }
@@ -837,5 +925,7 @@ int net_module_main(const kernel_module_api_t *api)
     svc.reload = net_reload;
     svc.hostname = cfg_host;
     svc.dhcp_enabled = cfg_dhcp;
+    svc.tcp_listen = net_tcp_listen;
+    svc.tcp_accept = net_tcp_accept;
     return api->register_service(KERNEL_SERVICE_NET, KERNEL_NET_VERSION, &svc);
 }

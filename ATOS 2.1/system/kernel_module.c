@@ -1,5 +1,6 @@
 #include "kernel_module.h"
 int knetfs_present(void);
+void ksmbd_poll(void);
 #include "kernel_mmu.h"
 #include "kernel_fat.h"
 #include "kernel_partition.h"
@@ -1052,6 +1053,7 @@ void knet_poll(void)
     kernel_net_status_t st;
     if(!knet)return;
     knet->poll();
+    ksmbd_poll();
     if(knet->status(&st)){kdbg_net[1]=st.ip;kdbg_net[2]=st.mask;kdbg_net[3]=st.gw;kdbg_net[4]=st.dns;kdbg_net[5]=st.dhcp;
         kdbg_net[6]=(uint32_t)st.mac[0]<<24|(uint32_t)st.mac[1]<<16|(uint32_t)st.mac[2]<<8|st.mac[3];
         kdbg_net[7]=(uint32_t)st.mac[4]<<8|st.mac[5];}
@@ -1189,6 +1191,59 @@ void knetfs_selftest(void)
     k[0]=7;
 }
 
+/* 30.12.2026: SMBD.SYS - an Atari folder as a Windows network drive.  The
+   kernel publishes the FILE service (the boot volume, session 0) and loads
+   SMBD.SYS when \SYSTEM\SMBD.CFG exists; knet_poll() drives it. */
+#include "kernel_files.h"
+#define KERNEL_SERVICE_SMBD 0x534d4244UL
+typedef struct {
+    uint32_t magic;uint16_t version,size;
+    void (*poll)(void);int (*reload)(void);const uint32_t *stats;int (*status)(char *,uint32_t);
+} kernel_smbd_service_t;
+static const kernel_smbd_service_t *ksmbd;
+static int kf_err(int r){return r>=0?0:(r<=-7?-7:r);}
+static int kf_stat(const char *p,uint32_t *size,uint8_t *attr)
+{enum fat_file_state st;(void)kfat_select_session(0);st=kfat_stat_path(p,size,attr);return st==FAT_FILE_FOUND?0:st==FAT_FILE_NOT_FOUND?-1:-7;}
+static int kf_list(const char *p,kfiles_list_cb cb,void *ctx)
+{enum fat_file_state st;(void)kfat_select_session(0);st=kfat_list_path(p,(kfat_list_callback_t)cb,ctx);return st==FAT_FILE_FOUND?0:st==FAT_FILE_NOT_FOUND?-1:-7;}
+static int32_t kf_read(const char *p,uint32_t off,void *dst,uint32_t cap)
+{uint32_t got=0;enum fat_file_state st;(void)kfat_select_session(0);st=kfat_read_path_at(p,off,dst,cap,&got);
+ return st==FAT_FILE_FOUND?(int32_t)got:st==FAT_FILE_NOT_FOUND?-1:-7;}
+static int kf_save(const char *p,const void *src,uint32_t n){(void)kfat_select_session(0);return kf_err(kfat_save_path(p,src,n));}
+static int kf_create(const char *p){(void)kfat_select_session(0);return kf_err(kfat_create_path(p));}
+static int kf_mkdir(const char *p){(void)kfat_select_session(0);return kf_err(kfat_mkdir_path(p));}
+static int kf_remove(const char *p){(void)kfat_select_session(0);return kf_err(kfat_delete_path(p));}
+static int kf_move(const char *a,const char *b){(void)kfat_select_session(0);return kf_err(kfat_move_path(a,b));}
+static int kf_space(uint32_t *t,uint32_t *f,uint32_t *c){(void)kfat_select_session(0);return kfat_space(t,f,c);}
+static kernel_files_service_t kfiles;
+uint32_t kdbg_smbd[8];
+void ksmbd_boot(void)
+{
+    static const char sname2[11]={'S','M','B','D',' ',' ',' ',' ','S','Y','S'};
+    static const char cname[11]={'S','M','B','D',' ',' ',' ',' ','C','F','G'};
+    const kernel_smbd_service_t *d;uint32_t sz=0;
+    extern void kconsole_puts(const char *);
+    extern int kernel_publish_service(uint32_t,uint16_t,const void *);
+    if(ksmbd||!knet||knet->size<sizeof(*knet)||!knet->tcp_listen)return;
+    if(!system_file_size(cname,&sz))return;                 /* no sharing configured */
+    if(!kfiles.magic){
+        kfiles.magic=KERNEL_FILES_MAGIC;kfiles.version=KERNEL_FILES_VERSION;kfiles.size=(uint16_t)sizeof(kfiles);
+        kfiles.stat=kf_stat;kfiles.list=kf_list;kfiles.read=kf_read;kfiles.save=kf_save;kfiles.create=kf_create;
+        kfiles.mkdir=kf_mkdir;kfiles.remove=kf_remove;kfiles.move=kf_move;kfiles.space=kf_space;
+        (void)kernel_publish_service(KERNEL_SERVICE_FILES,KERNEL_FILES_VERSION,&kfiles);
+    }
+    if(kernel_load_driver_module(sname2,0x010du,1)!=MODULE_READY&&kernel_load_system_module(sname2,0x010du,1)!=MODULE_READY){
+        kconsole_puts("SMBD: SMBD.SYS NOT LOADED\n");return;}
+    d=(const kernel_smbd_service_t *)kernel_find_service(KERNEL_SERVICE_SMBD,1u);
+    if(d&&d->poll){ksmbd=d;kdbg_smbd[0]=1;kconsole_puts("SMBD: SHARING ON\n");}
+}
+void ksmbd_poll(void)
+{
+    if(!ksmbd)return;
+    ksmbd->poll();
+    if(ksmbd->stats){unsigned i;for(i=0;i<6u;i++)kdbg_smbd[1+i]=ksmbd->stats[i];}
+}
+
 /* ATOS_CALL_NET (98): NETWORK.APP.  op 0 = status into the caller's buffer
    (already checked writable by the trap), op 1 = re-read NET.CFG / SMB.CFG. */
 #include "atos_net.h"
@@ -1207,6 +1262,9 @@ int32_t knet_user_call(uint32_t op,void *buffer,uint32_t size)
                 if(knet->hostname)for(i=0;i<15u&&knet->hostname[i];i++)o->hostname[i]=knet->hostname[i];}
         }
         if(knetfs){o->smb_state=1;if(knetfs->status&&knetfs->status(o->share,sizeof o->share))o->smb_state=2;}
+        if(ksmbd&&ksmbd->status){int k=ksmbd->status(o->served,sizeof o->served);
+            o->server_state=(uint8_t)(o->served[0]?(k>0?2u:1u):0u);o->server_clients=(uint8_t)(k>0?k:0);
+            if(ksmbd->stats){o->server_logons=ksmbd->stats[1];o->server_failed=ksmbd->stats[2];}}
         return 0;
     }
     if(op==1u){
@@ -1214,6 +1272,8 @@ int32_t knet_user_call(uint32_t op,void *buffer,uint32_t size)
         if(knet&&knet->size>=sizeof(*knet)&&knet->reload&&knet->reload())r|=1;
         if(knetfs){if(knetfs->size>=sizeof(*knetfs)&&knetfs->reload&&knetfs->reload())r|=2;}
         else{knetfs_boot();if(knetfs)r|=2;}
+        if(ksmbd){if(ksmbd->reload&&ksmbd->reload())r|=4;}
+        else{ksmbd_boot();if(ksmbd&&ksmbd->status&&ksmbd->status(0,0)>=0)r|=4;}
         return r;
     }
     return -2;

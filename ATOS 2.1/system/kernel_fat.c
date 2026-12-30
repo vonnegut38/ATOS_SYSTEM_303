@@ -155,6 +155,16 @@ int kfat_free_clusters(uint32_t *count)
     *count=n;return 1;
 }
 
+/* Volume size for SMBD.SYS (FileFsSizeInformation): clusters, free clusters,
+   bytes per cluster.  Free count unknown (large FAT32 without FSInfo): half. */
+int kfat_space(uint32_t *total,uint32_t *free_count,uint32_t *cluster_bytes)
+{
+    if(!logical_sector_size||!total||!free_count||!cluster_bytes)return 0;
+    *total=cluster_count;*cluster_bytes=(uint32_t)cluster_physical_sectors*512u;
+    if(!kfat_free_clusters(free_count))*free_count=cluster_count/2u;
+    return 1;
+}
+
 static enum fat_file_state scan_directory_sector(uint32_t lba,const char name[11],
                                                   uint8_t want_directory,uint32_t *cluster,uint32_t *size)
 {

@@ -14,6 +14,10 @@ ATOS 2.1-beta4 (2026-12-29)
 - okno NETWORK (ikona Network na pulpicie): DHCP albo staly adres IP,
   maska, brama, DNS, nazwa komputera; udzial dysku N:; APPLY dziala od
   razu, bez restartu (\SYSTEM\NET.CFG, \SYSTEM\SMB.CFG)
+- udostepnianie dla Windows (SMBD.SYS): katalog dysku C: jako dysk
+  sieciowy w Windows (\\MEGAST\ATARI), logowanie haslem (NTLMv2),
+  podpisy; okno NETWORK, strona SHARING; nazwa komputera widoczna przez
+  NetBIOS
 - My Atari pokazuje dysk N:, gdy udzial jest skonfigurowany
 
 Poprzednia wersja: BETA3-ZMIANY.TXT

@@ -195,6 +195,7 @@ void ksnd_boot(void)
         extern void knet_boot(void);
         knet_boot();
         { extern void knetfs_boot(void); knetfs_boot(); }
+        { extern void ksmbd_boot(void); ksmbd_boot(); }
     }
     {   /* ATOS030 card: SPI link to an ESP32 on J_ESP */
         extern uint32_t card030_probe_id(void);

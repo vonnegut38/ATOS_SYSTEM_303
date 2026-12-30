@@ -49,9 +49,14 @@ static uint32_t st_poll;
 #define F_PASS 8u
 #define F_DOMAIN 9u
 #define F_PORT 10u
-#define FIELDS 11u
+#define F_SNAME 11u
+#define F_SPATH 12u
+#define F_SUSER 13u
+#define F_SPASS 14u
+#define FIELDS 15u
 static char field[FIELDS][40];
 static uint8_t dhcp = 1, smb_touched, smb_file;
+static uint8_t srv_on, srv_ro, srv_touched, srv_file;
 
 static const char *field_label(unsigned f)
 {
@@ -59,7 +64,9 @@ static const char *field_label(unsigned f)
     case F_IP: return "IP ADDRESS"; case F_MASK: return "SUBNET MASK"; case F_GW: return "GATEWAY";
     case F_DNS: return "DNS SERVER"; case F_HOST: return "HOST NAME"; case F_SERVER: return "SERVER";
     case F_SHARE: return "SHARE"; case F_USER: return "USER"; case F_PASS: return "PASSWORD";
-    case F_DOMAIN: return "DOMAIN"; case F_PORT: return "PORT"; default: return "?";
+    case F_DOMAIN: return "DOMAIN"; case F_PORT: return "PORT";
+    case F_SNAME: return "SHARE NAME"; case F_SPATH: return "FOLDER"; case F_SUSER: return "USER";
+    case F_SPASS: return "PASSWORD"; default: return "?";
     }
 }
 static unsigned field_max(unsigned f)
@@ -67,10 +74,11 @@ static unsigned field_max(unsigned f)
     if (f <= F_DNS) return 15u;
     if (f == F_HOST) return 15u;
     if (f == F_PORT) return 5u;
+    if (f == F_SNAME) return 12u;
     return 23u;                         /* fits the 200 px box */
 }
-static unsigned first_field(void) { return page ? F_SERVER : F_IP; }
-static unsigned last_field(void) { return page ? F_PORT : F_HOST; }
+static unsigned first_field(void) { return page == 2 ? F_SNAME : page ? F_SERVER : F_IP; }
+static unsigned last_field(void) { return page == 2 ? F_SPASS : page ? F_PORT : F_HOST; }
 static int field_enabled(unsigned f) { return !(page == 0 && dhcp && f <= F_GW); }
 
 /* --- messages ----------------------------------------------------------------- */
@@ -191,6 +199,15 @@ static void smb_key(const char *k, unsigned kl, const char *v, unsigned vl)
     else if (key_is(k, kl, "DOMAIN")) set_field(F_DOMAIN, v, vl);
     else if (key_is(k, kl, "PORT")) set_field(F_PORT, v, vl);
 }
+static void srv_key(const char *k, unsigned kl, const char *v, unsigned vl)
+{
+    if (key_is(k, kl, "ENABLE")) srv_on = (uint8_t)(vl && v[0] != '0' && v[0] != 'N' && v[0] != 'n');
+    else if (key_is(k, kl, "READONLY")) srv_ro = (uint8_t)(vl && v[0] != '0' && v[0] != 'N' && v[0] != 'n');
+    else if (key_is(k, kl, "NAME")) set_field(F_SNAME, v, vl);
+    else if (key_is(k, kl, "PATH")) set_field(F_SPATH, v, vl);
+    else if (key_is(k, kl, "USER")) set_field(F_SUSER, v, vl);
+    else if (key_is(k, kl, "PASSWORD")) set_field(F_SPASS, v, vl);
+}
 static void load_config(void)
 {
     static char t[1024];
@@ -205,6 +222,11 @@ static void load_config(void)
     len = read_file("\\SYSTEM\\SMB.CFG", t, sizeof t);
     smb_file = len >= 0;
     if (len > 0) parse_cfg(t, len, smb_key);
+    copytext(field[F_SNAME], "ATARI", sizeof field[F_SNAME]);
+    copytext(field[F_SPATH], "C:\\", sizeof field[F_SPATH]);
+    len = read_file("\\SYSTEM\\SMBD.CFG", t, sizeof t);
+    srv_file = len >= 0;
+    if (len > 0) parse_cfg(t, len, srv_key);
     /* no NET.CFG yet: start the static fields from what DHCP gave */
     if (!field[F_IP][0] && st.present && st.ip) {
         ip_text(field[F_IP], sizeof field[F_IP], st.ip);
@@ -246,6 +268,12 @@ static void apply(void)
     if (field[F_DNS][0]) { (void)parse_ip(field[F_DNS], &ok); if (!ok) { page = 0; focus = F_DNS; message("WRONG DNS SERVER"); return; } }
     if (smb_touched && (field[F_SERVER][0] || field[F_SHARE][0]) && (!field[F_SERVER][0] || !field[F_SHARE][0])) {
         page = 1; focus = field[F_SERVER][0] ? F_SHARE : F_SERVER; message("SERVER AND SHARE NEEDED"); return; }
+    if (srv_on) {
+        if (!field[F_SNAME][0]) { page = 2; focus = F_SNAME; message("SHARE NAME NEEDED"); return; }
+        if (!(field[F_SPATH][0] == 'C' || field[F_SPATH][0] == 'c') || field[F_SPATH][1] != ':') {
+            page = 2; focus = F_SPATH; message("FOLDER MUST BE ON C:"); return; }
+        if (!field[F_SUSER][0] || !field[F_SPASS][0]) { page = 2; focus = field[F_SUSER][0] ? F_SPASS : F_SUSER; message("USER AND PASSWORD NEEDED"); return; }
+    }
     t[0] = 0;
     cat(t, sizeof t, "# ATOS network (NETWORK.APP)\r\n");
     line(t, sizeof t, "DHCP", dhcp ? "1" : "0");
@@ -262,10 +290,21 @@ static void apply(void)
         if (!save_file("\\SYSTEM\\SMB.CFG", t)) return;
         smb_file = 1; smb_touched = 0;
     }
+    if (srv_touched || srv_file) {
+        t[0] = 0;
+        cat(t, sizeof t, "# ATOS sharing for Windows (NETWORK.APP)\r\n");
+        line(t, sizeof t, "ENABLE", srv_on ? "1" : "0"); line(t, sizeof t, "NAME", field[F_SNAME]);
+        line(t, sizeof t, "PATH", field[F_SPATH]); line(t, sizeof t, "READONLY", srv_ro ? "1" : "0");
+        line(t, sizeof t, "USER", field[F_SUSER]); line(t, sizeof t, "PASSWORD", field[F_SPASS]);
+        if (!save_file("\\SYSTEM\\SMBD.CFG", t)) return;
+        srv_file = 1; srv_touched = 0;
+    }
     r = gui_call(ATOS_CALL_NET, 1u, 0, 0, 0);
     if (r < 0) message("SAVED - ACTIVE AFTER RESTART");
     else if (!(r & 1)) message("SAVED - NO NETUSBEE FOUND");
     else if (field[F_SERVER][0] && !(r & 2)) message("NETWORK SET - SHARE NOT LOADED");
+    else if (srv_on && !(r & 4)) message("SHARING NOT STARTED");
+    else if (page == 2) message(srv_on ? "SHARING ON" : "SHARING OFF");
     else message(dhcp ? "APPLIED - ASKING DHCP" : "APPLIED - STATIC ADDRESS");
     st_poll = hires() - 20000u;           /* refresh the state at once */
 }
@@ -280,7 +319,11 @@ static void add(unsigned kind, int x, int y, unsigned w, unsigned h, unsigned co
 }
 static void text(int x, int y, const char *s) { add(GUI_TEXT, x, y, 0, 0, 0, s); }
 static void button(int x, int y, unsigned w, const char *s) { add(GUI_BEVEL, x, y, w, 22, 0, 0); text(x + 6, y + 3, s); }
-static int field_y(unsigned f) { return f >= F_SERVER ? ROW0_SMB + (int)(f - F_SERVER) * ROW_H : ROW0_NET + (int)f * ROW_H; }
+static int field_y(unsigned f)
+{
+    if (f >= F_SNAME) return ROW0_NET + (int)(f - F_SNAME) * ROW_H;
+    return f >= F_SERVER ? ROW0_SMB + (int)(f - F_SERVER) * ROW_H : ROW0_NET + (int)f * ROW_H;
+}
 static void draw_field(unsigned f)
 {
     char v[40]; int y = field_y(f); unsigned i;
@@ -288,7 +331,7 @@ static void draw_field(unsigned f)
     add(GUI_BEVEL, FX, y, FW, 20, 0, 0);
     list[n - 1].reserved = 1;                         /* sunken = editable box */
     if (!field_enabled(f)) copytext(v, "(FROM DHCP)", sizeof v);
-    else if (f == F_PASS) { for (i = 0; field[f][i] && i < 23u; ++i) v[i] = '*'; v[i] = 0; }
+    else if (f == F_PASS || f == F_SPASS) { for (i = 0; field[f][i] && i < 23u; ++i) v[i] = '*'; v[i] = 0; }
     else if (f == F_DNS && dhcp && !field[f][0]) copytext(v, "(FROM DHCP)", sizeof v);
     else copytext(v, field[f], sizeof v);
     if (f == focus && field_enabled(f)) cat(v, sizeof v, "_");
@@ -307,8 +350,9 @@ static void paint(void)
     char t[40]; unsigned f;
     n = 0;
     add(GUI_FILL, 0, 0, WW, WH, 1, 0);
-    button(4, 8, 108, page == 0 ? "[TCP/IP]" : "TCP/IP");
-    button(116, 8, 108, page == 1 ? "[SHARE N:]" : "SHARE N:");
+    button(4, 8, 104, page == 0 ? "[TCP/IP]" : "TCP/IP");
+    button(112, 8, 104, page == 1 ? "[DRIVE N:]" : "DRIVE N:");
+    button(220, 8, 108, page == 2 ? "[SHARING]" : "SHARING");
     if (page == 0) {
         add(GUI_FRAME, 8, 38, WW - 16, 78, 0, 0);
         if (!st.present) copytext(t, "STATE: NO NETUSBEE ETHERNET", sizeof t);
@@ -325,6 +369,19 @@ static void paint(void)
             text(16, 96, st.present ? t : "INSERT NETUSBEE, RESTART"); }
         button(8, 124, 156, dhcp ? "(o) DHCP (AUTO)" : "( ) DHCP (AUTO)");
         button(172, 124, 156, dhcp ? "( ) STATIC IP" : "(o) STATIC IP");
+    } else if (page == 2) {
+        add(GUI_FRAME, 8, 38, WW - 16, 78, 0, 0);
+        text(16, 44, "THIS ATARI AS A WINDOWS DRIVE");
+        if (st.server_state) { text(16, 62, st.served); }
+        else text(16, 62, srv_on ? "APPLY TO START SHARING" : "SHARING IS OFF");
+        {   char d[12];
+            copytext(t, st.server_state == 2 ? "CLIENTS " : "LOGONS ", sizeof t);
+            number(d, st.server_state == 2 ? st.server_clients : st.server_logons); cat(t, sizeof t, d);
+            cat(t, sizeof t, "  FAILED "); number(d, st.server_failed); cat(t, sizeof t, d);
+            text(16, 78, t); }
+        text(16, 96, "WINDOWS: MAP NETWORK DRIVE");
+        button(8, 124, 156, srv_on ? "[X] SHARE FOLDER" : "[ ] SHARE FOLDER");
+        button(172, 124, 156, srv_ro ? "[X] READ ONLY" : "[ ] READ ONLY");
     } else {
         add(GUI_FRAME, 8, 38, WW - 16, 78, 0, 0);
         text(16, 44, "N: = WINDOWS / SAMBA SHARE");
@@ -336,7 +393,7 @@ static void paint(void)
     for (f = first_field(); f <= last_field(); ++f) draw_field(f);
     button(8, BTN_Y, 156, "APPLY [ENTER]");
     button(172, BTN_Y, 156, "CLOSE [ESC]");
-    text(8, WH - 38, status[0] ? status : (page ? "PASSWORD SAVED AS PLAIN TEXT" : "TAB = NEXT FIELD, F1/F2 = PAGE"));
+    text(8, WH - 38, status[0] ? status : (page ? "PASSWORD SAVED AS PLAIN TEXT" : "TAB = NEXT FIELD, F1-F3 = PAGE"));
     text(8, WH - 20, "ENTER = APPLY   ESC = CLOSE");
     dirty = 0;
     if (gfx(18, (uint32_t)(uintptr_t)list, n, 0) < 0) copytext(status, "DRAW FAILED", sizeof status);
@@ -364,11 +421,13 @@ static void type_char(unsigned ch)
     if (!field_enabled(focus)) return;
     if (focus <= F_DNS) { if (!((ch >= '0' && ch <= '9') || ch == '.')) return; }
     else if (focus == F_PORT) { if (ch < '0' || ch > '9') return; }
+    else if (focus == F_SNAME) { if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '-' || ch == '_')) return; }
     else if (focus == F_HOST) { if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '-')) return; }
     else if (ch < 32u || ch > 126u) return;
     if (l >= field_max(focus)) return;
     v[l] = (char)ch; v[l + 1] = 0;
-    if (focus >= F_SERVER) smb_touched = 1;
+    if (focus >= F_SNAME) srv_touched = 1;
+    else if (focus >= F_SERVER) smb_touched = 1;
     status[0] = 0; dirty = 1;
 }
 static void backspace(void)
@@ -376,7 +435,8 @@ static void backspace(void)
     unsigned l = slen(field[focus]);
     if (!field_enabled(focus) || !l) return;
     field[focus][l - 1] = 0;
-    if (focus >= F_SERVER) smb_touched = 1;
+    if (focus >= F_SNAME) srv_touched = 1;
+    else if (focus >= F_SERVER) smb_touched = 1;
     dirty = 1;
 }
 static void event(const gui_message_t *m)
@@ -389,6 +449,7 @@ static void event(const gui_message_t *m)
         if (scan == 0x01) { quit = 1; return; }
         if (scan == 0x3b) { set_page(0); return; }
         if (scan == 0x3c) { set_page(1); return; }
+        if (scan == 0x3d) { set_page(2); return; }
         if (scan == 0x0f || scan == 0x50) { next_field(1); return; }
         if (scan == 0x48) { next_field(-1); return; }
         if (scan == 0x1c || ch == 13u) { apply(); dirty = 1; return; }
@@ -402,7 +463,11 @@ static void event(const gui_message_t *m)
         unsigned f;
         prev_left = left;
         if (!press || x < 0 || x >= (int)WW || y < 0 || y >= (int)WH) return;
-        if (y >= 8 && y < 30) { if (x < 112) set_page(0); else if (x >= 116 && x < 224) set_page(1); return; }
+        if (y >= 8 && y < 30) { if (x < 108) set_page(0); else if (x >= 112 && x < 216) set_page(1); else if (x >= 220) set_page(2); return; }
+        if (page == 2 && y >= 124 && y < 146) {
+            if (x < 164) srv_on = (uint8_t)!srv_on; else if (x >= 172) srv_ro = (uint8_t)!srv_ro;
+            srv_touched = 1; status[0] = 0; dirty = 1; return;
+        }
         if (page == 0 && y >= 124 && y < 146) {
             dhcp = (uint8_t)(x < 168);
             if (!field_enabled(focus)) next_field(1);
