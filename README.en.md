@@ -28,11 +28,12 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 6. [Building](#building)
 7. [Disk image and CF/SD card](#disk-image-and-cfsd-card)
 8. [Files from a PC: USB stick and FAT32 cards](#files-from-a-pc-usb-stick-and-fat32-cards)
-9. [Network: NetUSBee and drive N: (SMB)](#network-netusbee-and-drive-n-smb)
-10. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
-11. [Configuration](#configuration)
-12. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
-13. [Repository layout and licences](#repository-layout-and-licences)
+9. [Disk manager (DISKS)](#disk-manager-disks)
+10. [Network: NetUSBee and drive N: (SMB)](#network-netusbee-and-drive-n-smb)
+11. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
+12. [Configuration](#configuration)
+13. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
+14. [Repository layout and licences](#repository-layout-and-licences)
 
 ---
 
@@ -384,6 +385,33 @@ checked by an independent FAT32 reader and `fsck.fat` – PASS. `ATOS-USB-DISK-T
 (`tools/usb_disk_test.py`) does the same through a USB stick on the NetUSBee in Hatari (the
 emulator got a mass storage device: `--netusbee on --usb-disk <image>`) – PASS. It has not
 been tested on a real NetUSBee yet.
+
+## Disk manager (DISKS)
+
+Since 30.12.2026 ATOS has a graphical disk manager in the spirit of Windows Disk
+Management and the Amiga HDToolBox: the **Disks** icon on the desktop
+(`\SYSTEM\APP\DISKS.APP`).
+- Left: the disks - IDE master/slave, ACSI 0-7, a USB stick on NetUSBee, floppy A:.
+  The ROM reports the boot disk's size and USB reports its own; other disks are measured
+  by reading ("PROBED").
+- Right: the selected disk - table type, a bar with the partitions (click to select)
+  and the list: drive letter, size, file system, label.
+- Buttons (and keys F1-F7): **NEW AHDI** - an Atari table (TOS/EmuTOS, FAT16, up to 4
+  partitions of max. 512 MB), **NEW MBR** - a PC table (USB stick, a card for a PC:
+  FAT32 from 512 MB, smaller ones FAT16), **ADD** - a partition of SIZE MB (empty = all
+  free space), **DELETE**, **FORMAT** - the selected partition (or a 720 KB floppy in A:),
+  **WRITE** - writes the table and formats the new partitions, **UNDO**. Label from LABEL.
+- Changes stay in the window until written; every write must be confirmed by typing `YES`.
+- **The boot disk is read only.** The disk's volumes go offline before a write and the
+  table is read again after it: new partitions get drive letters without a restart -
+  the letters the disk had before (D: stays D:).
+
+Kernel: a new call `ATOS_CALL_DISK` (99, `include/atos_disk.h`) - disk list, sector read
+and write (ST-RAM bounce buffer; refused for the boot disk and for a disk whose volumes
+are attached), detach and rescan. Tables and formatting: `system/diskcore.c` (the same
+code is checked on the PC: `tests/test_diskcore_host.c` + `fsck.fat`). Hatari test:
+`ATOS-DISKS-TEST.command` (`tools/disks_test.py`) - a blank 1 GB IDE slave, AHDI
+300 + 512 MB, then MBR FAT32, `fsck.fat` on the image.
 
 ## Network: NetUSBee and drive N: (SMB)
 

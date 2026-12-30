@@ -28,11 +28,12 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 6. [Kompilacja](#kompilacja)
 7. [Obraz dysku i karta CF/SD](#obraz-dysku-i-karta-cfsd)
 8. [Pliki z peceta: pendrive i karty FAT32](#pliki-z-peceta-pendrive-i-karty-fat32)
-9. [Sieć: NetUSBee i dysk N: (SMB)](#sieć-netusbee-i-dysk-n-smb)
-10. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
-11. [Konfiguracja](#konfiguracja)
-12. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
-13. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
+9. [Menedżer dysków (DISKS)](#menedżer-dysków-disks)
+10. [Sieć: NetUSBee i dysk N: (SMB)](#sieć-netusbee-i-dysk-n-smb)
+11. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
+12. [Konfiguracja](#konfiguracja)
+13. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
+14. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
 
 ---
 
@@ -383,6 +384,33 @@ pliki, zapisuje nowy plik i katalog, kasuje plik, a obraz po teście sprawdza w�
 FAT32 i `fsck.fat` – PASS. `ATOS-USB-DISK-TEST.command` (`tools/usb_disk_test.py`) robi to
 samo przez pendrive na NetUSBee w Hatari (emulator dostał urządzenie pamięci masowej:
 `--netusbee on --usb-disk <obraz>`) – PASS. Na prawdziwym NetUSBee nie było jeszcze testu.
+
+## Menedżer dysków (DISKS)
+
+Od 30.12.2026 ATOS ma graficzny menedżer dysków w stylu „Zarządzania dyskami” Windows
+i HDToolBoxa z Amigi: ikona **Disks** na pulpicie (`\SYSTEM\APP\DISKS.APP`).
+- Po lewej lista dysków: IDE master/slave, ACSI 0–7, pendrive na NetUSBee, stacja A:.
+  Pojemność podaje ROM (dysk rozruchowy) i USB; inne dyski są mierzone odczytem
+  (dopisek „PROBED”).
+- Po prawej wybrany dysk: rodzaj tablicy, pasek z partycjami (kliknięcie wybiera)
+  i lista: litera dysku, rozmiar, system plików, etykieta.
+- Przyciski (i klawisze F1–F7): **NEW AHDI** – nowa tablica Atari (TOS/EmuTOS, FAT16,
+  do 4 partycji po maks. 512 MB), **NEW MBR** – tablica pecetowa (pendrive, karta dla
+  peceta: FAT32 od 512 MB, mniejsze FAT16), **ADD** – partycja o rozmiarze z pola
+  SIZE MB (puste = całe wolne miejsce), **DELETE**, **FORMAT** – formatowanie wybranej
+  partycji (albo dyskietki 720 KB w A:), **WRITE** – zapis tablicy i formatowanie nowych
+  partycji, **UNDO**. Etykieta z pola LABEL.
+- Zmiany są najpierw tylko w oknie; każdy zapis trzeba potwierdzić wpisaniem `YES`.
+- **Dysk rozruchowy jest tylko do odczytu.** Przed zapisem woluminy dysku są odłączane,
+  a po nim system czyta tablicę ponownie: nowe partycje dostają litery bez restartu –
+  te same, które dysk miał wcześniej (D: zostaje D:).
+
+Jądro: nowe wywołanie `ATOS_CALL_DISK` (99, `include/atos_disk.h`) – lista dysków,
+odczyt i zapis sektorów (bufor w ST-RAM, odmowa dla dysku rozruchowego i dysku
+z podłączonymi woluminami), odłączenie i ponowny odczyt tablicy. Tablice i formatowanie:
+`system/diskcore.c` (ten sam kod sprawdzany na pececie: `tests/test_diskcore_host.c`
++ `fsck.fat`). Test w Hatari: `ATOS-DISKS-TEST.command` (`tools/disks_test.py`) – pusty
+dysk 1 GB jako IDE slave, AHDI 300 + 512 MB, potem MBR FAT32, `fsck.fat` obrazu.
 
 ## Sieć: NetUSBee i dysk N: (SMB)
 

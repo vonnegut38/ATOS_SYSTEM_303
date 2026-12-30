@@ -171,6 +171,15 @@ int kpart_add_device(uint8_t device)
             --volume_count;}
         else{++added;++i;}
     }
+    /* a new layout on the device (DISKS.APP): its old letters first, in order,
+       so D: stays D: after repartitioning instead of drifting to the end */
+    for(i=first;i<volume_count;){
+        for(j=0;j<first;++j)if(volumes[j].device==device&&!volumes[j].accessible)break;
+        if(j<first){uint8_t k;volumes[j]=volumes[i];volumes[j].accessible=1;
+            for(k=i;k+1u<volume_count;++k)volumes[k]=volumes[k+1u];
+            --volume_count;}
+        else ++i;
+    }
     (void)kblock_select(old);
     return st==KPART_IO_FAILED?-1:added;
 }

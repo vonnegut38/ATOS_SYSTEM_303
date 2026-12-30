@@ -1289,3 +1289,127 @@ void knet_test_dhcp(void)
     int r=kfat_save_path("\\SYSTEM\\NET.CFG",cfg,sizeof cfg-1u);
     kdbg_netfs[7]=r<0?0x80000000u|(uint32_t)-r:(uint32_t)knet_user_call(1u,0,0)+0x100u;
 }
+
+/* ---- ATOS_CALL_DISK (99): raw disk access for DISKS.APP, 30.12.2026 -------
+   Reads and writes go straight to the transport through an own ST-RAM staging
+   buffer (ACSI DMA cannot reach TT-RAM), so the block layer's device and its
+   cache are left alone; a write to the device the block layer is on drops its
+   cache.  Writes are refused for the boot device and while volumes of the
+   device are attached (DISKS.APP detaches them first). */
+#include "atos_disk.h"
+#define DISK_OWNER 0x0102u
+static uint8_t *disk_stage;
+static uint8_t disk_probed[ATOS_DISK_MAX];
+static uint32_t disk_probe_size[ATOS_DISK_MAX];
+uint32_t kdbg_disk[6];   /* 0 lists, 1 reads, 2 writes, 3 refused, 4 detach, 5 rescan */
+static int disk_present(uint8_t dev)
+{
+    if(dev<8u)return module_services&&(module_services->acsi_devices&(1u<<dev));
+    if(dev==0x80u||dev==0x81u)return module_services&&(module_services->ide_units&(1u<<(dev&1u)));
+    if(dev==BLOCK_USB_ID)return usb_storage_ok();
+    return 0;
+}
+static int disk_slot(uint8_t dev){return dev<8u?(int)dev:dev==0x80u?8:dev==0x81u?9:dev==BLOCK_USB_ID?10:-1;}
+static int disk_raw(uint8_t dev,uint32_t lba,uint16_t n,void *buf,int write)
+{
+    if(!disk_stage)disk_stage=(uint8_t *)kmem_alloc(8u*512u,512u,DISK_OWNER,KMEM_READ|KMEM_WRITE|KMEM_SUPERVISOR,0);
+    if(!disk_stage||!n||n>8u)return 0;
+    if(write){uint8_t *d=disk_stage;const uint8_t *s=(const uint8_t *)buf;uint32_t i;for(i=0;i<(uint32_t)n*512u;i++)d[i]=s[i];
+        if(!kernel_acsi_write_blocks(dev,lba,n,disk_stage))return 0;
+        if(kblock_device()==dev)kblock_cache_clear();
+        return 1;}
+    if(!kernel_acsi_read_blocks(dev,lba,n,disk_stage))return 0;
+    {uint8_t *d=(uint8_t *)buf;uint32_t i;for(i=0;i<(uint32_t)n*512u;i++)d[i]=disk_stage[i];}
+    return 1;
+}
+/* Capacity: USB reports it, the ROM queried the boot disk; anything else is
+   found by binary search on readable sectors (a read past the end fails). */
+static uint32_t disk_capacity(uint8_t dev,uint8_t *estimated)
+{
+    int k=disk_slot(dev);uint32_t lo,hi;
+    *estimated=0;
+    if(dev==BLOCK_USB_ID&&usb_storage->msd_blocks)return usb_storage->msd_blocks(usb_storage_handle);
+    if(module_services&&module_services->disk_known&&module_services->disk_sectors&&kpart_count()&&dev==kpart_boot_device())
+        return module_services->disk_sectors;
+    if(k<0)return 0;
+    *estimated=1;
+    if(disk_probed[k])return disk_probe_size[k];
+    if(!disk_stage)(void)disk_raw(dev,0,0,0,0);
+    if(!disk_stage||!kernel_acsi_read_blocks(dev,0,1,disk_stage))return 0;
+    lo=1u;hi=0x10000000u;              /* lo readable count, hi unreadable (LBA28 limit) */
+    while(hi-lo>1u){uint32_t mid=lo+(hi-lo)/2u;
+        if(kernel_acsi_read_blocks(dev,mid-1u,1,disk_stage))lo=mid;else hi=mid;}
+    disk_probed[k]=1;disk_probe_size[k]=lo;
+    return lo;
+}
+static void disk_name(uint8_t dev,char *o)
+{
+    const char *s;unsigned i=0;
+    if(module_services&&module_services->disk_known&&module_services->disk_name[0]&&kpart_count()&&dev==kpart_boot_device()){
+        for(i=0;i<23u&&module_services->disk_name[i];i++)o[i]=module_services->disk_name[i];
+        o[i]=0;return;}
+    s=dev==0x80u?"IDE MASTER":dev==0x81u?"IDE SLAVE":dev==BLOCK_USB_ID?"USB STICK":"ACSI ";
+    while(*s)o[i++]=*s++;
+    if(dev<8u)o[i++]=(char)('0'+dev);
+    o[i]=0;
+}
+static int disk_busy(uint8_t dev)
+{uint8_t v;for(v=0;v<kpart_count();v++)if(kpart_device(v)==dev&&kpart_accessible(v))return 1;return 0;}
+int32_t kdisk_user_call(uint32_t op,uint32_t arg,void *p0,void *p1)
+{
+    uint8_t dev=(uint8_t)arg;
+    if(op==0u){
+        static const uint8_t order[11]={0x80u,0x81u,0,1,2,3,4,5,6,7,BLOCK_USB_ID};
+        atos_disk_info_t *o=(atos_disk_info_t *)p0;unsigned i,n=0;uint8_t v;
+        ++kdbg_disk[0];
+        for(i=0;i<11u&&n<arg;i++){
+            uint8_t d=order[i],est;atos_disk_info_t *e=&o[n];uint8_t *z=(uint8_t *)e;unsigned j;
+            if(!disk_present(d))continue;
+            for(j=0;j<sizeof(*e);j++)z[j]=0;
+            e->dev=d;e->sectors=disk_capacity(d,&est);
+            if(est)e->flags|=ATOS_DISK_SIZE_EST;
+            if(d==BLOCK_USB_ID)e->flags|=ATOS_DISK_REMOVABLE;
+            if(kpart_count()&&d==kpart_boot_device())e->flags|=ATOS_DISK_BOOT;
+            for(v=0;v<kpart_count();v++)if(kpart_device(v)==d&&kpart_accessible(v)){
+                if(!e->volumes)e->first_letter=(uint8_t)('C'+v);
+                e->volumes++;e->flags|=ATOS_DISK_MOUNTED;}
+            disk_name(d,e->name);
+            n++;
+        }
+        return (int32_t)n;
+    }
+    if(op==1u||op==2u){
+        uint16_t n=(uint16_t)(arg>>16);uint32_t lba=(uint32_t)(uintptr_t)p1;
+        if(!disk_present(dev)||!n||n>8u)return -1;
+        if(op==2u){
+            if(kpart_count()&&dev==kpart_boot_device()){++kdbg_disk[3];return -13;}
+            if(disk_busy(dev)){++kdbg_disk[3];return -16;}
+            ++kdbg_disk[2];
+        }else ++kdbg_disk[1];
+        return disk_raw(dev,lba,n,p0,op==2u)?0:-5;
+    }
+    if(op==3u){
+        unsigned s;
+        if(!disk_present(dev))return -1;
+        if(kpart_count()&&dev==kpart_boot_device())return -13;
+        /* a console still standing on one of its drives goes back to C: */
+        for(s=0;s<SESSION_COUNT;s++)
+            if((session_drive_valid&(1u<<s))&&kpart_device(session_drive[s])==dev){
+                session_drive[s]=boot_drive_index();
+                (void)kfat_select_session(s);
+                if(kblock_select(kpart_boot_device()))(void)kfat_mount(kpart_boot_start(),kpart_boot_id());}
+        kpart_remove_device(dev);
+        (void)kfat_select_session(ksessions_current());
+        ++kdbg_disk[4];
+        return 0;
+    }
+    if(op==4u){
+        int k=disk_slot(dev),r;
+        if(!disk_present(dev))return -1;
+        if(k>=0)disk_probed[k]=0;
+        ++kdbg_disk[5];
+        r=kpart_add_device(dev);
+        return r;
+    }
+    return -1;
+}

@@ -81,6 +81,20 @@ i w Commanderze widac na razie skroty 8.3 (np. DLUGIP~1.TXT). Haslo jest w pliku
 zaloz w Windows osobne konto tylko do tego udzialu. Udzial z wymuszonym
 szyfrowaniem SMB3 nie zadziala.
 
+4c. Menedzer dyskow (DISKS)
+--------------------------
+Ikona Disks na pulpicie. Po lewej dyski (IDE, ACSI, pendrive, A:), po
+prawej partycje wybranego dysku. Klawisze: strzalki gora/dol - dysk,
+lewo/prawo - partycja, TAB - pole SIZE MB / LABEL.
+  F1 NEW AHDI  nowa tablica Atari (TOS/EmuTOS), FAT16, max 512 MB/part.
+  F2 NEW MBR   tablica PC (pendrive): FAT32 od 512 MB, mniejsze FAT16
+  F3 ADD       partycja SIZE MB (puste pole = cale wolne miejsce)
+  F4 DELETE    F5 FORMAT    F6 WRITE (tablica + formatowanie)  F7 UNDO
+Kazdy zapis: wpisz YES i ENTER. Dysk rozruchowy (C:) jest tylko do
+odczytu. Po zapisie nowe partycje dostaja litery od razu, bez restartu.
+Pendrive do peceta: F2, F3, F6. Dyskietka: wybierz FLOPPY A:, F5.
+UWAGA: wersja testowa - na dysku z danymi najpierw zrob kopie.
+
 5. Menu, skroty, pliki SLV/TOS.CFG
 ----------------------------------
 Bez zmian od beta2 - patrz BETA2-CZYTAJ.TXT, rozdzialy 4-5a.
@@ -92,6 +106,7 @@ kilka okien plikow naraz.
 - Karta Aramis i PCI sprawdzone tylko w Hatari (plytki przed produkcja).
 - Tryb ST tylko na 68030.
 - NetUSBee (pendrive, siec, SMB) sprawdzone tylko w emulatorze.
+- DISKS sprawdzony w emulatorze (IDE); pendrive i ACSI - prosze o test.
 - Prosze o test STRESS 30 na prawdziwym sprzecie (Terminal) i zdjecie
   wyniku.
 - Ekran bledu (PANIC) moze byc nieczytelny na karcie PCI 8 bpp.

@@ -173,6 +173,8 @@ enum atos_app_syscall {
                                    d1=1 apply: NET.SYS and SMB.SYS re-read
                                    \SYSTEM\NET.CFG / SMB.CFG -> bit 0 network
                                    reconfigured, bit 1 drive N: ready */
+    ATOS_CALL_DISK = 99,         /* 30.12.2026: raw disk access for DISKS.APP,
+                                   see include/atos_disk.h */
     ATOS_CALL_UI_PUBLISH = 96    /* d1=count (<= ATOS_UI_ITEMS), a0=atos_ui_item_t[]:
                                    the named items on screen (include/atos_stats.h),
                                    replacing what this process published before */

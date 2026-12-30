@@ -328,6 +328,7 @@ static int user_pc_valid_image(const uint8_t *image,uint32_t memory_size,uint32_
 void kernel_user_end(void);
 void kernel_exception_bind(const boot_handoff_t *h){services=h;}
 #include "kernel_mmu.h"
+#include "atos_disk.h"
 /* Punkt 1: wejscie do procesu laduje jego drzewo stron (obraz, stos, bloki
    ALLOC - te same obszary, ktore sprawdza user_process_range).  Proces bez
    wlasnego stosu albo obrazu dziala bez ochrony (tlumaczenie wylaczone). */
@@ -2516,6 +2517,14 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
             kernel_image_cache_sync(kernel_cpu_type);
         }
         user_syscall_result=kernel_cache_off?0:1;return 0;}
+    if(call==99u){extern int32_t kdisk_user_call(uint32_t,uint32_t,void *,void *);
+        /* DISKS.APP (include/atos_disk.h): 0 list, 1 read, 2 write, 3 detach, 4 rescan */
+        if(argument0==0u&&(!argument1||argument1>ATOS_DISK_MAX||!user_write_aligned(pointer0,argument1*sizeof(atos_disk_info_t),2u))){
+            user_syscall_result=-0x3c0;return 0;}
+        if(argument0==1u||argument0==2u){uint32_t n=argument1>>16;
+            if(!n||n>8u||(argument0==1u?!user_write_range(pointer0,n*512u):!user_range(pointer0,n*512u))){
+                user_syscall_result=-0x3c0;return 0;}}
+        user_syscall_result=(uint32_t)kdisk_user_call(argument0,argument1,pointer0,pointer1);return 0;}
     if(call==98u){extern int32_t knet_user_call(uint32_t,void *,uint32_t);
         /* NETWORK.APP: status (d1=0, a0 buffer, d2 size) / apply NET.CFG+SMB.CFG (d1=1) */
         if(argument0==0u&&(!argument1||argument1>512u||!user_write_aligned(pointer0,argument1,2u))){

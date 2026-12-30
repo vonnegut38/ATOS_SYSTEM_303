@@ -103,6 +103,7 @@ all: build/system/SETTINGS.APP build/system/FILEOPS.APP build/system/UNPACK.APP 
 all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
 all: build/system/NETWORK.APP
+all: build/system/DISKS.APP
 all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS build/system/NET.SYS build/system/SMB.SYS build/system/SMBD.SYS
 
 build/boot/mmu030.o: boot/mmu030.S
@@ -2245,6 +2246,16 @@ build/system/network_app.o: system/network_app.c include/gui_app.h include/atos_
 build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_app.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
 	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/network_app.elf $(filter %.o,$^) -lgcc
 	$(OBJCOPY) -O binary build/system/network_app.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# ---- 30.12.2026: DISKS.APP - disk manager (partitions, format; ATOS_CALL_DISK) ----
+build/system/diskcore.o: system/diskcore.c include/diskcore.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/disks_app.o: system/disks_app.c include/gui_app.h include/atos_disk.h include/diskcore.h include/app_abi.h
+	$(CC) $(GUI_APP_CFLAGS) -MMD -MP -c $< -o $@
+build/system/DISKS.APP: build/system/gui_app_runtime.o build/system/disks_app.o build/system/diskcore.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/disks_app.elf $(filter %.o,$^) -lgcc
+	$(OBJCOPY) -O binary build/system/disks_app.elf $@
 	python3 tools/patch_boot_checksum.py $@
 
 # ---- 30.12.2026: SMBD.SYS - SMB2 server (an Atari folder as a Windows drive) ----
