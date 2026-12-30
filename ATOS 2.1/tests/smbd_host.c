@@ -17,15 +17,27 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
+#include <ctype.h>
+#include <strings.h>
 #include "../system/smbd_module.c"
 
 static char base[512];
 static void host_path(char *o, const char *p)
 {
-    const char *q = p;
+    /* case-insensitive like the ATOS kernel: each component is looked up */
+    const char *q = p; char comp[300]; size_t n;
     if (q[0] && q[1] == ':') q += 2;
     snprintf(o, 1024, "%s", base);
-    for (; *q; ++q) { size_t n = strlen(o); o[n] = *q == '\\' ? '/' : *q; o[n + 1] = 0; }
+    while (*q) {
+        DIR *d; struct dirent *e;
+        while (*q == '\\') ++q;
+        if (!*q) break;
+        for (n = 0; *q && *q != '\\' && n < sizeof comp - 1; ++q) comp[n++] = *q;
+        comp[n] = 0;
+        d = opendir(o);
+        if (d) { while ((e = readdir(d))) if (!strcasecmp(e->d_name, comp)) { snprintf(comp, sizeof comp, "%s", e->d_name); break; } closedir(d); }
+        n = strlen(o); snprintf(o + n, 1024 - n, "/%s", comp);
+    }
 }
 static uint32_t dos_dt(time_t t)
 {
@@ -46,6 +58,23 @@ static int f_list(const char *p, kfiles_list_cb cb, void *ctx)
         snprintf(f, sizeof f, "%s/%s", h, e->d_name);
         if (stat(f, &st)) continue;
         if (!cb(e->d_name, (uint32_t)st.st_size, S_ISDIR(st.st_mode) ? 0x10u : 0x20u, dos_dt(st.st_mtime), ctx)) break;
+    }
+    closedir(d);
+    return 0;
+}
+static int f_list_long(const char *p, kfiles_list_long_cb cb, void *ctx)
+{
+    char h[1024], f[1400], sn[13]; DIR *d; struct dirent *e; struct stat st; unsigned n = 0;
+    host_path(h, p);
+    d = opendir(h); if (!d) return -1;
+    while ((e = readdir(d))) {
+        size_t i, l = strlen(e->d_name);
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(f, sizeof f, "%s/%s", h, e->d_name);
+        if (stat(f, &st)) continue;
+        if (l <= 12 && valid83(e->d_name, (uint32_t)l)) { for (i = 0; i <= l; ++i) sn[i] = (char)toupper((unsigned char)e->d_name[i]); }
+        else snprintf(sn, sizeof sn, "LONG%04u.LFN", ++n);
+        if (!cb(sn, e->d_name, (uint32_t)st.st_size, S_ISDIR(st.st_mode) ? 0x10u : 0x20u, dos_dt(st.st_mtime), ctx)) break;
     }
     closedir(d);
     return 0;
@@ -122,6 +151,7 @@ int main(int argc, char **argv)
     nsvc.tcp_recv = n_recv; nsvc.tcp_close = n_close; nsvc.tcp_listen = n_listen; nsvc.tcp_accept = n_accept; nsvc.hostname = "MEGAST";
     fsvc.magic = KERNEL_FILES_MAGIC; fsvc.version = 1; fsvc.size = sizeof fsvc; fsvc.stat = f_stat; fsvc.list = f_list; fsvc.read = f_read;
     fsvc.save = f_save; fsvc.create = f_create; fsvc.mkdir = f_mkdir; fsvc.remove = f_remove; fsvc.move = f_move; fsvc.space = f_space;
+    if (!getenv("SMBD_SHORT")) fsvc.list_long = f_list_long;
     snprintf(cfg, sizeof cfg, "ENABLE=1\r\nNAME=ATARI\r\nPATH=C:\\\r\nUSER=%s\r\nPASSWORD=%s\r\nREADONLY=%s\r\nPORT=%s\r\n",
              argv[3], argv[4], argc > 5 ? argv[5] : "0", argv[1]);
     if (!smbd_module_main(&api)) { puts("init failed"); return 1; }

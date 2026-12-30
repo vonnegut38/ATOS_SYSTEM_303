@@ -365,8 +365,16 @@ How to move files from a PC:
    on IDE).
 3. In ATOS the files appear under the next drive letter, e.g. `E:`.
 
-Limitations: **8.3 names** only (long Windows names are skipped, the file shows under its
-short name such as `LONGNA~1.TXT`, and ATOS writes 8.3 names); exFAT and NTFS are not
+**Long names (VFAT, since 30.12.2026)** – the kernel's FAT layer reads and writes long names
+like Windows: a file opens under its long name or its 8.3 alias, in any part of a path; a new
+file, a new folder, a rename and a move write the long-name entries and an alias
+`NAME~1.EXT`, a delete and a move clear them – in the same transaction as the 8.3 entry (the
+reset-safety stays).  A full directory grows by a cluster.  Characters: ASCII and the Latin
+letters of the Atari character set (ä, é, ö, ü…) both ways, Polish letters read as plain
+letters.  Today long names show over the network (the SMB server); file windows, Commander
+and TOS programs still show 8.3 names (next step: new ABI calls for applications).
+
+Limitations: exFAT and NTFS are not
 supported; NetUSBee transfers are polled (no interrupts), so they are slower than IDE.
 
 Tests: `ATOS-FAT32-TEST.command` (`tools/fat32_test.py`) builds an MBR + FAT32 image with
@@ -451,14 +459,14 @@ as a network drive ("Map network drive", e.g. `\\MEGAST\ATARI` or `\\192.168.1.5
 In Windows: Explorer → This PC → Map network drive → `\\MEGAST\ATARI`, tick "Connect using
 different credentials" and give the user and password from the SHARING page.
 
-Limits: **8.3 names** only (Windows refuses a file with a long name with a name error –
-shorten it before copying); drive C: only; a file written from Windows is kept in memory and
+Long names work (VFAT in the kernel): Windows sees and creates files with long names.
+Limits: drive C: only; a file written from Windows is kept in memory and
 written to the Atari disk when it is closed (up to 32 MB per file); no change notifications
 (refresh Explorer with F5); speed is bounded by the NetUSBee (tens of KB/s).
 
 Tests: `ATOS-SMBD-TEST.command` (`tools/smbd_test.py`) – in Hatari slirp forwards the Mac's port
 44500 to the Atari's 445; an impacket client (SMB2 + NTLMv2 + SPNEGO, like Windows) logs on,
-reads, writes, makes a folder, moves, deletes; a wrong password and a long name are refused;
+reads, writes, makes a folder, moves, deletes, uses long names; a wrong password is refused;
 the image is checked with fsck afterwards.  The server is also tested on the host
 (`tests/smbd_host.c`) with impacket and smbprotocol clients – the latter requires signing and
 uses compound requests.

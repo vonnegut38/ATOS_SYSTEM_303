@@ -62,12 +62,14 @@ static void s16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v 
 static void s32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void s64(uint8_t *p, uint64_t v) { s32(p, (uint32_t)v); s32(p + 4, (uint32_t)(v >> 32)); }
 static char upc(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
+static int eq_ci(const char *a, const char *b) { while (*a && *b) { if (upc(*a) != upc(*b)) return 0; ++a; ++b; } return !*a && !*b; }
 static uint32_t slen(const char *s) { uint32_t n = 0; while (s[n]) ++n; return n; }
 static uint32_t now(void) { if (timer->poll) (void)timer->poll(); return timer->ticks(); }
+static uint16_t char_ucs(char c);
 static uint32_t to_u16(uint8_t *o, const char *s, int upper)
 {
     uint32_t n = 0;
-    for (; *s; ++s) { char c = upper ? upc(*s) : *s; o[n++] = (uint8_t)c; o[n++] = 0; }
+    for (; *s; ++s) { uint16_t c = upper ? (uint16_t)(uint8_t)upc(*s) : char_ucs(*s); o[n++] = (uint8_t)c; o[n++] = (uint8_t)(c >> 8); }
     return n;
 }
 static int u16_eq_ci(const uint8_t *u, uint32_t bytes, const char *s)
@@ -115,24 +117,28 @@ static uint8_t server_guid[16];
 
 /* --- open files ------------------------------------------------------------------- */
 #define HANDLES 24u
+#define KPATH 300u                       /* kernel path: long names */
 typedef struct {
     uint8_t used, conn, is_dir, delete_on_close, dirty, writable, tid;
     uint8_t attr, any;
     uint16_t gen;
     uint32_t size, dt;
-    char path[96];                     /* kernel path */
+    char path[KPATH];                  /* kernel path */
     uint8_t *wbuf;                     /* write buffer (whole file), 0 = none */
     uint32_t wcap;
     uint32_t dir_pos;                  /* next directory entry index */
     char pattern[16];
 } handle_t;
-static handle_t handles[HANDLES];
+static handle_t *handles;              /* HANDLES, kernel memory (keeps BSS small for PC16) */
 static uint16_t gen_counter = 1;
 
 /* directory cache (one directory listed at a time) */
 #define DIR_MAX 512u
-typedef struct { char name[13]; uint8_t attr; uint32_t size, dt; } dirent_t;
+typedef struct { char sname[13]; uint8_t attr; uint16_t noff; uint32_t size, dt; } dirent_t;
+#define NAMES_BYTES 65536u
 static dirent_t *dcache;
+static char *dnames;                     /* long names of the cached directory */
+static uint32_t dnames_used;
 static uint32_t dcache_count;
 static int dcache_owner = -1;
 static uint16_t dcache_gen;
@@ -142,6 +148,8 @@ static uint32_t rnd(void)
     rnd_state ^= now() * 2654435761u; rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5;
     return rnd_state;
 }
+
+static int long_ok(void) { return fs->size >= sizeof(*fs) && fs->list_long != 0; }
 
 /* --- status codes -------------------------------------------------------------- */
 #define ST_OK 0x00000000u
@@ -187,6 +195,24 @@ static uint32_t fs_status(int r)
 }
 
 /* --- names ------------------------------------------------------------------------ */
+/* Atari character set 0x80-0xA5 <-> Unicode (the kernel's long names use it) */
+static const uint16_t atari_ucs[38] = {
+    0x00C7,0x00FC,0x00E9,0x00E2,0x00E4,0x00E0,0x00E5,0x00E7,0x00EA,0x00EB,0x00E8,0x00EF,0x00EE,0x00EC,0x00C4,0x00C5,
+    0x00C9,0x00E6,0x00C6,0x00F4,0x00F6,0x00F2,0x00FB,0x00F9,0x00FF,0x00D6,0x00DC,0x00A2,0x00A3,0x00A5,0x00DF,0x0192,
+    0x00E1,0x00ED,0x00F3,0x00FA,0x00F1,0x00D1};
+static char ucs_char(uint16_t u)
+{
+    uint32_t i;
+    if (u >= 0x20u && u < 0x7fu) return (char)u;
+    for (i = 0; i < 38u; ++i) if (atari_ucs[i] == u) return (char)(0x80u + i);
+    return '_';
+}
+static uint16_t char_ucs(char c)
+{
+    uint8_t b = (uint8_t)c;
+    if (b < 0x80u) return b;
+    return b < 0x80u + 38u ? atari_ucs[b - 0x80u] : '_';
+}
 static int valid83(const char *s, uint32_t n)
 {
     uint32_t i, b = 0, e = 0, dot = 0;
@@ -202,12 +228,14 @@ static int valid83(const char *s, uint32_t n)
     return !dot || e > 0;
 }
 /* SMB name (UTF-16, '\' separated, relative to the share) -> kernel path.
+   Long names when the kernel has them (case kept), else 8.3 only.
    0 ok, else a status. */
 static uint32_t make_path(char *out, uint32_t cap, const uint8_t *u, uint32_t bytes)
 {
     uint32_t o = 0, i = 0, n = bytes / 2u, k;
     const char *r = cfg_path;
-    char comp[16];
+    static char comp[260];
+    int lng = long_ok();
     while (*r && o + 1u < cap) out[o++] = upc(*r++);
     while (o > 3u && out[o - 1] == '\\') --o;                  /* "C:\DIR\" -> "C:\DIR" */
     if (o == 2u) out[o++] = '\\';                              /* "C:" -> "C:\" */
@@ -220,14 +248,16 @@ static uint32_t make_path(char *out, uint32_t cap, const uint8_t *u, uint32_t by
             uint16_t ch = l16(u + 2 * i++);
             if (ch == ':') return ST_OBJECT_NAME_NOT_FOUND;    /* alternate data streams */
             if (ch == 0) break;
-            if (ch > 126u || c >= 13u) return ST_OBJECT_NAME_INVALID;
+            if (c >= 255u) return ST_OBJECT_NAME_INVALID;
+            if (ch < 32u || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') return ST_OBJECT_NAME_INVALID;
+            if (ch > 126u) { if (!lng) return ST_OBJECT_NAME_INVALID; comp[c++] = ucs_char(ch); continue; }
             comp[c++] = (char)ch;
         }
         if (!c) continue;
-        if (!valid83(comp, c)) return ST_OBJECT_NAME_INVALID;
+        if (!lng && !valid83(comp, c)) return ST_OBJECT_NAME_INVALID;
         if (o + c + 2u >= cap) return ST_OBJECT_NAME_INVALID;
         if (out[o - 1] != '\\') out[o++] = '\\';
-        for (k = 0; k < c; ++k) out[o++] = upc(comp[k]);
+        for (k = 0; k < c; ++k) out[o++] = lng ? comp[k] : upc(comp[k]);
         out[o] = 0;
     }
     return 0;
@@ -250,47 +280,67 @@ static void split_parent(const char *p, char *parent, char *leaf)
     if (cut == 2u) parent[cut++] = '\\';                       /* "C:\" */
     parent[cut] = 0;
     for (i = 0, cut = 0; p[i]; ++i) if (p[i] == '\\') cut = i + 1;
-    for (i = 0; p[cut + i] && i < 12u; ++i) leaf[i] = p[cut + i];
+    for (i = 0; p[cut + i] && i < 255u; ++i) leaf[i] = p[cut + i];
     leaf[i] = 0;
+}
+/* one listing, both kernels: entries go to on_entry(short, long, ...) */
+typedef int (*entry_fn)(const char *sn, const char *ln, uint32_t size, uint32_t attr, uint32_t dt, void *ctx);
+static entry_fn list_fn;
+static void *list_ctx;
+static int list_short(const char *name, uint32_t size, uint32_t attr, uint32_t dt, void *ctx)
+{ (void)ctx; return list_fn(name, name, size, attr, dt, list_ctx); }
+static int fs_list(const char *path, entry_fn fn, void *ctx)
+{
+    list_fn = fn; list_ctx = ctx;
+    if (long_ok()) return fs->list_long(path, (kfiles_list_long_cb)fn, ctx);
+    return fs->list(path, list_short, 0);
 }
 /* stat with date: the size/attributes come from the parent listing */
 typedef struct { const char *want; uint32_t size, dt; uint8_t attr, found; } find_t;
-static int find_cb(const char *name, uint32_t size, uint32_t attr, uint32_t dt, void *ctx)
+static int find_cb(const char *sn, const char *ln, uint32_t size, uint32_t attr, uint32_t dt, void *ctx)
 {
-    find_t *f = ctx; uint32_t i;
-    for (i = 0; name[i] && f->want[i] && upc(name[i]) == f->want[i]; ++i) {}
-    if (name[i] || f->want[i]) return 1;
+    find_t *f = ctx;
+    if (!eq_ci(ln, f->want) && !eq_ci(sn, f->want)) return 1;
     f->size = size; f->attr = (uint8_t)attr; f->dt = dt; f->found = 1;
     return 0;
 }
 static int stat_full(const char *path, uint32_t *size, uint8_t *attr, uint32_t *dt)
 {
-    char parent[96], leaf[13];
+    static char parent[KPATH], leaf[256];
     find_t f;
     if (is_root(path)) { *size = 0; *attr = 0x10; *dt = 0; return 0; }
     if (path[0] && path[1] == ':' && path[2] == '\\' && !path[3]) { *size = 0; *attr = 0x10; *dt = 0; return 0; }
     split_parent(path, parent, leaf);
     mzero(&f, sizeof f); f.want = leaf;
-    if (fs->list(parent, find_cb, &f) < 0) return -2;          /* parent missing */
+    if (fs_list(parent, find_cb, &f) < 0) return -2;           /* parent missing */
     if (!f.found) return -1;
     *size = (f.attr & 0x10) ? 0 : f.size; *attr = f.attr; *dt = f.dt;
     return 0;
 }
-static int dir_cb(const char *name, uint32_t size, uint32_t attr, uint32_t dt, void *ctx)
+static int dir_cb(const char *sn, const char *ln, uint32_t size, uint32_t attr, uint32_t dt, void *ctx)
 {
     dirent_t *e;
+    uint32_t i, n = slen(ln);
     (void)ctx;
-    if (dcache_count >= DIR_MAX) return 0;
-    if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) return 1;
+    if (dcache_count >= DIR_MAX || dnames_used + n + 1u > NAMES_BYTES) return 0;
+    if (ln[0] == '.' && (!ln[1] || (ln[1] == '.' && !ln[2]))) return 1;
     e = &dcache[dcache_count++];
-    { uint32_t i; for (i = 0; name[i] && i < 12u; ++i) e->name[i] = name[i]; e->name[i] = 0; }
+    for (i = 0; sn[i] && i < 12u; ++i) e->sname[i] = sn[i];
+    e->sname[i] = 0;
+    e->noff = (uint16_t)dnames_used;
+    for (i = 0; i <= n; ++i) dnames[dnames_used + i] = ln[i];
+    dnames_used += n + 1u;
     e->attr = (uint8_t)attr; e->size = (attr & 0x10) ? 0 : size; e->dt = dt;
     return 1;
 }
+static int dcache_fill(const char *path)
+{
+    dcache_owner = -1; dcache_count = 0; dnames_used = 0;
+    return fs_list(path, dir_cb, 0);
+}
 static int dir_entries_empty(const char *path)
 {
-    dcache_owner = -1; dcache_count = 0;
-    if (fs->list(path, dir_cb, 0) < 0) return 1;
+    if (dcache_fill(path) < 0) return 1;
     return dcache_count == 0;
 }
 static int wild_match(const char *p, const char *n)
@@ -661,7 +711,7 @@ static uint32_t do_create(void)
     uint32_t disp = l32(q + 36), opts = l32(q + 40), access = l32(q + 24);
     uint32_t noff = l16(q + 44), nlen = l16(q + 46), st, size = 0, dt = 0, action = 1;
     uint8_t attr = 0;
-    char path[96];
+    static char path[KPATH];
     int r, i, exists, want_write;
     if (l32(req + 36) == TID_IPC) return error_body(ST_OBJECT_NAME_NOT_FOUND);
     if (nlen && (noff < HDR || noff + nlen > req_len)) return error_body(ST_INVALID_PARAMETER);
@@ -823,9 +873,10 @@ static uint32_t entry_size(unsigned klass, uint32_t nlen)
     default: return 0;
     }
 }
-static void put_entry(uint8_t *e, unsigned klass, const char *name, uint32_t size, uint8_t attr, uint32_t dt, uint32_t index)
+static uint32_t u16_len(const char *s) { return slen(s) * 2u; }
+static void put_entry(uint8_t *e, unsigned klass, const char *name, const char *sname, uint32_t size, uint8_t attr, uint32_t dt, uint32_t index)
 {
-    uint32_t nlen = slen(name) * 2u, a = attr & 0x37u, base = entry_size(klass, 0), i;
+    uint32_t nlen = u16_len(name), a = attr & 0x37u, base = entry_size(klass, 0);
     if (!(a & 0x10u) && !(a & 0x27u)) a = 0x80u;
     if (cfg_readonly) a |= 0x01u;
     s32(e + 4, index);
@@ -834,10 +885,11 @@ static void put_entry(uint8_t *e, unsigned klass, const char *name, uint32_t siz
     s64(e + 40, size); s64(e + 48, alloc_size(size));
     s32(e + 56, a); s32(e + 60, nlen);
     if (klass == 0x03 || klass == 0x25) {
-        e[68] = (uint8_t)nlen; to_u16(e + 70, name, 0);
+        uint32_t sl = slen(sname) > 12u ? 24u : u16_len(sname);
+        e[68] = (uint8_t)sl; if (sl) to_u16(e + 70, sname, 0);
         if (klass == 0x25) s64(e + 96, (uint64_t)index + 1000u);
     } else if (klass == 0x26) s64(e + 72, (uint64_t)index + 1000u);
-    for (i = 0; name[i]; ++i) { e[base + 2 * i] = (uint8_t)name[i]; e[base + 2 * i + 1] = 0; }
+    to_u16(e + base, name, 0);
 }
 static uint32_t do_query_directory(void)
 {
@@ -859,25 +911,24 @@ static uint32_t do_query_directory(void)
         } else { h->pattern[0] = '*'; h->pattern[1] = 0; }
     }
     if (dcache_owner != idx || dcache_gen != h->gen || (flags & 0x11u)) {
-        dcache_owner = -1; dcache_count = 0;
-        if (fs->list(h->path, dir_cb, 0) < 0) return error_body(ST_OBJECT_PATH_NOT_FOUND);
+        if (dcache_fill(h->path) < 0) return error_body(ST_OBJECT_PATH_NOT_FOUND);
         dcache_owner = idx; dcache_gen = h->gen;
     }
     b = reply(9);
     out = b + 8;
     for (;;) {
-        const char *name; uint32_t size = 0, dt = h->dt, es; uint8_t attr = 0x10;
+        const char *name, *sname = ""; uint32_t size = 0, dt = h->dt, es; uint8_t attr = 0x10;
         uint32_t pos = h->dir_pos;
         if (pos >= dcache_count + 2u) break;
         if (pos == 0) name = ".";
         else if (pos == 1) name = "..";
-        else { dirent_t *e = &dcache[pos - 2u]; name = e->name; size = e->size; attr = e->attr; dt = e->dt; }
-        if (!wild_match(h->pattern, name)) { h->dir_pos++; continue; }
-        es = entry_size(klass, slen(name) * 2u);
+        else { dirent_t *e = &dcache[pos - 2u]; name = dnames + e->noff; sname = e->sname; size = e->size; attr = e->attr; dt = e->dt; }
+        if (!wild_match(h->pattern, name) && !(sname[0] && wild_match(h->pattern, sname))) { h->dir_pos++; continue; }
+        es = entry_size(klass, u16_len(name));
         es = (es + 7u) & ~7u;
         if (used + es > cap) { if (!count) return error_body(ST_BUFFER_OVERFLOW); break; }
         mzero(out + used, es);
-        put_entry(out + used, klass, name, size, attr, dt, pos);
+        put_entry(out + used, klass, name, eq_ci(name, sname) ? "" : sname, size, attr, dt, pos);
         if (count) s32(out + last, used - last);
         last = used; used += es; ++count;
         h->dir_pos++;
@@ -944,7 +995,7 @@ static uint32_t do_query_info(void)
         case 1: s64(o, ft_of_dos(0)); s32(o + 8, 0x41544f53u); n = to_u16(o + 18, cfg_name, 0); s32(o + 12, n); n += 18; break;
         case 3: s64(o, total); s64(o + 8, freec); s32(o + 16, cb / 512u); s32(o + 20, 512); n = 24; break;
         case 4: s32(o, 7); s32(o + 4, 0x20); n = 8; break;
-        case 5: s32(o, 0x00000002u); s32(o + 4, 12); n = to_u16(o + 12, "FAT", 0); s32(o + 8, n); n += 12; break;
+        case 5: s32(o, 0x00000002u); s32(o + 4, long_ok() ? 255u : 12u); n = to_u16(o + 12, "FAT", 0); s32(o + 8, n); n += 12; break;
         case 7: s64(o, total); s64(o + 8, freec); s64(o + 16, freec); s32(o + 24, cb / 512u); s32(o + 28, 512); n = 32; break;
         case 11: s32(o, 512); s32(o + 4, 512); s32(o + 8, 512); s32(o + 12, 512); n = 28; break;
         default: return error_body(ST_NOT_SUPPORTED);
@@ -996,7 +1047,7 @@ static uint32_t do_set_info(void)
         reply(2); return 2;
     }
     if (klass == 10) {                                     /* rename */
-        char to[96]; uint32_t st, nlen = l32(d + 16), tsz; uint8_t tattr; uint32_t tdt; int r;
+        static char to[KPATH]; uint32_t st, nlen = l32(d + 16), tsz; uint8_t tattr; uint32_t tdt; int r;
         if (20u + nlen > blen) return error_body(ST_INVALID_PARAMETER);
         st = make_path(to, sizeof to, d + 20, nlen);
         if (st) return error_body(st);
@@ -1232,7 +1283,10 @@ int smbd_module_main(const kernel_module_api_t *api)
         if (!conns[i].rx || !conns[i].tx) return 0;
     }
     dcache = (dirent_t *)api->alloc(DIR_MAX * sizeof(dirent_t), 16u, 0x010du, 3u, 1);
-    if (!dcache) return 0;
+    dnames = (char *)api->alloc(NAMES_BYTES, 16u, 0x010du, 3u, 1);
+    handles = (handle_t *)api->alloc(HANDLES * sizeof(handle_t), 16u, 0x010du, 3u, 1);
+    if (!dcache || !dnames || !handles) return 0;
+    mzero(handles, HANDLES * sizeof(handle_t));
     for (i = 0; i < 16u; i += 4u) s32(server_guid + i, rnd() ^ 0x41544f53u);
     (void)smbd_reload();
     svc.magic = SMBD_MAGIC;

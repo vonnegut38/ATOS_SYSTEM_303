@@ -1215,6 +1215,8 @@ static int kf_mkdir(const char *p){(void)kfat_select_session(0);return kf_err(kf
 static int kf_remove(const char *p){(void)kfat_select_session(0);return kf_err(kfat_delete_path(p));}
 static int kf_move(const char *a,const char *b){(void)kfat_select_session(0);return kf_err(kfat_move_path(a,b));}
 static int kf_space(uint32_t *t,uint32_t *f,uint32_t *c){(void)kfat_select_session(0);return kfat_space(t,f,c);}
+static int kf_list_long(const char *p,kfiles_list_long_cb cb,void *ctx)
+{enum fat_file_state st;(void)kfat_select_session(0);st=kfat_list_path_long(p,(kfat_list_long_callback_t)cb,ctx);return st==FAT_FILE_FOUND?0:st==FAT_FILE_NOT_FOUND?-1:-7;}
 static kernel_files_service_t kfiles;
 uint32_t kdbg_smbd[8];
 void ksmbd_boot(void)
@@ -1229,7 +1231,7 @@ void ksmbd_boot(void)
     if(!kfiles.magic){
         kfiles.magic=KERNEL_FILES_MAGIC;kfiles.version=KERNEL_FILES_VERSION;kfiles.size=(uint16_t)sizeof(kfiles);
         kfiles.stat=kf_stat;kfiles.list=kf_list;kfiles.read=kf_read;kfiles.save=kf_save;kfiles.create=kf_create;
-        kfiles.mkdir=kf_mkdir;kfiles.remove=kf_remove;kfiles.move=kf_move;kfiles.space=kf_space;
+        kfiles.mkdir=kf_mkdir;kfiles.remove=kf_remove;kfiles.move=kf_move;kfiles.space=kf_space;kfiles.list_long=kf_list_long;
         (void)kernel_publish_service(KERNEL_SERVICE_FILES,KERNEL_FILES_VERSION,&kfiles);
     }
     if(kernel_load_driver_module(sname2,0x010du,1)!=MODULE_READY&&kernel_load_system_module(sname2,0x010du,1)!=MODULE_READY){

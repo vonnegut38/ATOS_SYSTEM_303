@@ -38,10 +38,10 @@ def main():
         check("write 150000", open(os.path.join(share, "UP.BIN"), "rb").read() == data)
         c.createDirectory("ATARI", "D"); c.rename("ATARI", "UP.BIN", "D\\X.BIN")
         check("mkdir+rename", os.path.exists(os.path.join(share, "D", "X.BIN")))
-        try:
-            c.putFile("ATARI", "Long name.txt", io.BytesIO(b"x").read); check("long name refused", False)
-        except SessionError as e:
-            check("long name refused", "OBJECT_NAME_INVALID" in str(e))
+        c.putFile("ATARI", "Long name with spaces.txt", io.BytesIO(b"long").read)
+        names = [f.get_longname() for f in c.listPath("ATARI", "*")]
+        check("long name (kernel with VFAT)", "Long name with spaces.txt" in names and
+              open(os.path.join(share, "Long name with spaces.txt"), "rb").read() == b"long")
         c.deleteFile("ATARI", "D\\X.BIN"); c.deleteDirectory("ATARI", "D")
         check("delete", not os.path.exists(os.path.join(share, "D")))
         c.logoff()
@@ -59,6 +59,19 @@ def main():
                 check("smbprotocol %s (signed, compound)" % proto, d == b"signed " * 3000 and st.st_size == 21000)
         except ImportError:
             print("(smbprotocol not installed: signed client skipped)")
+    finally:
+        srv.kill()
+    # an older kernel (no list_long): 8.3 only, long names refused
+    port = free_port()
+    srv = subprocess.Popen([exe, str(port), share, "atari", PW, "0", "20"], stdout=subprocess.PIPE, text=True,
+                           env=dict(os.environ, SMBD_SHORT="1"))
+    srv.stdout.readline()
+    try:
+        c = SMBConnection("MEGAST", "127.0.0.1", sess_port=port); c.login("atari", PW)
+        try:
+            c.putFile("ATARI", "Another long.txt", io.BytesIO(b"x").read); check("8.3 kernel: long name refused", False)
+        except SessionError as e:
+            check("8.3 kernel: long name refused", "OBJECT_NAME_INVALID" in str(e))
     finally:
         srv.kill(); shutil.rmtree(tmp, ignore_errors=True)
     print("FAIL" if bad else "PASS")

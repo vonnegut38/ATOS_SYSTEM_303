@@ -93,6 +93,15 @@ enum fat_file_state kfat_extents_path(const char *path,uint32_t (*ext)[2],uint32
                                       uint32_t *count,uint32_t *size);
 enum fat_file_state kfat_list_path(const char *path,kfat_list_callback_t callback,
                                    void *context);
+/* Long file names (VFAT, 30.12.2026): the same listing with the long name
+   (or the 8.3 name with its Windows lower-case bits when there is none).
+   Every *_path call accepts long names in any component; creating under a
+   long name writes the long entries and an 8.3 alias NAME~N.EXT. */
+typedef int (*kfat_list_long_callback_t)(const char *short_name,const char *long_name,
+                                         uint32_t size,uint32_t attributes,uint32_t datetime,
+                                         void *context);
+enum fat_file_state kfat_list_path_long(const char *path,kfat_list_long_callback_t callback,
+                                        void *context);
 
 /* Mutations return zero or a negative FAT_WRITE_* code. Existing targets
  * are never overwritten. Deletes accept files and empty directories only. */

@@ -76,7 +76,8 @@ Strona SHARING (F3): katalog Atari jako dysk w Windows. Zaznacz
 uzytkownika i haslo, APPLY. W Windows: Mapuj dysk sieciowy
 \\MEGAST\ATARI (MEGAST = nazwa komputera ze strony TCP/IP) albo
 \\adres-IP\ATARI, "inne poswiadczenia" = uzytkownik i haslo z ATOS.
-Tylko nazwy 8.3 - pliki o dlugich nazwach skroc przed kopiowaniem. Haslo jest w pliku jawnym tekstem -
+Dlugie nazwy plikow dzialaja (ATOS zapisuje je jak Windows); na pulpicie
+i w Commanderze widac na razie skroty 8.3 (np. DLUGIP~1.TXT). Haslo jest w pliku jawnym tekstem -
 zaloz w Windows osobne konto tylko do tego udzialu. Udzial z wymuszonym
 szyfrowaniem SMB3 nie zadziala.
 

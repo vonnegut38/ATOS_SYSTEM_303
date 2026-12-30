@@ -43,6 +43,10 @@ static fat_mount_t *fat=&fat_mounts[0];
 #define fat_copies              (fat->fat_copies)
 #define fat_bits                (fat->fat_bits)
 static int write_failed;
+/* long file names (VFAT), see the block before kfat_volume_repair() */
+#define LFN_MAX 255u
+static int path_component_long(const char **path,char name[11],char raw[LFN_MAX+1u]);
+static enum fat_file_state component_short(uint32_t dir,int kind,const char *raw,char name[11]);
 
 static uint16_t le16(const uint8_t *p)
 {return (uint16_t)p[0]|((uint16_t)p[1]<<8);}
@@ -396,6 +400,7 @@ static enum fat_file_state find_in_directory(uint32_t directory,const char name[
     return FAT_FILE_CORRUPT;
 }
 
+static char rp_raw[LFN_MAX+1u],mp_raw[LFN_MAX+1u];
 static enum fat_file_state resolve_path(const char *path,uint32_t *cluster,
                                         uint32_t *size,uint8_t *attributes)
 {
@@ -405,7 +410,8 @@ static enum fat_file_state resolve_path(const char *path,uint32_t *cluster,
        volume: the FAT layer owns one volume and callers must be able to name it
        the TOS way without the kernel depending on the physical device. */
     if(((path[0]>='A'&&path[0]<='Z')||(path[0]>='a'&&path[0]<='z'))&&path[1]==':')path+=2;
-    while((part=path_component(&path,name))>0){if(++depth>16u)return FAT_FILE_CORRUPT;
+    while((part=path_component_long(&path,name,rp_raw))>0){if(++depth>16u)return FAT_FILE_CORRUPT;
+        state=component_short(directory,part,rp_raw,name);if(state!=FAT_FILE_FOUND)return state;
         state=find_in_directory(directory,name,&found,&found_size,&attr);if(state!=FAT_FILE_FOUND)return state;
         if(*path){if(!(attr&0x10u))return FAT_FILE_NOT_FOUND;directory=found;}
     }
@@ -707,6 +713,348 @@ static int tx_commit(void)
     uint32_t flags;int r;if(!read_fat_entry(1,&flags))return rollback(-FAT_WRITE_IO);
     r=set_fat(1,flags|FAT_CLEAN_BIT);if(r)return rollback(r);undo_count=0;return 0;
 }
+
+/* ---- Long file names (VFAT), 30.12.2026 ------------------------------------
+   A long name lives in extra 32-byte entries (attribute 0x0F) right before the
+   8.3 entry: sequence numbers N|0x40 ... 1, 13 UTF-16 characters each, and the
+   checksum of the 8.3 name.  Windows, Linux and macOS write them; TOS and old
+   ATOS programs keep seeing the 8.3 alias.
+   - Paths may name a file by its long name or its alias (any component).
+   - kfat_list_path_long() reports both names.
+   - Creating, renaming and moving under a long name writes the long entries
+     and an alias NAME~N.EXT; deleting and moving clear them, in the same
+     transaction as the 8.3 entry.
+   Characters: ASCII 1:1, the Latin letters of the Atari character set
+   (0x80-0xA5) both ways, Polish letters to their base letter (read only),
+   anything else '_'. */
+#define LFN_SLOTS 20u
+static const uint16_t atari_ucs[38]={
+    0x00C7,0x00FC,0x00E9,0x00E2,0x00E4,0x00E0,0x00E5,0x00E7,0x00EA,0x00EB,0x00E8,0x00EF,0x00EE,0x00EC,0x00C4,0x00C5,
+    0x00C9,0x00E6,0x00C6,0x00F4,0x00F6,0x00F2,0x00FB,0x00F9,0x00FF,0x00D6,0x00DC,0x00A2,0x00A3,0x00A5,0x00DF,0x0192,
+    0x00E1,0x00ED,0x00F3,0x00FA,0x00F1,0x00D1};
+static const uint16_t pl_ucs[18]={0x0105,0x0104,0x0107,0x0106,0x0119,0x0118,0x0142,0x0141,0x0144,0x0143,
+                                  0x00D3,0x015B,0x015A,0x017A,0x0179,0x017C,0x017B,0};
+static const char pl_base[18]="aAcCeElLnNOsSzZzZ";
+static char ucs_atari(uint16_t u)
+{
+    unsigned i;
+    if(u>=0x20u&&u<0x7fu)return (char)u;
+    for(i=0;i<38u;i++)if(atari_ucs[i]==u)return (char)(0x80u+i);
+    for(i=0;i<17u;i++)if(pl_ucs[i]==u)return pl_base[i];
+    return '_';
+}
+static uint16_t atari_ucs_of(char c)
+{
+    uint8_t b=(uint8_t)c;
+    if(b<0x80u)return b;
+    if(b<0x80u+38u)return atari_ucs[b-0x80u];
+    return '_';
+}
+static char fold(char c){return (c>='a'&&c<='z')?(char)(c-32):c;}
+static uint8_t lfn_checksum(const uint8_t *name)
+{uint8_t s=0;unsigned i;for(i=0;i<11u;i++)s=(uint8_t)(((s&1u)<<7)+(s>>1)+name[i]);return s;}
+static int long_equal(const char *a,const char *b)
+{while(*a&&*b){if(fold(*a)!=fold(*b))return 0;++a;++b;}return !*a&&!*b;}
+
+/* accumulator of the long entries before an 8.3 entry */
+typedef struct {
+    char name[LFN_MAX+1u];
+    uint8_t sum,next,valid,count;
+    uint32_t lba[LFN_SLOTS];uint16_t off[LFN_SLOTS];
+} lfn_acc_t;
+static void lfn_reset(lfn_acc_t *a){a->valid=0;a->count=0;a->next=0;a->name[0]=0;}
+/* feed one entry; returns 1 when e is an 8.3 entry that has a valid long name */
+static int lfn_feed(lfn_acc_t *a,uint32_t lba,unsigned off,const uint8_t *e)
+{
+    static const uint8_t pos[13]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+    unsigned seq,k,base;
+    if(e[0]==0xe5u){lfn_reset(a);return 0;}
+    if(e[11]==0x0fu){
+        seq=e[0]&0x1fu;
+        if(e[0]&0x40u){lfn_reset(a);if(!seq||seq>LFN_SLOTS)return 0;a->valid=1;a->sum=e[13];a->next=(uint8_t)seq;
+            for(k=0;k<=LFN_MAX;k++)a->name[k]=0;}
+        if(!a->valid||seq!=a->next||e[13]!=a->sum||a->count>=LFN_SLOTS){lfn_reset(a);return 0;}
+        base=(seq-1u)*13u;
+        for(k=0;k<13u;k++){uint16_t u=(uint16_t)(e[pos[k]]|e[pos[k]+1u]<<8);
+            if(u==0u||u==0xffffu)break;
+            if(base+k<LFN_MAX)a->name[base+k]=ucs_atari(u);}
+        a->lba[a->count]=lba;a->off[a->count]=(uint16_t)off;a->count++;
+        a->next=(uint8_t)(seq-1u);
+        return 0;
+    }
+    k=a->valid&&a->next==0u&&a->count&&lfn_checksum(e)==a->sum&&!(e[11]&0x08u);
+    if(!k)a->count=0;
+    a->valid=0;
+    return (int)k;
+}
+/* walk every entry of a directory (0 = root); fn returns 0 to stop.
+   Returns -1 I/O, 0 stopped, 1 end of directory. */
+typedef int (*dir_visit_t)(uint32_t lba,unsigned off,const uint8_t *e,void *ctx);
+static int dir_walk(uint32_t dir,dir_visit_t fn,void *ctx)
+{
+    uint32_t c=dir,base,n,s,next,walked=0;unsigned j;
+    if(!dir&&fat_bits==32u)dir=c=fat->root_cluster;
+    for(;;){
+        if(dir){if(!valid_cluster(c)||++walked>cluster_count)return -1;
+            base=data_start+(uint32_t)(c-2u)*cluster_physical_sectors;n=cluster_physical_sectors;}
+        else{base=root_start;n=root_physical_sectors;}
+        for(s=0;s<n;s++){
+            if(!kblock_read(base+s,1,sector_buffer))return -1;
+            for(j=0;j<512u;j+=32u){const uint8_t *e=sector_buffer+j;
+                if(!e[0])return 1;
+                if(!fn(base+s,j,e,ctx))return 0;}
+        }
+        if(!dir)return 1;
+        if(!read_fat_entry(c,&next))return -1;
+        if(fat_is_eoc(next))return 1;
+        if(next<2u||fat_is_bad(next))return -1;
+        c=next;
+    }
+}
+/* long name search: by long name, or (want83) by the 8.3 name */
+typedef struct {
+    lfn_acc_t acc;
+    const char *want;const char *want83;
+    char found83[11];uint8_t found;
+    uint32_t slot_lba[LFN_SLOTS];uint16_t slot_off[LFN_SLOTS];uint8_t slots;
+} lfn_find_t;
+static lfn_find_t lfn_f;
+static int find_visit(uint32_t lba,unsigned off,const uint8_t *e,void *ctx)
+{
+    lfn_find_t *f=(lfn_find_t *)ctx;int has=lfn_feed(&f->acc,lba,off,e);unsigned i;
+    if(e[0]==0xe5u||e[11]==0x0fu||(e[11]&0x08u))return 1;
+    if(f->want&&!has){char dn[13];display_name(e,dn);if(long_equal(dn,f->want))has=2;}
+    if((f->want&&has&&(has==2||long_equal(f->acc.name,f->want)))||(f->want83&&same_name(e,f->want83))){
+        for(i=0;i<11u;i++)f->found83[i]=(char)e[i];
+        f->found=1;f->slots=has==1?f->acc.count:0u;
+        for(i=0;i<f->slots;i++){f->slot_lba[i]=f->acc.lba[i];f->slot_off[i]=f->acc.off[i];}
+        return 0;
+    }
+    return 1;
+}
+/* 1 found (short name in name11), 0 not found, -1 I/O */
+static int find_long(uint32_t dir,const char *raw,char name11[11])
+{
+    unsigned i;int r;
+    lfn_reset(&lfn_f.acc);lfn_f.want=raw;lfn_f.want83=0;lfn_f.found=0;
+    r=dir_walk(dir,find_visit,&lfn_f);
+    if(r<0)return -1;
+    if(!lfn_f.found)return 0;
+    for(i=0;i<11u;i++)name11[i]=lfn_f.found83[i];
+    return 1;
+}
+/* positions of the long entries that belong to an 8.3 entry */
+static int find_slots(uint32_t dir,const char name11[11])
+{
+    int r;
+    lfn_reset(&lfn_f.acc);lfn_f.want=0;lfn_f.want83=name11;lfn_f.found=0;lfn_f.slots=0;
+    r=dir_walk(dir,find_visit,&lfn_f);
+    return r<0?-1:(int)lfn_f.slots;
+}
+
+/* Next path component.  Returns 1 = a valid 8.3 name (name filled, upper
+   case), 2 = a long name (raw only), 0 = end, -1 = invalid.  raw gets the
+   component as written (<= 255). */
+static int path_component_long(const char **path,char name[11],char raw[LFN_MAX+1u])
+{
+    const char *p=*path,*q;unsigned n=0;
+    while(*p=='\\'||*p=='/')++p;
+    if(!*p){*path=p;return 0;}
+    for(q=p;*q&&*q!='\\'&&*q!='/';q++){
+        char c=*q;
+        if((uint8_t)c<' '||c=='*'||c=='?'||c==':'||c=='"'||c=='<'||c=='>'||c=='|')return -1;
+        if(n>=LFN_MAX)return -1;
+        raw[n++]=c;}
+    raw[n]=0;
+    while(n&&(raw[n-1u]==' '||raw[n-1u]=='.')){if(n==1u&&raw[0]=='.')break;raw[--n]=0;}   /* Windows drops them */
+    if(!n)return -1;
+    *path=q;while(**path=='\\'||**path=='/')++*path;
+    {   const char *t=raw;
+        if(path_component(&t,name)==1&&!*t)return 1;   /* the same text is a valid 8.3 name */
+    }
+    return 2;
+}
+/* Resolve one component in a directory to its 8.3 name. */
+static enum fat_file_state component_short(uint32_t dir,int kind,const char *raw,char name[11])
+{
+    int r;
+    if(kind==1)return FAT_FILE_FOUND;
+    r=find_long(dir,raw,name);
+    if(r<0)return FAT_FILE_IO_FAILED;
+    return r?FAT_FILE_FOUND:FAT_FILE_NOT_FOUND;
+}
+
+/* pending long name for the next publish (set by mutation_parent) */
+static char lfn_raw[LFN_MAX+1u];
+static char lfn_alias[11];
+static uint32_t lfn_parent;
+static uint8_t lfn_pending,lfn_case,lfn_need;
+static uint32_t lfn_slot_lba[LFN_SLOTS];static uint16_t lfn_slot_off[LFN_SLOTS];
+static unsigned lfn_slot_n;
+
+/* 8.3 alias for a long name: BASIS~N.EXT, unique in dir */
+static int make_alias(uint32_t dir,const char *raw,char out[11])
+{
+    char basis[8],ext[3];unsigned nb=0,ne=0,i,k,num;const char *dot=0,*p;
+    uint32_t c,sz;uint8_t at;enum fat_file_state st;
+    for(p=raw;*p;p++)if(*p=='.')dot=p;
+    if(dot==raw)dot=0;                                /* ".profile": no extension */
+    for(p=raw;*p&&p!=dot;p++){
+        char ch=fold(*p);
+        if(ch==' '||ch=='.')continue;
+        if((uint8_t)ch>=0x80u||ch=='+'||ch==','||ch==';'||ch=='='||ch=='['||ch==']')ch='_';
+        if(nb<8u)basis[nb++]=ch;
+    }
+    if(dot)for(p=dot+1;*p&&ne<3u;p++){
+        char ch=fold(*p);
+        if(ch==' '||ch=='.')continue;
+        if((uint8_t)ch>=0x80u||ch=='+'||ch==','||ch==';'||ch=='='||ch=='['||ch==']')ch='_';
+        ext[ne++]=ch;
+    }
+    if(!nb)basis[nb++]='_';
+    for(num=1;num<1000u;num++){
+        char digits[4];unsigned nd=0,keep;unsigned v=num;
+        while(v){digits[nd++]=(char)('0'+v%10u);v/=10u;}
+        keep=nb;if(keep>7u-nd)keep=7u-nd;
+        for(i=0;i<11u;i++)out[i]=' ';
+        for(i=0;i<keep;i++)out[i]=basis[i];
+        out[keep]='~';for(k=0;k<nd;k++)out[keep+1u+k]=digits[nd-1u-k];
+        for(i=0;i<ne;i++)out[8u+i]=ext[i];
+        st=find_in_directory(dir,out,&c,&sz,&at);
+        if(st==FAT_FILE_NOT_FOUND)return 0;
+        if(st!=FAT_FILE_FOUND)return -FAT_WRITE_IO;
+    }
+    return -FAT_WRITE_LIMIT;
+}
+/* run of 'count' free entries; the last one is the 8.3 slot */
+static int entry_run(uint32_t dir,unsigned count,uint32_t *lba,uint32_t *off)
+{
+    uint32_t walked=0,base,c=dir,s,n,next;unsigned j,run=0;int ended=0;
+    uint32_t rl[LFN_SLOTS+1u];uint16_t ro[LFN_SLOTS+1u];
+    if(count>LFN_SLOTS+1u)return -FAT_WRITE_INVALID;
+    if(!dir&&fat_bits==32u)dir=c=fat->root_cluster;
+    for(;;){
+        if(dir){if(!valid_cluster(c)||++walked>cluster_count)return -FAT_WRITE_INVALID;
+            base=data_start+(uint32_t)(c-2u)*cluster_physical_sectors;n=cluster_physical_sectors;}
+        else{base=root_start;n=root_physical_sectors;}
+        for(s=0;s<n;s++){
+            if(!kblock_read(base+s,1,sector_buffer))return -FAT_WRITE_IO;
+            for(j=0;j<512u;j+=32u){const uint8_t *e=sector_buffer+j;
+                if(!e[0])ended=1;
+                if(ended||e[0]==0xe5u){
+                    rl[run]=base+s;ro[run]=(uint16_t)j;
+                    if(++run==count){
+                        for(j=0;j+1u<count;j++){lfn_slot_lba[j]=rl[j];lfn_slot_off[j]=ro[j];}
+                        lfn_slot_n=count-1u;*lba=rl[count-1u];*off=ro[count-1u];return 0;}
+                }else run=0;
+            }
+        }
+        if(!dir)break;
+        if(!read_fat_entry(c,&next))return -FAT_WRITE_IO;
+        if(fat_is_eoc(next))break;
+        c=next;
+    }
+    return -FAT_WRITE_FULL;
+}
+/* write the pending long entries (inside a transaction) for 8.3 name */
+static int lfn_write(const char name[11])
+{
+    static const uint8_t pos[13]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+    unsigned n=lfn_slot_n,i,k,len=0;uint8_t sum=lfn_checksum((const uint8_t *)name);int r;
+    while(lfn_raw[len])len++;
+    for(i=0;i<n;i++){
+        unsigned seq=n-i;uint8_t *e;
+        if(!kblock_read(lfn_slot_lba[i],1,sector_buffer))return -FAT_WRITE_IO;
+        e=sector_buffer+lfn_slot_off[i];
+        for(k=0;k<32u;k++)e[k]=0;
+        e[0]=(uint8_t)(seq|(i==0u?0x40u:0u));e[11]=0x0f;e[13]=sum;
+        for(k=0;k<13u;k++){unsigned at=(seq-1u)*13u+k;uint16_t u;
+            if(at<len)u=atari_ucs_of(lfn_raw[at]);else if(at==len)u=0;else u=0xffffu;
+            e[pos[k]]=(uint8_t)u;e[pos[k]+1u]=(uint8_t)(u>>8);}
+        r=tx_write(lfn_slot_lba[i],sector_buffer);if(r)return r;
+    }
+    return 0;
+}
+/* clear the long entries of an 8.3 entry (inside a transaction) */
+static int lfn_clear(uint32_t dir,const char name[11])
+{
+    int n=find_slots(dir,name),i,r;
+    uint32_t l[LFN_SLOTS];uint16_t o[LFN_SLOTS];
+    if(n<0)return -FAT_WRITE_IO;
+    for(i=0;i<n;i++){l[i]=lfn_f.slot_lba[i];o[i]=lfn_f.slot_off[i];}
+    for(i=0;i<n;i++){
+        if(!kblock_read(l[i],1,sector_buffer))return -FAT_WRITE_IO;
+        sector_buffer[o[i]]=0xe5;r=tx_write(l[i],sector_buffer);if(r)return r;}
+    return 0;
+}
+
+/* Directory listing with long names: callback(short, long, size, attr, dt). */
+typedef struct {kfat_list_long_callback_t cb;void *ctx;lfn_acc_t acc;int stop;} list_long_t;
+static list_long_t list_l;
+static int list_visit(uint32_t lba,unsigned off,const uint8_t *e,void *ctx)
+{
+    static char ln[LFN_MAX+1u];
+    list_long_t *L=(list_long_t *)ctx;int has=lfn_feed(&L->acc,lba,off,e);char sn[13];unsigned i,k;
+    if(e[0]==0xe5u||e[11]==0x0fu||(e[11]&0x08u)||e[0]=='.')return 1;
+    display_name(e,sn);
+    if(has){for(i=0;L->acc.name[i]&&i<LFN_MAX;i++)ln[i]=L->acc.name[i];
+        ln[i]=0;}
+    else{   /* Windows NT case bits: base / extension in lower case */
+        for(i=0;sn[i];i++)ln[i]=sn[i];
+        ln[i]=0;
+        for(i=0,k=0;ln[i];i++){if(ln[i]=='.'){k=1;continue;}
+            if(((!k&&(e[12]&0x08u))||(k&&(e[12]&0x10u)))&&ln[i]>='A'&&ln[i]<='Z')ln[i]=(char)(ln[i]+32);}
+    }
+    if(!L->cb(sn,ln,le32(e+28),e[11],((uint32_t)le16(e+24)<<16)|le16(e+22),L->ctx)){L->stop=1;return 0;}
+    return 1;
+}
+
+/* Last component of a path to be created/changed: an existing long name maps
+   to its 8.3 entry; a new long (or mixed-case) name gets an alias and is
+   published with its long entries. */
+static int mutation_last(uint32_t dir,int kind,char name[11])
+{
+    unsigned i,len=0,dot=0,k;int r,lower=0,upper=0,elower=0,eupper=0;
+    lfn_pending=0;lfn_case=0;
+    while(mp_raw[len])len++;
+    if(kind==1){
+        for(i=0;i<len;i++){char ch=mp_raw[i];
+            if(ch=='.'){dot=1;continue;}
+            if(ch>='a'&&ch<='z'){if(dot)elower=1;else lower=1;}
+            else if(ch>='A'&&ch<='Z'){if(dot)eupper=1;else upper=1;}}
+        if(!((lower&&upper)||(elower&&eupper))){lfn_case=(uint8_t)((lower?0x08u:0u)|(elower?0x10u:0u));return 0;}
+        /* mixed case: keep it in a long name (alias = the 8.3 itself if free) */
+    }
+    r=find_long(dir,mp_raw,name);
+    if(r<0)return -FAT_WRITE_IO;
+    if(r>0)return 0;                                   /* existing file under this name */
+    if(kind==1){uint32_t f,sz;uint8_t at;enum fat_file_state st=find_in_directory(dir,name,&f,&sz,&at);
+        if(st==FAT_FILE_FOUND)return 0;                /* same 8.3 file, other case */
+        if(st!=FAT_FILE_NOT_FOUND)return -FAT_WRITE_IO;}
+    else{r=make_alias(dir,mp_raw,name);if(r)return r;}
+    for(k=0;k<11u;k++)lfn_alias[k]=name[k];
+    for(k=0;k<=len;k++)lfn_raw[k]=mp_raw[k];
+    lfn_parent=dir;lfn_need=(uint8_t)((len+12u)/13u);lfn_pending=1;
+    return 0;
+}
+static kfat_list_long_callback_t host_long_cb;static void *host_long_ctx;
+static int host_long_adapt(const char *n,uint32_t sz,uint32_t at,uint32_t dt,void *ctx)
+{(void)ctx;return host_long_cb(n,n,sz,at,dt,host_long_ctx);}
+enum fat_file_state kfat_list_path_long(const char *path,kfat_list_long_callback_t callback,void *context)
+{
+    uint32_t directory,size;uint8_t attr;int r;enum fat_file_state state;
+    if(!callback)return FAT_FILE_CORRUPT;
+    (void)host_long_adapt;
+    if(khost_is(path)){host_long_cb=callback;host_long_ctx=context;return khost_list(path,host_long_adapt,0);}
+    state=resolve_path(path,&directory,&size,&attr);
+    if(state!=FAT_FILE_FOUND)return state;
+    if(!(attr&0x10u))return FAT_FILE_CORRUPT;
+    lfn_reset(&list_l.acc);list_l.cb=callback;list_l.ctx=context;list_l.stop=0;
+    r=dir_walk(directory,list_visit,&list_l);
+    if(r<0)return FAT_FILE_IO_FAILED;
+    return FAT_FILE_FOUND;
+}
+
 /* Naprawa znacznika czystosci woluminu - TYLKO na wyraźne zadanie uzytkownika.
    Minimalna i ostrozna: (1) obie kopie FAT musza byc bajt w bajt identyczne,
    (2) FAT[0] musi miec sensowny znacznik nosnika, (3) dopiero wtedy ustawiamy
@@ -907,23 +1255,35 @@ io: if(ck_map){kmem_free(ck_map,KMEM_OWNER_KERNEL);ck_map=0;}
     return -FAT_WRITE_IO;
 }
 
+static int mutation_last(uint32_t dir,int kind,char name[11]);
 static int mutation_parent(const char *path,uint32_t *parent,char name[11])
 {
     uint32_t c=0;uint32_t size;uint8_t attr,depth=0;int part;enum fat_file_state r;
     if(!path||!logical_sector_size)return -FAT_WRITE_INVALID;
     if(((path[0]>='A'&&path[0]<='Z')||(path[0]>='a'&&path[0]<='z'))&&path[1]==':')path+=2;
-    while((part=path_component(&path,name))>0){if(++depth>16)return -FAT_WRITE_INVALID;
-        if(!*path){*parent=c;return 0;}
+    while((part=path_component_long(&path,name,mp_raw))>0){if(++depth>16)return -FAT_WRITE_INVALID;
+        if(!*path){*parent=c;return mutation_last(c,part,name);}
+        r=component_short(c,part,mp_raw,name);
+        if(r==FAT_FILE_IO_FAILED)return -FAT_WRITE_IO;
+        if(r!=FAT_FILE_FOUND)return -FAT_WRITE_INVALID;
         r=find_in_directory(c,name,&c,&size,&attr);
         if(r!=FAT_FILE_FOUND||!(attr&16)||!valid_cluster(c))return -FAT_WRITE_INVALID;
         if(attr&1)return -FAT_WRITE_READ_ONLY;
     }
     return -FAT_WRITE_INVALID;
 }
-/* Locate existing name or first free entry without extending a full directory. */
-static int entry_slot(uint32_t dir,const char name[11],int existing,uint32_t *lba,uint32_t *off)
+/* Locate existing name or first free entry; a full directory grows by one
+   cluster (entry_slot() below). */
+static int entry_slot_once(uint32_t dir,const char name[11],int existing,uint32_t *lba,uint32_t *off)
 {
     uint32_t walked=0,base,free_lba=0;uint32_t c=dir,s,n,next,free_off=0;unsigned j;int ended=0;
+    if(existing!=1&&lfn_pending&&dir==lfn_parent&&same_name((const uint8_t *)lfn_alias,name)){
+        /* new long name: its entries and the alias need a run of free slots */
+        uint32_t f;uint32_t sz;uint8_t at;enum fat_file_state st=find_in_directory(dir,name,&f,&sz,&at);
+        if(st==FAT_FILE_FOUND)return existing==0?-FAT_WRITE_EXISTS:-FAT_WRITE_INVALID;
+        if(st!=FAT_FILE_NOT_FOUND)return -FAT_WRITE_IO;
+        return entry_run(dir,(unsigned)lfn_need+1u,lba,off);
+    }
     if(!dir&&fat_bits==32u)dir=c=fat->root_cluster;
     do{
         if(dir){if(!valid_cluster(c)||++walked>cluster_count)return -FAT_WRITE_INVALID;base=data_start+(uint32_t)(c-2)*cluster_physical_sectors;n=cluster_physical_sectors;}
@@ -951,6 +1311,38 @@ scanned:
     if(existing==1)return -FAT_WRITE_INVALID;
     if(!free_lba)return -FAT_WRITE_FULL;
     *lba=free_lba;*off=free_off;return 0;
+}
+static int alloc_cluster(uint32_t *result,uint32_t *cursor);
+/* A full directory (any but the fixed FAT12/16 root) gets one more, zeroed
+   cluster at the end of its chain - in its own small transaction: an empty
+   cluster in a directory is harmless if the following write fails. */
+static int extend_dir(uint32_t dir)
+{
+    uint32_t c,next,nc,cursor=2,s,walked=0;unsigned i;int r;
+    if(!dir&&fat_bits==32u)dir=fat->root_cluster;
+    if(!dir)return -FAT_WRITE_FULL;
+    c=dir;
+    for(;;){if(!valid_cluster(c)||++walked>cluster_count)return -FAT_WRITE_INVALID;
+        if(!read_fat_entry(c,&next))return -FAT_WRITE_IO;
+        if(fat_is_eoc(next))break;
+        c=next;}
+    r=tx_begin();if(r)return r;
+    r=alloc_cluster(&nc,&cursor);if(r)goto fail;
+    for(i=0;i<512u;i++)io_data[i]=0;
+    for(s=0;s<cluster_physical_sectors;s++)
+        if(!kblock_write(data_start+(uint32_t)(nc-2u)*cluster_physical_sectors+s,1,io_data)){r=-FAT_WRITE_IO;goto fail;}
+    r=set_fat(c,nc);if(r)goto fail;
+    return tx_commit();
+fail:return rollback(r);
+}
+static int entry_slot(uint32_t dir,const char name[11],int existing,uint32_t *lba,uint32_t *off)
+{
+    int r=entry_slot_once(dir,name,existing,lba,off),k;
+    for(k=0;r==-FAT_WRITE_FULL&&k<2;k++){
+        if(extend_dir(dir))return -FAT_WRITE_FULL;
+        r=entry_slot_once(dir,name,existing,lba,off);
+    }
+    return r;
 }
 static int alloc_cluster(uint32_t *result,uint32_t *cursor)
 {
@@ -985,9 +1377,12 @@ static int check_chain(uint32_t c,uint32_t expected,int exact)
 }
 static int publish_entry(uint32_t lba,uint32_t off,const char name[11],uint32_t c,uint32_t size,int dir)
 {
-    unsigned i;uint8_t *e;if(!kblock_read(lba,1,sector_buffer))return -FAT_WRITE_IO;
+    unsigned i;uint8_t *e;uint8_t nt=lfn_case;
+    if(lfn_pending&&same_name((const uint8_t *)lfn_alias,name)){int r=lfn_write(name);if(r)return r;lfn_pending=0;nt=0;}
+    lfn_case=0;
+    if(!kblock_read(lba,1,sector_buffer))return -FAT_WRITE_IO;
     e=sector_buffer+off;for(i=0;i<32;i++)e[i]=0;for(i=0;i<11;i++)e[i]=name[i];
-    e[11]=dir?16:32;set_ent_cluster(e,c);put32(e+28,size);put16(e+24,33); /* 1980-01-01 until RTC API exists */
+    e[11]=dir?16:32;e[12]=nt;set_ent_cluster(e,c);put32(e+28,size);put16(e+24,33); /* 1980-01-01 until RTC API exists */
     return tx_write(lba,sector_buffer);
 }
 int kfat_copy_path(const char *source,const char *target)
@@ -1256,6 +1651,7 @@ int kfat_delete_path(const char *path)
     }while(!fat_is_eoc(current));}
 empty:
     r=tx_begin();if(r)return r;
+    r=lfn_clear(parent,name);if(r)goto fail;
     if(!kblock_read(lba,1,sector_buffer)){r=-FAT_WRITE_IO;goto fail;}
     sector_buffer[off]=0xe5;r=tx_write(lba,sector_buffer);if(r)goto fail;
     while(c){if(!read_fat_entry(c,&next)){r=-FAT_WRITE_IO;goto fail;}r=set_fat(c,0);if(r)goto fail;if(fat_is_eoc(next))break;
@@ -1299,6 +1695,10 @@ int kfat_move_path(const char *source,const char *target)
     r=tx_begin();if(r)return r;
     if(dl&&sp!=tp){if(!kblock_read(dl,1,sector_buffer)){r=-FAT_WRITE_IO;goto failed;}
         set_ent_cluster(sector_buffer+32,tp);r=tx_write(dl,sector_buffer);if(r)goto failed;}
+    r=lfn_clear(sp,sn);if(r)goto failed;                 /* the source's long name goes */
+    if(lfn_pending&&same_name((const uint8_t *)lfn_alias,tn)){r=lfn_write(tn);if(r)goto failed;lfn_pending=0;saved[12]=0;}
+    else saved[12]=lfn_case;
+    lfn_case=0;
     if(!kblock_read(tl,1,sector_buffer)){r=-FAT_WRITE_IO;goto failed;}
     for(i=0;i<32;i++)sector_buffer[to+i]=saved[i];
     for(i=0;i<11;i++)sector_buffer[to+i]=(uint8_t)tn[i];

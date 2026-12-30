@@ -4,7 +4,7 @@
 na port 445 Atari (10.0.2.15).  \\SYSTEM\\SMBD.CFG: udzial ATARI = C:\\USERS,
 uzytkownik atari.  Klient: impacket (jak Windows: SMB2, NTLMv2, SPNEGO).
 Sprawdza: zle haslo odrzucone, lista, odczyt 100000 B, zapis 60000 B i
-odczyt z powrotem, mkdir, zmiana nazwy, kasowanie, dluga nazwa odrzucona,
+odczyt z powrotem, mkdir, zmiana nazwy, kasowanie, dlugie nazwy (VFAT),
 potem fsck obrazu.  Wynik: work/SMBD-TEST.TXT"""
 import io, os, shutil, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -58,10 +58,21 @@ if __name__ == "__main__":
             c.rename("ATARI", "DOCUMENT\\UP.BIN", "NOWY\\PRZEN.BIN")
             names = [f.get_longname() for f in c.listPath("ATARI", "NOWY\\*")]
             ok("mkdir + przeniesienie", "PRZEN.BIN" in names)
-            try:
-                c.putFile("ATARI", "Dluga nazwa pliku.txt", io.BytesIO(b"x").read); ok("dluga nazwa odrzucona", False)
-            except SessionError as e:
-                ok("dluga nazwa odrzucona", "OBJECT_NAME_INVALID" in str(e))
+            # dlugie nazwy (VFAT w jadrze, 30.12.2026)
+            ldata = b"Dlugie nazwy w ATOS " * 500
+            c.putFile("ATARI", "DOCUMENT\\Dlugi plik z Windows.txt", io.BytesIO(ldata).read)
+            names = [f.get_longname() for f in c.listPath("ATARI", "DOCUMENT\\*")]
+            ok("dluga nazwa: zapis + lista", "Dlugi plik z Windows.txt" in names, " ".join(names))
+            b = io.BytesIO(); c.getFile("ATARI", "DOCUMENT\\dlugi PLIK z windows.TXT", b.write)
+            ok("dluga nazwa: odczyt (inna wielkosc liter)", b.getvalue() == ldata)
+            c.createDirectory("ATARI", "Katalog z dluga nazwa")
+            c.rename("ATARI", "DOCUMENT\\Dlugi plik z Windows.txt", "Katalog z dluga nazwa\\Przeniesiony plik.txt")
+            names = [f.get_longname() for f in c.listPath("ATARI", "Katalog z dluga nazwa\\*")]
+            ok("dluga nazwa: katalog + przeniesienie", "Przeniesiony plik.txt" in names)
+            c.putFile("ATARI", "Katalog z dluga nazwa\\Zostaje na dysku.txt", io.BytesIO(b"zostaje").read)
+            c.deleteFile("ATARI", "Katalog z dluga nazwa\\Przeniesiony plik.txt")
+            names = [f.get_longname() for f in c.listPath("ATARI", "Katalog z dluga nazwa\\*")]
+            ok("dluga nazwa: kasowanie", "Przeniesiony plik.txt" not in names and "Zostaje na dysku.txt" in names)
             c.deleteFile("ATARI", "NOWY\\PRZEN.BIN"); c.deleteDirectory("ATARI", "NOWY")
             names = [f.get_longname() for f in c.listPath("ATARI", "*")]
             ok("kasowanie pliku i katalogu", "NOWY" not in names)
@@ -72,6 +83,7 @@ if __name__ == "__main__":
         log("  WYJATEK: %r" % e); res["wyjatek"] = False
     finally:
         R.finish(p, stop)
+    shutil.copyfile(R.IMG, os.path.join(atosctl.WORK, "smbd-after.img"))       # fsck.fat w VM
     r = subprocess.run([sys.executable, os.path.join(HERE, "fat_fsck.py"), R.IMG], capture_output=True, text=True)
     last = [l for l in r.stdout.splitlines() if "WYNIK" in l]
     ok("fsck obrazu po tescie", r.returncode < 2, last[-1] if last else "")

@@ -365,8 +365,16 @@ Jak przenieść pliki z peceta:
 2. Skopiuj pliki i podłącz pendrive do NetUSBee (albo włóż kartę do czytnika CF/SD na IDE).
 3. W ATOS pliki są widoczne pod następną literą dysku, np. `E:`.
 
-Ograniczenia: tylko **nazwy 8.3** (długie nazwy z Windows są pomijane, plik widać pod krótką
-nazwą typu `DLUGAN~1.TXT`, a ATOS zapisuje nazwy 8.3); exFAT i NTFS nie są obsługiwane;
+**Długie nazwy (VFAT, od 30.12.2026)** – warstwa FAT jądra czyta i zapisuje długie nazwy jak
+Windows: plik można otworzyć pod długą nazwą albo jej skrótem 8.3, w każdym miejscu ścieżki;
+nowy plik, katalog, zmiana nazwy i przeniesienie zapisują wpisy długiej nazwy i skrót
+`NAZWA~1.EXT`, a kasowanie i przeniesienie je sprzątają – w tej samej transakcji co wpis 8.3
+(odporność na reset zostaje). Pełny katalog rośnie o klaster. Znaki: ASCII i litery łacińskie
+zestawu Atari (ä, é, ö, ü…) w obie strony, polskie litery w odczycie jako litery bez ogonków.
+Dziś długie nazwy widać przez sieć (serwer SMB); okna plików, Commander i programy TOS
+pokazują jeszcze nazwy 8.3 (kolejny krok: nowe wywołania ABI dla aplikacji).
+
+Ograniczenia: exFAT i NTFS nie są obsługiwane;
 transfer przez NetUSBee jest odpytywany (bez przerwań), więc wolniejszy niż IDE.
 
 Testy: `ATOS-FAT32-TEST.command` (`tools/fat32_test.py`) tworzy obraz MBR + FAT32 z plikami
@@ -451,15 +459,15 @@ w Windows jako dysk sieciowy („Mapuj dysk sieciowy”, np. `\\MEGAST\ATARI` al
 W Windows: Eksplorator → Ten komputer → Mapuj dysk sieciowy → `\\MEGAST\ATARI`, zaznacz
 „Połącz, używając innych poświadczeń” i podaj użytkownika i hasło z okna SHARING.
 
-Ograniczenia: tylko **nazwy 8.3** (plik o długiej nazwie Windows odrzuci z błędem nazwy –
-skróć nazwę przed kopiowaniem); tylko dysk C:; plik zapisywany z Windows jest trzymany
+Długie nazwy działają (VFAT w jądrze): Windows widzi i tworzy pliki o długich nazwach.
+Ograniczenia: tylko dysk C:; plik zapisywany z Windows jest trzymany
 w pamięci i zapisywany na dysk Atari przy zamknięciu (do 32 MB na plik); brak
 powiadomień o zmianach (Eksplorator odświeża się klawiszem F5); prędkość ogranicza
 NetUSBee (dziesiątki KB/s).
 
 Testy: `ATOS-SMBD-TEST.command` (`tools/smbd_test.py`) – w Hatari slirp przekierowuje port
 44500 Maca na 445 Atari, klient impacket (SMB2 + NTLMv2 + SPNEGO, jak Windows) loguje się,
-czyta, zapisuje, tworzy katalog, przenosi, kasuje; złe hasło i długa nazwa są odrzucane;
+czyta, zapisuje, tworzy katalog, przenosi, kasuje, używa długich nazw; złe hasło jest odrzucane;
 po teście fsck obrazu. Serwer jest też testowany na hoście (`tests/smbd_host.c`) klientami
 impacket i smbprotocol – ten drugi wymaga podpisów i używa zapytań złożonych (compound).
 
