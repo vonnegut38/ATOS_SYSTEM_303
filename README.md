@@ -510,9 +510,10 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
   kropki w pasku adresu = wyszukiwanie w FrogFind.
 - **CSS (etap B, 31.12.2026)**: style z `<style>`, `style=""` i plików `<link rel=stylesheet>` (pobierane po stronie, potem strona układa się jeszcze raz): selektory tag/klasa/id, potomek i dziecko, `@media` (szerokość okna), `!important`; `display` (w tym `none` – znikają ukryte menu i banery), kolory i tła, pogrubienie, kursywa, rozmiar czcionki, `text-align`, `text-decoration`, `list-style:none`, wcięcia, ukryty tekst „sr-only”. `CSS=0` w WEB.CFG wyłącza pobieranie plików stylów.
 - **Tabele**: szerokości kolumn z treści (jak w przeglądarkach: najdłuższe słowo i cały tekst), `width`, `colspan`, `border`, `cellpadding`, tła komórek i wierszy, tabele zagnieżdżone.
+- **Obrazki (etap C, 31.12.2026)**: własne dekodery GIF, PNG i JPEG (baseline) w przeglądarce; obraz od razu zmniejszany do miejsca na stronie i ditherowany do palety systemu (bez pełnej kopii w pamięci). Na **68040/68060 obrazki są włączone**, na **68030 wyłączone**: zamiast nich ramki z opisem, klik (albo prawy przycisk na obrazku-linku) ładuje jeden obrazek, przycisk **IMG** lub Ctrl+I – wszystkie. `IMAGES=on|off` w WEB.CFG zmienia domyślne. Strona pokazuje się od razu, obrazki dochodzą po kolei (najpierw w karcie na ekranie). Przez proxy z Pillow (`pip3 install pillow`) obrazki WebP, AVIF, progresywny JPEG i przeplatany PNG zamieniają się w zwykły PNG, a na 030 wszystkie są zmniejszane do 640 pikseli i 128 kolorów.
 - Silnik: tolerancyjny parser HTML (jak w przeglądarkach: brakujące znaczniki końcowe,
   encje, `<head>` bez `</head>`), nagłówki, pogrubienie, kursywa, kod, listy, cytaty, `pre`,
-  linie, wyrównanie, linki, formularze jako ramki, obrazki jako tekst `[alt]`.
+  linie, wyrównanie, linki, formularze jako ramki.
   Polskie litery (UTF-8, ISO-8859-2, Windows-1250), własne czcionki proporcjonalne (DejaVu).
 - HTTP/1.1 (chunked, przekierowania, strony błędów) przez nowe wywołania jądra dla aplikacji:
   `ATOS_CALL_NET` 2–7 (DNS i TCP, `include/atos_net.h`).
@@ -520,12 +521,10 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
   dodatkowych pakietów) pobiera stronę po HTTPS i oddaje Atari zwykłe HTTP w UTF-8; w
   `\SYSTEM\WEB.CFG` wpis `PROXY=adres-PC:8080`. TLS na Atari (BearSSL) to etap D.
 - `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
-  `PROXY=host:port`, `CSS=0`.
+  `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`.
 - Wymaga trybu karty graficznej 8 bpp (ET4000, PCI).
 
-Plan: C – obrazki
-GIF/PNG/JPEG z ditheringiem (na 030 domyślnie wyłączone, jednym klikiem włączane; na 040/060
-włączone); D – HTTPS/TLS na Atari; E – formularze, cache, części w asemblerze.
+Plan: D – HTTPS/TLS na Atari; E – formularze, cache, części w asemblerze.
 Test w Hatari: `ATOS-WEB-TEST.command` (`tools/web_test.py`) – strona testowa i 404 przez
 HTTP oraz https://example.com przez proxy.
 

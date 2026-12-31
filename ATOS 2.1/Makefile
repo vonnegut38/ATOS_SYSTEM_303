@@ -2252,11 +2252,11 @@ build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_ap
 # ---- 31.12.2026: WEB.APP - web browser (WebATOS).  Self-relocating like DESKTOP.APP
 # (fonts and code are far over the 32 KB a -mpcrel program can reach), 68020 code.
 WEB_CFLAGS = $(CFLAGS) -m68020 -O2 -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -fno-jump-tables
-WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o build/system/web/web_css.o
+WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o build/system/web/web_css.o build/system/web/web_img.o
 build/system/web/runtime.o: system/unpack/unrar_runtime.S
 	@mkdir -p build/system/web
 	$(CC) $(ASFLAGS) -DAPP_STACK=32768 -c $< -o $@
-build/system/web/%.o: system/%.c include/web.h include/web_http.h include/web_css.h include/web_fonts.inc include/web_tables.inc include/gui_app.h include/atos_net.h
+build/system/web/%.o: system/%.c include/web.h include/web_http.h include/web_css.h include/web_img.h include/web_fonts.inc include/web_tables.inc include/gui_app.h include/atos_net.h
 	@mkdir -p build/system/web
 	$(CC) $(WEB_CFLAGS) -MMD -MP -c $< -o $@
 build/system/WEB.APP: $(WEB_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py

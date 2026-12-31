@@ -191,6 +191,7 @@ static wpage_t *pg;
 static int16_t page_w;
 static const uint8_t *src_s; static uint32_t src_n, src_pos;   /* source, position after the current tag */
 #define MARKER 0x80u                      /* item flag: absolute x (list marker) */
+static uint16_t img_tag;                  /* text of an image placeholder: image index + 1 */
 
 static frame_t *cur(void) { return &st[sp - 1u]; }
 static unsigned font_of(const frame_t *f)
@@ -311,7 +312,7 @@ static void put_glyphs(const uint16_t *g, unsigned n, int w)
     if (nline && lx + spw + w > right_edge()) { flush_line(0); spw = 0; }
     if (pg->nglyphs + n + 1u > pg->maxglyphs) { pg->truncated = 1; return; }
     if (last && nline && last->kind == WI_TEXT && last->font == font && last->color == color && last->flags == flags &&
-        last->link == f->link && last->text + last->len == pg->nglyphs && !pend_gap && last->len + n + 1u < 0xffffu) {
+        last->link == f->link && last->pad == img_tag && last->text + last->len == pg->nglyphs && !pend_gap && last->len + n + 1u < 0xffffu) {
         if (spw) { pg->glyphs[pg->nglyphs++] = sp_g; last->len++; }
         web_memcpy(pg->glyphs + pg->nglyphs, g, n * 2u);
         pg->nglyphs += n; last->len = (uint16_t)(last->len + n); last->w = (uint16_t)(last->w + spw + w);
@@ -319,7 +320,7 @@ static void put_glyphs(const uint16_t *g, unsigned n, int w)
         witem_t *it = line_add(WI_TEXT);
         it->font = (uint8_t)font; it->color = color; it->flags = flags; it->link = f->link;
         it->x = (int16_t)(lx + spw); it->w = (uint16_t)w; it->h = (uint16_t)web_font_h(font);
-        it->text = pg->nglyphs; it->len = (uint16_t)n;
+        it->text = pg->nglyphs; it->len = (uint16_t)n; it->pad = img_tag;
         web_memcpy(pg->glyphs + pg->nglyphs, g, n * 2u);
         pg->nglyphs += n;
     }
@@ -810,20 +811,105 @@ static void open_tag(unsigned t)
         }
         return;
     case T_IMG: {
-        const char *alt = attr("alt");
+        const char *alt = attr("alt"), *src = 0;
+        int aw = attr_int("width", -1), ah = attr_int("height", -1), idx = -1, w, h;
+        uint32_t hash = 0;
         pg->images++;
         if (parent->hide || display == D_NONE) return;
+        /* lazy-loading pages keep the real address in data-src */
+        if (!src) src = attr("data-src");
+        if (!src) src = attr("data-lazy-src");
+        if (!src) src = attr("data-original");
+        if (!src) src = attr("src");
+        if ((!src || !*src || web_strnieq(src, "data:", 5)) && (v = attr("srcset")) != 0 && *v) {
+            static char first[256]; unsigned k = 0;
+            while (*v == ' ') ++v;
+            while (v[k] && v[k] != ' ' && v[k] != ',' && k + 1u < sizeof first) { first[k] = v[k]; ++k; }
+            first[k] = 0; src = first;
+        }
+        if (src && *src && !web_strnieq(src, "data:", 5)) {
+            uint32_t n = web_strlen(src) + 1u, k;
+            hash = web_img_hash(src);
+            for (k = 0; k < pg->nimgs && pg->imgs[k].hash != hash; ++k) {}
+            if (k == pg->nimgs && pg->nimgs < WEB_IMG_MAX && pg->nstr + n <= pg->maxstr) {
+                pg->imgs[k].src = pg->nstr; pg->imgs[k].hash = hash; pg->imgs[k].w = (int16_t)aw; pg->imgs[k].h = (int16_t)ah;
+                web_memcpy(pg->str + pg->nstr, src, n); pg->nstr += n; pg->nimgs++;
+            }
+            for (k = 0; k < pg->nimgtab; ++k) if (pg->imgtab[k].hash == hash) { idx = (int)k; break; }
+            if (idx < 0 && pg->imgtab && pg->nimgtab < pg->maximgtab) {
+                wimgref_t *r = &pg->imgtab[pg->nimgtab];
+                web_memset(r, 0, sizeof *r); r->hash = hash; r->state = WIS_IDLE;
+                idx = (int)pg->nimgtab++;
+            }
+        }
+        if (aw == 0 || ah == 0 || (aw == 1 && ah == 1)) return;          /* tracking pixels */
+        w = aw; h = ah;
+        if (idx >= 0 && pg->imgtab[idx].state == WIS_OK) { w = pg->imgtab[idx].w; h = pg->imgtab[idx].h; }
+        else if (aw > 0 && ah <= 0) h = -1;
+        else if (ah > 0 && aw <= 0) w = -1;
+        if (w > 0 && h > 0) {
+            int maxw = right_edge() - left_edge();
+            witem_t *it;
+            if (w > maxw) { h = (int)((int32_t)h * maxw / w); w = maxw; }
+            if (h > 4000) h = 4000;
+            if (h < 1) h = 1;
+            if (!(idx >= 0 && pg->imgtab[idx].state == WIS_OK) && !pg->img_on && (w < 24 || h < 12) && alt && *alt) goto alt_text;
+            if (nline && lx + w > right_edge()) flush_line(0);
+            if (pend_space && nline) { lx += 4; pend_space = 0; }
+            it = line_add(WI_IMAGE);
+            it->x = (int16_t)lx; it->w = (uint16_t)w; it->h = (uint16_t)h; it->link = parent->link;
+            it->text = idx >= 0 ? (uint32_t)idx + 1u : 0u; it->pad = (uint16_t)(idx + 1);
+            it->color = WC_BORDER;
+            lx += w;
+            /* the alt text inside an empty box, when it fits */
+            if (!(idx >= 0 && pg->imgtab[idx].state == WIS_OK) && alt && *alt && w >= 40 && h >= 16) {
+                int bx = it->x;
+                uint16_t g[48]; unsigned nn = 0; int tw = 0; const char *q = alt;
+                while (*q && nn < 48u) {
+                    uint16_t gg = web_glyph_of(web_utf8_next(&q));
+                    if (gg >= 0xfff0u) continue;
+                    if (tw + web_glyph_adv(WF_SMALL, gg) > w - 6) break;
+                    tw += web_glyph_adv(WF_SMALL, gg); g[nn++] = gg;
+                }
+                if (nn && pg->nglyphs + nn <= pg->maxglyphs) {
+                    witem_t *t2 = line_add(WI_TEXT);
+                    t2->font = WF_SMALL; t2->color = WC_GREY; t2->x = (int16_t)(bx + 3);
+                    t2->w = (uint16_t)tw; t2->h = (uint16_t)web_font_h(WF_SMALL); t2->flags = MARKER;
+                    t2->text = pg->nglyphs; t2->len = (uint16_t)nn; t2->pad = (uint16_t)(idx + 1); t2->link = parent->link;
+                    web_memcpy(pg->glyphs + pg->nglyphs, g, nn * 2u); pg->nglyphs += nn;
+                }
+            }
+            return;
+        }
+        if (pg->img_on && idx >= 0 && pg->imgtab[idx].state != WIS_FAIL) {
+            /* size unknown until it arrives: a small box for now */
+            witem_t *it;
+            if (nline && lx + 20 > right_edge()) flush_line(0);
+            it = line_add(WI_IMAGE);
+            it->x = (int16_t)lx; it->w = 16; it->h = 16; it->link = parent->link; it->color = WC_BORDER;
+            it->text = (uint32_t)idx + 1u; it->pad = (uint16_t)(idx + 1);
+            lx += 18;
+            return;
+        }
+    alt_text:
         if (alt && *alt) {
             frame_t *c = parent; uint8_t col = c->color; int16_t px = c->px; uint8_t it = c->italic;
             c->px = (int16_t)(c->px > 13 ? 13 : c->px); c->italic = 0;
             if (!c->link) c->color = WC_GREY;
+            img_tag = (uint16_t)(idx + 1);
             text_cp('[');
             while (*alt) text_cp(web_utf8_next(&alt));
             text_cp(']');
             word_end();
+            img_tag = 0;
             c->color = col; c->px = px; c->italic = it;
             if (nline) pend_space = 1;
-        } else if (parent->link) { text_utf8("[IMG]"); word_end(); pend_space = 1; }
+        } else if (parent->link || idx >= 0) {
+            img_tag = (uint16_t)(idx + 1);
+            if (!parent->link) { uint8_t col = parent->color; parent->color = WC_GREY; text_utf8("[IMG]"); word_end(); parent->color = col; }
+            else { text_utf8("[IMG]"); word_end(); }
+            img_tag = 0; pend_space = 1;
+        }
         return; }
     case T_INPUT: {
         const char *ty = attr("type"), *val = attr("value");
@@ -1189,7 +1275,7 @@ void web_layout(wpage_t *p, const uint8_t *s, uint32_t len, int16_t width, const
     uint32_t i = 0;
     pg = p; page_w = width;
     src_s = s; src_n = len; src_pos = 0;
-    p->bg = WC_WHITE; p->ncss = 0;
+    p->bg = WC_WHITE; p->ncss = 0; p->nimgs = 0; img_tag = 0;
     css_reset(css_mem, css_bytes, width);
     css_set_tag_lookup(tag_lookup_fn);
     if (css && css_len && !plain) css_parse(css, css_len);
@@ -1257,8 +1343,15 @@ int32_t web_item_at(const wpage_t *p, int x, int32_t y)
         const witem_t *it = &p->items[i];
         if (x >= it->x && x < it->x + (int)it->w && y >= it->y && y < it->y + (int32_t)it->h) {
             if (it->link) return (int32_t)i;
-            if (it->kind == WI_TEXT) any = (int32_t)i;
+            if (it->kind == WI_TEXT || it->kind == WI_IMAGE) any = (int32_t)i;
         }
     }
     return any;
+}
+
+uint32_t web_img_hash(const char *src)
+{
+    uint32_t h = 2166136261u;
+    while (*src) { h ^= (uint8_t)*src++; h *= 16777619u; }
+    return h ? h : 1u;
 }

@@ -13,6 +13,7 @@ const uint16_t web_palette[20] = {
 static uint8_t cmap[256]; static int cmap_ready;
 static void cmap_init(void) { unsigned i; for (i = 0; i < 256u; ++i) cmap[i] = (uint8_t)i; cmap_ready = 1; }
 void web_map_set(uint8_t logical, uint8_t real) { if (!cmap_ready) cmap_init(); cmap[logical] = real; }
+uint8_t web_map_get(uint8_t logical) { return cmap_ready ? cmap[logical] : logical; }
 #define MAPC(c) (cmap_ready ? cmap[c] : (c))
 
 typedef struct {
@@ -202,10 +203,22 @@ void web_draw_page(wsurf_t *s, const wpage_t *p, int sx, int sy, int w, int h, i
         case WI_RECT: web_fill(s, x, y, it->w, it->h, it->color); break;
         case WI_FRAME: web_frame(s, x, y, it->w, it->h, it->color); break;
         case WI_BULLET: web_fill(s, x, y, it->w, it->h, it->color); break;
-        case WI_IMAGE:
-            web_fill(s, x, y, it->w, it->h, WC_PREBG);
-            web_frame(s, x, y, it->w, it->h, it->link && it->link == hover_link ? WC_LINK : WC_BORDER);
-            break;
+        case WI_IMAGE: {
+            const wimgref_t *im = it->text && it->text <= p->nimgtab ? &p->imgtab[it->text - 1u] : 0;
+            if (im && im->state == WIS_OK && im->pix && im->w == it->w && im->h == it->h) {
+                int r, x0 = x < s->cx0 ? s->cx0 : x, x1 = x + it->w > s->cx1 ? s->cx1 : x + it->w;
+                if (x1 > x0) for (r = 0; r < it->h; ++r) {
+                    int yy = y + r;
+                    if (yy < s->cy0 || yy >= s->cy1) continue;
+                    web_memcpy(s->pix + (uint32_t)yy * (uint32_t)s->pitch + (uint32_t)x0, im->pix + (uint32_t)r * it->w + (uint32_t)(x0 - x), (uint32_t)(x1 - x0));
+                }
+                if (it->link && it->link == hover_link) web_frame(s, x, y, it->w, it->h, WC_LINK);
+            } else {
+                web_fill(s, x, y, it->w, it->h, WC_PREBG);
+                web_frame(s, x, y, it->w, it->h, it->link && it->link == hover_link ? WC_LINK :
+                          im && (im->state == WIS_LOADING || im->state == WIS_QUEUED) ? WC_ORANGE : WC_BORDER);
+            }
+            break; }
         }
     }
     s->cx0 = ox0; s->cy0 = oy0; s->cx1 = ox1; s->cy1 = oy1;

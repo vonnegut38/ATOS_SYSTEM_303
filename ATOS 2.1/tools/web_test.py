@@ -34,14 +34,13 @@ def run(sym, cfg_text, tag, want=2, min_bytes=1500):
             if kd(sym, "kdbg_net", 6)[5] == 3: break
         hook(sym, 21)
         k = [0] * 6
-        for _ in range(40):
+        for _ in range(60):
             time.sleep(1); k = kd(sym, "kdbg_appnet")
             if k[3] >= want: break
         time.sleep(3)
         R.shot("web_%s_1" % tag)
         atosctl.send(["hatari-event keydown 29", "sleep 0.2", "hatari-event keypress 15", "sleep 0.2", "hatari-event keyup 29", "sleep 2"])
         R.shot("web_%s_2" % tag)
-        atosctl.send(["hatari-event keydown 29", "sleep 0.2", "hatari-event keypress 15", "sleep 0.2", "hatari-event keyup 29", "sleep 1"])
         atosctl.send(["hatari-event keypress 80", "sleep 0.5", "hatari-event keypress 80", "sleep 0.5", "hatari-event keypress 80", "sleep 1.5"])
         R.shot("web_%s_3_scroll" % tag)
         k = kd(sym, "kdbg_appnet")
@@ -61,10 +60,10 @@ if __name__ == "__main__":
     time.sleep(1)
     try:
         log("== 1: HTTP bez proxy (strona testowa + 404)")
-        r = run(sym, "START=http://10.0.2.2:8000/web_css.html|http://10.0.2.2:8000/brak.html\n", "direct", 3, 2500)
+        r = run(sym, "IMAGES=on\nSTART=http://10.0.2.2:8000/web_css.html|http://10.0.2.2:8000/web_img.html|http://10.0.2.2:8000/brak.html\n", "direct", 9, 20000)
         for k, v in r.items(): allres["1_" + k] = v
         srv = open(os.path.join(atosctl.WORK, "web-server.log")).read()
-        allres["1_server"] = "GET /web_css.html" in srv and "GET /web_ext.css" in srv and "GET /brak.html" in srv and " 404 " in srv
+        allres["1_server"] = all(("GET /" + f) in srv for f in ("web_css.html", "web_ext.css", "brak.html", "web_img.html", "logo.png", "photo.jpg", "anim.gif")) and " 404 " in srv
         try:
             import urllib.request
             open(os.path.join(atosctl.WORK, "web-example.html"), "wb").write(urllib.request.urlopen("https://example.com/", timeout=20).read())

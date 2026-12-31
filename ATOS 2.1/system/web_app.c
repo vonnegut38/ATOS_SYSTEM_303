@@ -17,6 +17,8 @@
 #include "atos_net.h"
 #include "web.h"
 #include "web_http.h"
+#include "web_img.h"
+#include "system_report.h"
 
 #define KKEY 0x4b4b4559u
 #define KMOU 0x4b4d4f55u
@@ -45,6 +47,12 @@ static char home_url[HURL] = "about:start";
 static char start_urls[1024];              /* START=url|url: tabs opened at start */
 static int css_on = 1;                     /* CSS=0 in WEB.CFG: no external stylesheets */
 static int pal_borrowed;                   /* we wrote 236..255 (old kernel): restore at exit */
+static int images_on;                      /* IMAGES=: on 040/060 by default, off on the 030 */
+static int images_cfg = -1;                /* -1 auto */
+static uint8_t real_white;                 /* palette entry of white: transparent image pixels */
+static int small_images;                   /* 030: ask the proxy for small, simple images */
+static uint8_t *img_buf; static uint32_t img_buf_cap;     /* one downloaded image */
+static uint8_t *img_scratch; static uint32_t img_scratch_cap;
 
 typedef struct {
     uint8_t used, pending;                 /* pending: load url when the loader is free */
@@ -56,6 +64,10 @@ typedef struct {
     uint8_t *css; uint32_t css_len, css_cap;   /* the page's external stylesheets */
     uint8_t css_next, plain;
     char charset[24];
+    wimgref_t imgtab[WEB_IMG_MAX];             /* the page's images */
+    uint8_t *ipool; uint32_t ipool_cap, ipool_used;
+    uint8_t img_relayout;                      /* an image changed the layout: lay out again soon */
+    uint32_t img_relayout_at;
     uint8_t *pmem; uint32_t pmem_bytes;
     char ctype[48];
 } tab_t;
@@ -127,6 +139,7 @@ static void load_config(void)
         if (web_strieq(k, "HOME") && *v) web_strcpy(home_url, v, sizeof home_url);
         else if (web_strieq(k, "START") && *v) web_strcpy(start_urls, v, sizeof start_urls);
         else if (web_strieq(k, "CSS")) css_on = *v != '0';
+        else if (web_strieq(k, "IMAGES")) images_cfg = web_strieq(v, "on") || *v == '1' ? 1 : web_strieq(v, "off") || *v == '0' ? 0 : -1;
         else if (web_strieq(k, "PROXY") && *v) {
             for (i = 0; v[i] && v[i] != ':' && i + 1u < sizeof proxy_host; ++i) proxy_host[i] = v[i];
             proxy_host[i] = 0; proxy_port = 8080;
@@ -151,6 +164,7 @@ static void show_html(tab_t *t, const char *html, int keep_scroll)
     uint32_t n = web_strlen(html);
     if (n > t->src_cap) n = t->src_cap;
     web_memcpy(t->src, html, n); t->src_len = n;
+    t->page.imgtab = 0; t->page.nimgtab = 0; t->page.maximgtab = 0;
     web_layout(&t->page, t->src, n, (int16_t)page_w(), "utf-8", 0, 0, 0);
     t->css_len = 0; t->charset[0] = 0; t->plain = 0;
     if (!keep_scroll) t->scroll = 0;
@@ -221,7 +235,8 @@ static void hist_push(tab_t *t, const char *url)
 /* --- loader (one download at a time) --------------------------------------------------- */
 enum { L_IDLE, L_DNS, L_CONNECT, L_SEND, L_RECV };
 static struct {
-    int state, tab, redirects, from_hist, kind;   /* kind 1: a stylesheet of the page */
+    int state, tab, redirects, from_hist, kind;   /* kind 1: a stylesheet of the page, 2: an image */
+    unsigned img;
     wurl_t url;
     char text[URL_MAX];
     uint32_t ip; int32_t h;
@@ -241,6 +256,7 @@ static void ld_fail(const char *what, const char *detail)
 {
     tab_t *t = &tabs[ld.tab];
     ld_close();
+    if (ld.kind == 2) { if (ld.img < t->page.nimgtab) t->imgtab[ld.img].state = WIS_FAIL; dirty = 1; return; }
     if (ld.kind) { css_continue((unsigned)ld.tab); return; }
     web_strcpy(t->url, ld.text, sizeof t->url);
     if (ld.tab == (int)cur && !addr_focus) web_strcpy(addr, t->url, sizeof addr);
@@ -251,7 +267,12 @@ static void navigate(unsigned tabi, const char *url, int from_hist);
 static void ld_start(unsigned tabi, const char *text, int from_hist)
 {
     tab_t *t = &tabs[tabi];
-    if (ld.state != L_IDLE) ld_close();
+    if (ld.state != L_IDLE) {
+        /* an image download that is cut off goes back to the queue */
+        if (ld.kind == 2 && ld.img < tabs[ld.tab].page.nimgtab && tabs[ld.tab].imgtab[ld.img].state == WIS_LOADING)
+            tabs[ld.tab].imgtab[ld.img].state = WIS_QUEUED;
+        ld_close();
+    }
     web_strcpy(ld.text, text, sizeof ld.text);
     ld.tab = (int)tabi; ld.from_hist = from_hist; ld.kind = 0;
     if (!wurl_parse(&ld.url, text)) { ld_fail("Nieznany adres", "Obs\xc5\x82ugiwane s\xc4\x85 adresy http:// i https://."); return; }
@@ -273,10 +294,14 @@ static void ld_start(unsigned tabi, const char *text, int from_hist)
 }
 static void relayout(tab_t *t, int keep_scroll)
 {
+    unsigned k;
+    t->page.imgtab = t->imgtab; t->page.maximgtab = WEB_IMG_MAX; t->page.img_on = (uint8_t)images_on;
     web_layout(&t->page, t->src, t->src_len, (int16_t)page_w(), t->charset[0] ? t->charset : 0, t->plain,
                t->css_len ? (const char *)t->css : 0, t->css_len);
     if (!keep_scroll) t->scroll = 0;
     clamp_scroll(t); dirty = 1;
+    t->img_relayout = 0;
+    if (images_on) for (k = 0; k < t->page.nimgtab; ++k) if (t->imgtab[k].state == WIS_IDLE) t->imgtab[k].state = WIS_QUEUED;
 }
 /* fetch the next <link rel=stylesheet> of the page in the tab, or lay out with them */
 static void css_continue(unsigned tabi)
@@ -305,6 +330,67 @@ static void css_continue(unsigned tabi)
         ld_say("Gotowe (ze stylami CSS)", 0);
     }
 }
+/* --- images --------------------------------------------------------------------- */
+static const wimgreq_t *img_req(tab_t *t, uint32_t hash)
+{ unsigned k; for (k = 0; k < t->page.nimgs; ++k) if (t->page.imgs[k].hash == hash) return &t->page.imgs[k]; return 0; }
+static void img_done(tab_t *t, whttp_t *h)
+{
+    wimgref_t *r;
+    const wimgreq_t *q;
+    int w, h2, type, aw = -1, ah = -1, maxw = page_w() - 24;
+    if (ld.img >= t->page.nimgtab) return;
+    r = &t->imgtab[ld.img];
+    r->state = WIS_FAIL;
+    dirty = 1;
+    if (h->status >= 300 || h->gzip || h->overflow) return;
+    type = wimg_probe(h->body, h->body_len, &w, &h2);
+    if (type != WIMG_GIF && type != WIMG_PNG && type != WIMG_JPEG) return;
+    q = img_req(t, r->hash);
+    if (q) { aw = q->w; ah = q->h; }
+    if (aw > 0 && ah > 0) { w = aw; h2 = ah; }
+    else if (aw > 0) { h2 = (int)((int32_t)h2 * aw / w); w = aw; }
+    else if (ah > 0) { w = (int)((int32_t)w * ah / h2); h2 = ah; }
+    if (w > maxw) { h2 = (int)((int32_t)h2 * maxw / w); w = maxw; }
+    if (h2 > 4000) h2 = 4000;
+    if (w < 1) w = 1;
+    if (h2 < 1) h2 = 1;
+    /* not enough room left for this tab's images: make it smaller */
+    while ((uint32_t)w * (uint32_t)h2 > t->ipool_cap - t->ipool_used && w > 16 && h2 > 16) { w = w * 3 / 4; h2 = h2 * 3 / 4; }
+    if ((uint32_t)w * (uint32_t)h2 > t->ipool_cap - t->ipool_used) return;
+    r->pix = t->ipool + t->ipool_used;
+    if (!wimg_decode(h->body, h->body_len, r->pix, w, h2, real_white, img_scratch, img_scratch_cap)) return;
+    t->ipool_used += ((uint32_t)w * (uint32_t)h2 + 3u) & ~3u;
+    r->w = (uint16_t)w; r->h = (uint16_t)h2; r->state = WIS_OK;
+    if (!(aw > 0 && ah > 0)) { if (!t->img_relayout) t->img_relayout_at = hires(); t->img_relayout = 1; }
+    else t->img_relayout = t->img_relayout ? t->img_relayout : 2;      /* same size: a fresh layout only to show it */
+}
+/* start the next queued image of the tab; 1 if one was started */
+static int img_next(unsigned tabi)
+{
+    tab_t *t = &tabs[tabi];
+    unsigned k;
+    for (k = 0; k < t->page.nimgtab; ++k) if (t->imgtab[k].state == WIS_QUEUED) {
+        const wimgreq_t *q = img_req(t, t->imgtab[k].hash);
+        static char full[URL_MAX];
+        if (!q) { t->imgtab[k].state = WIS_FAIL; continue; }
+        wurl_resolve(t->page.base[0] ? t->page.base : t->url, t->page.str + q->src, full, sizeof full);
+        if (!wurl_parse(&ld.url, full) || (ld.url.https && !proxy_host[0])) { t->imgtab[k].state = WIS_FAIL; continue; }
+        t->imgtab[k].state = WIS_LOADING;
+        web_strcpy(ld.text, full, sizeof ld.text);
+        ld.tab = (int)tabi; ld.kind = 2; ld.img = k; ld.redirects = 0;
+        ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0);
+        ld.req_sent = 0;
+        whttp_init(&ld.http, img_buf, img_buf_cap);
+        ld.t0 = ld.last = hires(); ld.h = 0;
+        ld.state = L_DNS;
+        {   unsigned done = 0, all = 0, j; char m[48];
+            for (j = 0; j < t->page.nimgtab; ++j) { if (t->imgtab[j].state != WIS_IDLE) ++all; if (t->imgtab[j].state == WIS_OK || t->imgtab[j].state == WIS_FAIL) ++done; }
+            m[0] = 0; cat(m, sizeof m, "Obrazki: "); catn(m, sizeof m, done + 1u); cat(m, sizeof m, " z "); catn(m, sizeof m, all);
+            if (tabi == cur) say(m, 0); }
+        return 1;
+    }
+    return 0;
+}
 static void ld_done(void)
 {
     tab_t *t = &tabs[ld.tab];
@@ -314,18 +400,21 @@ static void ld_done(void)
         char next[URL_MAX];
         wurl_resolve(ld.text, h->location, next, sizeof next);
         ++ld.redirects;
-        if (ld.kind) {           /* a stylesheet moved: follow it */
+        if (ld.kind) {           /* a stylesheet or an image moved: follow it */
             if (wurl_parse(&ld.url, next) && !(ld.url.https && !proxy_host[0])) {
                 web_strcpy(ld.text, next, sizeof ld.text);
                 ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0); ld.req_sent = 0;
-                whttp_init(&ld.http, t->css + t->css_len, t->css_cap - t->css_len - 1u);
+                if (ld.kind == 2) whttp_init(&ld.http, img_buf, img_buf_cap);
+                else whttp_init(&ld.http, t->css + t->css_len, t->css_cap - t->css_len - 1u);
                 ld.t0 = ld.last = hires(); ld.h = 0; ld.state = L_DNS;
-            } else css_continue((unsigned)ld.tab);
+            } else if (ld.kind == 2) { if (ld.img < t->page.nimgtab) t->imgtab[ld.img].state = WIS_FAIL; }
+            else css_continue((unsigned)ld.tab);
             return;
         }
         ld_start((unsigned)ld.tab, next, ld.from_hist);
         return;
     }
+    if (ld.kind == 2) { img_done(t, h); return; }
     if (ld.kind) {
         if (h->status < 300 && !h->gzip && h->body_len) { t->css_len += h->body_len; t->css[t->css_len++] = '\n'; }
         css_continue((unsigned)ld.tab);
@@ -340,6 +429,7 @@ static void ld_done(void)
     if (h->gzip) { error_page(t, "Serwer przys\xc5\x82" "a\xc5\x82 dane spakowane (gzip)", 0); ld_say("Gzip", 0); return; }
     web_strcpy(t->charset, h->charset, sizeof t->charset);
     t->css_len = 0; t->css_next = 0;
+    t->page.nimgtab = 0; t->ipool_used = 0; t->img_relayout = 0;
     if (!h->content_type[0] || web_strnieq(h->content_type, "text/html", 9) || web_strnieq(h->content_type, "application/xhtml", 17)) {
         t->plain = 0; relayout(t, 0);
     } else if (web_strnieq(h->content_type, "text/", 5)) {
@@ -365,6 +455,7 @@ static void ld_done(void)
     }
     dirty = 1;
     if (css_on && t->page.ncss && !t->plain) css_continue((unsigned)ld.tab);
+    else t->css_next = 0xff;
 }
 static void ld_poll(void)
 {
@@ -449,9 +540,12 @@ static int tab_new_ex(const char *url, int later)
     if (i == ntabs_max) { say("Nie ma miejsca na kolejn\xc4\x85 kart\xc4\x99", 0); return -1; }
     {   tab_t *t = &tabs[i];
         t->used = 1; t->nhist = 0; t->hpos = 0; t->scroll = 0; t->url[0] = 0;
-        t->src = arena + (uint32_t)i * slot_bytes; t->src_cap = slot_bytes * 2u / 5u;
-        t->css = t->src + t->src_cap; t->css_cap = slot_bytes / 6u; t->css_len = 0; t->css_next = 0xff;
-        t->pmem = t->css + t->css_cap; t->pmem_bytes = slot_bytes - t->src_cap - t->css_cap;
+        /* a tab's memory: page source 25 %, stylesheets 10 %, layout 33 %, images the rest */
+        t->src = arena + (uint32_t)i * slot_bytes; t->src_cap = (slot_bytes / 4u) & ~3u;
+        t->css = t->src + t->src_cap; t->css_cap = (slot_bytes / 10u) & ~3u; t->css_len = 0; t->css_next = 0xff;
+        t->pmem = t->css + t->css_cap; t->pmem_bytes = (slot_bytes / 3u) & ~3u;
+        t->ipool = t->pmem + t->pmem_bytes; t->ipool_cap = slot_bytes - t->src_cap - t->css_cap - t->pmem_bytes; t->ipool_used = 0;
+        t->page.nimgtab = 0;
         web_page_init(&t->page, t->pmem, t->pmem_bytes);
     }
     cur = i;
@@ -533,7 +627,8 @@ static void draw_all(void)
     draw_button(32, TAB_H + 3, 26, "\xe2\x86\x92", t->hpos + 1u < t->nhist);
     draw_button(60, TAB_H + 3, 26, ld.state != L_IDLE && ld.tab == (int)cur ? "\xe2\x9c\x95" : "\xe2\x86\xbb", 1);
     draw_button(88, TAB_H + 3, 26, "\xe2\x8c\x82", 1);
-    ax = 120;
+    draw_button(116, TAB_H + 3, 34, "IMG", images_on);
+    ax = 156;
     web_fill(&surf, ax, TAB_H + 3, W - ax - 6, 22, WC_WHITE);
     web_frame(&surf, ax, TAB_H + 3, W - ax - 6, 22, addr_focus ? WC_SEL : WC_BAR2);
     {   const char *show = addr_focus ? addr : t->url;
@@ -609,6 +704,7 @@ static void open_link(int link, int new_tab)
     if (new_tab) { unsigned keep = cur; if (tab_new(full) >= 0) tab_select(keep); return; }
     navigate(cur, full, 0);
 }
+static void toggle_images(void);
 static void key(unsigned scan, unsigned ch, unsigned mods)
 {
     int ctrl = (mods & 4u) != 0, alt = (mods & 8u) != 0, shift = (mods & 3u) != 0;
@@ -618,6 +714,7 @@ static void key(unsigned scan, unsigned ch, unsigned mods)
     if ((ctrl && scan == 0x26) || scan == 0x40) { addr_focus = 1; addr_fresh = 1; web_strcpy(addr, T()->url, sizeof addr); dirty = 1; return; }
     if ((ctrl && scan == 0x13) || scan == 0x3f) { reload(); return; }            /* R, F5 */
     if (scan == 0x62) { navigate(cur, "about:start", 0); return; }               /* Help */
+    if (ctrl && scan == 0x17) { toggle_images(); return; }                      /* I */
     if (addr_focus) {
         unsigned l = web_strlen(addr);
         if (scan == 0x01) { addr_focus = 0; dirty = 1; return; }
@@ -640,6 +737,13 @@ static void key(unsigned scan, unsigned ch, unsigned mods)
     if (ch >= 32u && ch < 127u && !ctrl && !alt) {          /* typing starts a new address */
         addr_focus = 1; addr_fresh = 0; addr[0] = (char)ch; addr[1] = 0; dirty = 1;
     }
+}
+static void toggle_images(void)
+{
+    tab_t *t = T();
+    images_on = !images_on;
+    say(images_on ? "Obrazki w\xc5\x82\xc4\x85" "czone" : "Obrazki wy\xc5\x82\xc4\x85" "czone (klik na ramk\xc4\x99 lub [opis] - jeden obrazek)", 0);
+    if (t->page.imgtab) relayout(t, 1);
 }
 static void mouse(int x, int y, unsigned buttons)
 {
@@ -684,7 +788,8 @@ static void mouse(int x, int y, unsigned buttons)
         if (x < 30) back(); else if (x < 58) forward();
         else if (x < 86) { if (ld.state != L_IDLE && ld.tab == (int)cur) { ld_close(); say("Zatrzymano", 0); } else reload(); }
         else if (x < 114) navigate(cur, home_url, 0);
-        else if (x >= 120) { addr_focus = 1; addr_fresh = 1; web_strcpy(addr, t->url, sizeof addr); }
+        else if (x >= 116 && x < 150) toggle_images();
+        else if (x >= 156) { addr_focus = 1; addr_fresh = 1; web_strcpy(addr, t->url, sizeof addr); }
         dirty = 1;
         return;
     }
@@ -700,7 +805,14 @@ static void mouse(int x, int y, unsigned buttons)
     }
     if (addr_focus) { addr_focus = 0; dirty = 1; }
     {   int32_t i = web_item_at(&t->page, x, y - PAGE_Y + t->scroll);
-        if (i >= 0 && t->page.items[i].link) open_link(t->page.items[i].link, press_r != 0);
+        if (i >= 0) {
+            const witem_t *it = &t->page.items[i];
+            unsigned im = it->pad ? it->pad - 1u : 0xffffu;
+            /* an image that is not loaded: right click (or a click when it is no link) loads it */
+            if (im < t->page.nimgtab && t->imgtab[im].state == WIS_IDLE && (press_r || !it->link)) {
+                t->imgtab[im].state = WIS_QUEUED; dirty = 1; say("Pobieram obrazek...", 0); return; }
+            if (it->link) open_link(it->link, press_r != 0);
+        }
     }
 }
 static void event(const gui_message_t *m)
@@ -742,7 +854,11 @@ int app_main(void)
     if (!arena) return 3;
     {   uint32_t cb = arena_bytes >= (4u << 20) ? (1u << 20) : (192u << 10);
         web_css_memory(arena, cb); arena += cb; arena_bytes -= cb; }
-    ntabs_max = arena_bytes / (1536u << 10); if (ntabs_max > TABS_MAX) ntabs_max = TABS_MAX; if (!ntabs_max) ntabs_max = 1;
+    /* one image download + the decoder's tables and rows */
+    img_buf_cap = arena_bytes >= (8u << 20) ? (1u << 20) : arena_bytes >= (4u << 20) ? (512u << 10) : 0;
+    img_scratch_cap = img_buf_cap ? (384u << 10) : 0;
+    img_buf = arena; arena += img_buf_cap; img_scratch = arena; arena += img_scratch_cap; arena_bytes -= img_buf_cap + img_scratch_cap;
+    ntabs_max = arena_bytes / (1792u << 10); if (ntabs_max > TABS_MAX) ntabs_max = TABS_MAX; if (!ntabs_max) ntabs_max = 1;
     slot_bytes = (arena_bytes / ntabs_max) & ~15u;
     surf.pix = fb; surf.w = W; surf.h = H; surf.pitch = W; surf.cx0 = 0; surf.cy0 = 0; surf.cx1 = W; surf.cy1 = H;
     if (gfx(20, ((uint32_t)(uint16_t)wx << 16) | (uint16_t)wy, ((uint32_t)W << 16) | (uint32_t)(H + 16), 0) < 0) return 4;
@@ -765,13 +881,23 @@ int app_main(void)
                 web_map_set((uint8_t)(i == 0u ? WC_BLACK : i == 1u ? WC_WHITE : WC_BASE + i - 2u), (uint8_t)bi);
             }
             pal_borrowed = 0;
+            wimg_palette(pal, 236);              /* images: dithered to the same palette */
+            real_white = web_map_get(WC_WHITE);
         } else {
+            img_buf_cap = 0;                     /* no palette to dither to: no images */
             for (i = 0; i < 20u; ++i) pal[i] = web_palette[i];
             (void)gui_call(ATOS_CALL_PALETTE, WC_BASE, 20, pal, 0);
             pal_borrowed = 1;
         }
     }
     load_config();
+    {   static system_report_t rep; int cpu = 3;
+        if (gui_call(ATOS_CALL_SYSTEM_REPORT, sizeof rep, 0, &rep, 0) == 0 && rep.magic == SYSREPORT_MAGIC) cpu = (int)rep.cpu;
+        images_on = images_cfg >= 0 ? images_cfg : cpu >= 4;      /* 040/060: on; 030: off, a click loads */
+        small_images = cpu < 4;
+        if (!img_buf_cap) images_on = 0;
+        whttp_set_extra(small_images && proxy_host[0] ? "X-ATOS-Images: small\r\n" : 0);
+    }
     if (start_urls[0]) {
         char *p = start_urls;
         while (*p) {
@@ -794,8 +920,25 @@ int app_main(void)
         while (budget++ < 24 && (pop(&m) || receive(&m, 0) == 0)) { event(&m); if (quit) break; }
         if (quit) break;
         if (ld.state != L_IDLE) ld_poll();
-        else for (i = 0; i < ntabs_max; ++i) if (tabs[i].used && tabs[i].pending) {
-            tabs[i].pending = 0; navigate(i, tabs[i].url, 0); break; }
+        else {
+            int started = 0;
+            for (i = 0; i < ntabs_max && !started; ++i) if (tabs[i].used && tabs[i].pending) {
+                tabs[i].pending = 0; navigate(i, tabs[i].url, 0); started = 1; }
+            /* stylesheets first (they are fetched before), then images: this tab, then the others */
+            if (!started && tabs[cur].used && tabs[cur].css_next == 0xff) started = img_next(cur);
+            for (i = 0; i < ntabs_max && !started; ++i) if (tabs[i].used && i != cur && tabs[i].css_next == 0xff) started = img_next(i);
+            if (!started && tabs[cur].used) {
+                tab_t *t = &tabs[cur]; unsigned k, waiting = 0;
+                for (k = 0; k < t->page.nimgtab; ++k) if (t->imgtab[k].state == WIS_QUEUED || t->imgtab[k].state == WIS_LOADING) ++waiting;
+                if (!waiting && t->page.nimgtab && status[0] == 'O' && status[1] == 'b') say("Gotowe", 0);
+            }
+        }
+        /* a finished image changes the layout: not after every image (slow on the 030) */
+        for (i = 0; i < ntabs_max; ++i) if (tabs[i].used && tabs[i].img_relayout) {
+            tab_t *t = &tabs[i]; unsigned k, waiting = 0;
+            for (k = 0; k < t->page.nimgtab; ++k) if (t->imgtab[k].state == WIS_QUEUED || t->imgtab[k].state == WIS_LOADING) ++waiting;
+            if (!waiting || hires() - t->img_relayout_at > 3u * HZ) { relayout(t, 1); t->img_relayout_at = hires(); }
+        }
         if (dirty) draw_all();
         if (ld.state == L_IDLE || ld.state == L_CONNECT || ld.state == L_DNS) pause_tick();
     }

@@ -18,6 +18,8 @@ void wurl_format(const wurl_t *u, char *out, uint32_t cap);
 
 /* request: absolute form when going through a proxy */
 uint32_t whttp_request(char *out, uint32_t cap, const wurl_t *u, int via_proxy);
+/* one more header line ("Name: value\r\n") in every request, or 0 */
+void whttp_set_extra(const char *line);
 
 /* response parser: feed bytes as they come */
 typedef struct {

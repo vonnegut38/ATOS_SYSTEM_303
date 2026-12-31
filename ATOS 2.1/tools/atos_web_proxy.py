@@ -12,10 +12,18 @@ packages):
     python3 atos_web_proxy.py 8888
 Then on the Atari, \\SYSTEM\\WEB.CFG:
     PROXY=192.168.1.10:8080              # the PC's address (printed at start)
+Images (when Pillow is installed, "pip3 install pillow"): WebP, AVIF,
+progressive JPEG, interlaced PNG and BMP become plain PNG for the Atari; with
+"X-ATOS-Images: small" (WebATOS on a 68030) every image is made at most 640
+pixels wide with 128 colours, so it downloads and decodes quickly.
 Only addresses of the local network may use it (10.x, 172.16-31.x, 192.168.x,
 127.x); the program is not an open proxy for the internet.
 """
-import gzip, html, http.server, ipaddress, re, socket, socketserver, sys, urllib.error, urllib.request, zlib
+import gzip, html, http.server, io, ipaddress, re, socket, socketserver, sys, urllib.error, urllib.request, zlib
+try:
+    from PIL import Image          # optional: converts images the Atari cannot decode
+except ImportError:
+    Image = None
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36 WebATOS-proxy/0.1"
 MAX_BODY = 4 << 20
@@ -104,6 +112,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             pass
         ctype = hdrs.get("Content-Type") or "application/octet-stream"
         base = ctype.split(";")[0].strip().lower()
+        if base.startswith("image/") and Image is not None and status < 300:
+            body, ctype = self.image(body, ctype, self.headers.get("X-ATOS-Images", "") == "small")
+            base = ctype
         if base.startswith("text/") or base in ("application/xhtml+xml", "application/xml"):
             cs = charset_of(ctype, body)
             try:
@@ -112,6 +123,43 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             except LookupError:
                 pass
         self.reply(status, ctype, body, final)
+
+
+def _atari_ok(im, raw):
+    """formats WebATOS decodes itself: GIF, PNG (not interlaced), baseline JPEG"""
+    f = (im.format or "").upper()
+    if f == "GIF":
+        return True
+    if f == "PNG":
+        return not im.info.get("interlace")
+    if f == "JPEG":
+        return not im.info.get("progressive") and not im.info.get("progression")
+    return False
+
+
+def _convert(self, body, ctype, small):
+    try:
+        im = Image.open(io.BytesIO(body))
+        if _atari_ok(im, body) and not small:
+            return body, ctype
+        im.seek(0)
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.split()[3])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        if small and im.width > 640:
+            im = im.resize((640, max(1, im.height * 640 // im.width)))
+        out = io.BytesIO()
+        im.convert("P", palette=Image.ADAPTIVE, colors=128 if small else 256).save(out, "PNG", optimize=False)
+        return out.getvalue(), "image/png"
+    except Exception:
+        return body, ctype
+
+
+Proxy.image = _convert
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):

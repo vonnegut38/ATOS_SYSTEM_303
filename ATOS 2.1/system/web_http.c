@@ -106,6 +106,8 @@ void wurl_resolve(const char *base, const char *ref, char *out, uint32_t cap)
     wurl_format(&b, out, cap);
 }
 
+static const char *extra_hdr;
+void whttp_set_extra(const char *line) { extra_hdr = line; }
 uint32_t whttp_request(char *o, uint32_t cap, const wurl_t *u, int via_proxy)
 {
     o[0] = 0;
@@ -116,7 +118,9 @@ uint32_t whttp_request(char *o, uint32_t cap, const wurl_t *u, int via_proxy)
     if (u->port != (u->https ? 443 : 80)) { cat(o, cap, ":"); catn(o, cap, u->port); }
     cat(o, cap, "\r\nUser-Agent: Mozilla/5.0 (Atari; ATOS 2.1) WebATOS/0.1\r\n"
                 "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\n"
-                "Accept-Language: pl,en;q=0.7\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+                "Accept-Language: pl,en;q=0.7\r\nAccept-Encoding: identity\r\nConnection: close\r\n");
+    if (extra_hdr) cat(o, cap, extra_hdr);
+    cat(o, cap, "\r\n");
     return web_strlen(o);
 }
 

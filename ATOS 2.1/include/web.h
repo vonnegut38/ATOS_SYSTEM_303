@@ -25,11 +25,25 @@ enum { WC_LINK = WC_BASE, WC_VISITED, WC_BAR, WC_BAR2, WC_DARK, WC_TAB, WC_GREY,
 extern const uint16_t web_palette[20];     /* 0xRGB for WC_BASE.. */
 /* draw logical colour 'logical' with palette entry 'real' */
 void web_map_set(uint8_t logical, uint8_t real);
+uint8_t web_map_get(uint8_t logical);
 
 /* fonts */
 enum { WF_NORMAL, WF_BOLD, WF_ITALIC, WF_H1, WF_H2, WF_MONO, WF_SMALL, WF_COUNT };
 
 #define WEB_CSS_LINKS 6u
+#define WEB_IMG_MAX 64u
+typedef struct {             /* an <img> of the page */
+    uint32_t src;            /* offset into str (as written in the page) */
+    uint32_t hash;
+    int16_t w, h;            /* width= / height=, -1 unknown */
+} wimgreq_t;
+typedef struct {             /* an image the browser has for the page */
+    uint32_t hash;
+    uint16_t w, h;           /* the size it was decoded to (= shown) */
+    uint8_t state;           /* WIS_* */
+    uint8_t *pix;            /* w*h palette indices when WIS_OK */
+} wimgref_t;
+enum { WIS_IDLE, WIS_QUEUED, WIS_LOADING, WIS_OK, WIS_FAIL };
 
 /* display list */
 #define WI_TEXT 0u
@@ -68,7 +82,15 @@ typedef struct {
     uint8_t bg;              /* page background (palette index) */
     uint8_t ncss;            /* <link rel=stylesheet>: hrefs in str */
     uint32_t css[WEB_CSS_LINKS];
+    /* images: what the page asks for (filled by web_layout) ... */
+    uint16_t nimgs;
+    wimgreq_t imgs[WEB_IMG_MAX];
+    /* ... and what the browser has (set by the app; web_layout adds the
+       images it has not seen yet as WIS_IDLE, up to maximgtab) */
+    wimgref_t *imgtab; uint16_t nimgtab, maximgtab;
+    uint8_t img_on;          /* 1: images are loaded (boxes); 0: alt text, click loads */
 } wpage_t;
+uint32_t web_img_hash(const char *src);
 
 /* memory: maxitems etc. from the block size */
 int web_page_init(wpage_t *p, void *mem, uint32_t bytes);
