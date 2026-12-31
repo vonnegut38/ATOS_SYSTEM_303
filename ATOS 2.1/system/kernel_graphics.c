@@ -1071,9 +1071,14 @@ void kgfx_line(int32_t x0,int32_t y0,int32_t x1,int32_t y1,uint8_t color)
     mark_dirty(minx,miny,maxx-minx+1,maxy-miny+1);cursor_guard_end(guard);
 }
 
+/* What was last written to each entry, for ATOS_CALL_PALETTE read (WebATOS
+   maps its colours onto the palette in use instead of changing it). */
+static uint16_t pal_shadow[256];
+uint16_t kgfx_get_palette(uint8_t index){return pal_shadow[index];}
 int kgfx_set_palette(uint8_t index,uint16_t color)
 {
     volatile uint16_t *palette;
+    pal_shadow[index]=(uint16_t)(color&0x0fffu);
     /* The system palette is meaningful in every mode: the VOFA native renderer
        shows entries 0/1 even in the 1 bpp mono mode, so the desktop can choose
        the two system colours (a future colour mode uses all 16). */

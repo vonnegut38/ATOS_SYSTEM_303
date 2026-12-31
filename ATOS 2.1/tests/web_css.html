@@ -1,0 +1,39 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>CSS test</title>
+<link rel="stylesheet" href="web_ext.css">
+<style>
+body { font-family: Arial, sans-serif; color: #222; margin: 0 }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0) }
+#top { background: #003366; color: white; padding: 4px 10px }
+#top h1 { font-size: 20px; margin: 0 }
+nav ul { list-style: none; margin: 0; padding: 0 }
+nav li { display: inline; margin-right: 12px }
+nav a { color: #ffcc00; text-decoration: none }
+.hidden, .mobile-only { display: none }
+.lead { font-size: 1.25em; font-weight: bold }
+.note { background-color: #ffffcc; border: 1px solid #cc0; padding: 6px }
+.price { color: #c00 }
+a:hover { color: red }
+p.small { font-size: 12px; color: #666 }
+@media (max-width: 600px) { .wide-only { display: none } }
+@media print { body { display: none } }
+code, .mono { font-family: monospace }
+</style></head><body>
+<a class="sr-only" href="#main">Przejdź do treści</a>
+<div id="top"><h1>Serwis testowy</h1>
+<nav><ul><li><a href="/">Start</a></li><li><a href="/news">Wiadomości</a></li><li><a href="/forum">Forum</a></li><li class="hidden"><a href="/x">Ukryty</a></li></ul></nav></div>
+<div id="main" style="padding-left:10px">
+<p class="lead">Wstęp pogrubiony i większy.</p>
+<p>Zwykły akapit z <a href="/a">linkiem</a> i <span class="price">ceną 99 zł</span> oraz <span class="mono">mono</span>.</p>
+<div class="note">Ramka z tłem: uwaga dla czytelnika.</div>
+<p class="small">Mały szary tekst stopki.</p>
+<div class="ext-box">Styl z pliku web_ext.css<span class="ext-hide"> - TEGO NIE WIDAĆ</span></div>
+<div class="mobile-only">TEGO NIE WIDAĆ</div>
+<div class="wide-only">Szeroki ekran</div>
+<table border="1" cellpadding="4" width="90%">
+<tr bgcolor="#dddddd"><th>Model</th><th>CPU</th><th>Opis</th></tr>
+<tr><td>Atari ST</td><td>68000</td><td>Pierwszy model z 1985 roku, 512 KB pamięci i stacja dyskietek.</td></tr>
+<tr><td>Mega ST</td><td>68000</td><td>Wersja z oddzielną klawiaturą i <b>blitterem</b>; do 4 MB RAM.</td></tr>
+<tr><td colspan=2>TT030</td><td>68030 32 MHz <table border=1><tr><td>a</td><td>b</td></tr></table></td></tr>
+</table>
+<p style="text-align:center;color:green">Wyśrodkowany zielony</p>
+</div></body></html>

@@ -2789,6 +2789,13 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
            count=0 przywraca palete motywu (po wyjsciu/ukryciu PLASMA). */
         uint32_t first=argument0,count=argument1;
         const uint16_t *rgb=(const uint16_t *)pointer0;
+        if(first&0x80000000u){
+            /* read: d1 = 0x80000000|first, d2 = count, a0 = uint16_t[count] (0xRGB) */
+            extern uint16_t kgfx_get_palette(uint8_t);uint32_t k;uint16_t *out=(uint16_t *)pointer0;
+            first&=0xffu;
+            if(!count||count>256u-first||!user_write_aligned(out,count*2u,2u)){user_syscall_result=-0x3e0;return 0;}
+            for(k=0;k<count;++k)out[k]=kgfx_get_palette((uint8_t)(first+k));
+            user_syscall_result=0;return 0;}
         /* 236..251 to JEDNOCZESNIE paleta okna programu TOS (tos_prg.c:
            TOS_CLIENT_PALETTE_BASE).  Gdy taki program dziala, aplikacja nie
            moze przestawiac jego kolorow: PLASMA/TUNNEL animuja te wpisy co

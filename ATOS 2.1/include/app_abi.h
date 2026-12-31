@@ -138,6 +138,8 @@ enum atos_app_syscall {
     ATOS_CALL_BLIT8 = 89,        /* d1=w d2=h a0=uint8_t[w*h]: 8bpp do wlasnej
                                    powierzchni okna (0,0); 0=ok, <0=blad */
     ATOS_CALL_PALETTE = 90,      /* d1=first d2=count a0=uint16_t rgb[count];
+                                   d1=0x80000000|first: READ count entries into a0
+                                   (31.12.2026, WebATOS); 
                                    count=0 przywraca palete motywu */
     ATOS_CALL_FLOPPY_FORMAT = 91, /* d1=op (0 track, 1 file system, 2 done)
                                    d2=drive<<16|track<<8|side (op1: sides<<8)

@@ -508,9 +508,11 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
   prawy przycisk na linku otwiera go w nowej karcie; pomarańczowa kropka = karta się ładuje.
 - Pasek: wstecz, dalej, odśwież/zatrzymaj, strona startowa, adres (Ctrl+L / F6). Słowa bez
   kropki w pasku adresu = wyszukiwanie w FrogFind.
+- **CSS (etap B, 31.12.2026)**: style z `<style>`, `style=""` i plików `<link rel=stylesheet>` (pobierane po stronie, potem strona układa się jeszcze raz): selektory tag/klasa/id, potomek i dziecko, `@media` (szerokość okna), `!important`; `display` (w tym `none` – znikają ukryte menu i banery), kolory i tła, pogrubienie, kursywa, rozmiar czcionki, `text-align`, `text-decoration`, `list-style:none`, wcięcia, ukryty tekst „sr-only”. `CSS=0` w WEB.CFG wyłącza pobieranie plików stylów.
+- **Tabele**: szerokości kolumn z treści (jak w przeglądarkach: najdłuższe słowo i cały tekst), `width`, `colspan`, `border`, `cellpadding`, tła komórek i wierszy, tabele zagnieżdżone.
 - Silnik: tolerancyjny parser HTML (jak w przeglądarkach: brakujące znaczniki końcowe,
   encje, `<head>` bez `</head>`), nagłówki, pogrubienie, kursywa, kod, listy, cytaty, `pre`,
-  linie, wyrównanie, linki, proste tabele, formularze jako ramki, obrazki jako tekst `[alt]`.
+  linie, wyrównanie, linki, formularze jako ramki, obrazki jako tekst `[alt]`.
   Polskie litery (UTF-8, ISO-8859-2, Windows-1250), własne czcionki proporcjonalne (DejaVu).
 - HTTP/1.1 (chunked, przekierowania, strony błędów) przez nowe wywołania jądra dla aplikacji:
   `ATOS_CALL_NET` 2–7 (DNS i TCP, `include/atos_net.h`).
@@ -518,10 +520,10 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
   dodatkowych pakietów) pobiera stronę po HTTPS i oddaje Atari zwykłe HTTP w UTF-8; w
   `\SYSTEM\WEB.CFG` wpis `PROXY=adres-PC:8080`. TLS na Atari (BearSSL) to etap D.
 - `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
-  `PROXY=host:port`.
+  `PROXY=host:port`, `CSS=0`.
 - Wymaga trybu karty graficznej 8 bpp (ET4000, PCI).
 
-Plan: B – CSS (kolory, czcionki, `display:none`, marginesy) i prawdziwe tabele; C – obrazki
+Plan: C – obrazki
 GIF/PNG/JPEG z ditheringiem (na 030 domyślnie wyłączone, jednym klikiem włączane; na 040/060
 włączone); D – HTTPS/TLS na Atari; E – formularze, cache, części w asemblerze.
 Test w Hatari: `ATOS-WEB-TEST.command` (`tools/web_test.py`) – strona testowa i 404 przez

@@ -23,9 +23,13 @@ enum { WC_LINK = WC_BASE, WC_VISITED, WC_BAR, WC_BAR2, WC_DARK, WC_TAB, WC_GREY,
        WC_NAVY, WC_SEL, WC_LIGHTBLUE, WC_YELLOW, WC_ORANGE, WC_TEAL, WC_MAROON, WC_OLIVE,
        WC_PREBG, WC_BORDER, WC_PURPLE };
 extern const uint16_t web_palette[20];     /* 0xRGB for WC_BASE.. */
+/* draw logical colour 'logical' with palette entry 'real' */
+void web_map_set(uint8_t logical, uint8_t real);
 
 /* fonts */
 enum { WF_NORMAL, WF_BOLD, WF_ITALIC, WF_H1, WF_H2, WF_MONO, WF_SMALL, WF_COUNT };
+
+#define WEB_CSS_LINKS 6u
 
 /* display list */
 #define WI_TEXT 0u
@@ -61,12 +65,19 @@ typedef struct {
     char base[256];          /* <base href> */
     uint8_t truncated;       /* ran out of room: the end is missing */
     uint8_t images;          /* count of <img> */
+    uint8_t bg;              /* page background (palette index) */
+    uint8_t ncss;            /* <link rel=stylesheet>: hrefs in str */
+    uint32_t css[WEB_CSS_LINKS];
 } wpage_t;
 
 /* memory: maxitems etc. from the block size */
 int web_page_init(wpage_t *p, void *mem, uint32_t bytes);
 /* charset: "utf-8", "iso-8859-2"... from Content-Type, or 0 */
-void web_layout(wpage_t *p, const uint8_t *src, uint32_t len, int16_t width, const char *charset, int plain);
+/* css: the page's external stylesheets (already fetched), 0 if none */
+void web_layout(wpage_t *p, const uint8_t *src, uint32_t len, int16_t width, const char *charset, int plain,
+                const char *css, uint32_t css_len);
+/* memory for the CSS rules (once, at start) */
+void web_css_memory(void *mem, uint32_t bytes);
 const char *web_link(const wpage_t *p, uint16_t link);
 int32_t web_item_at(const wpage_t *p, int x, int32_t y);   /* index or -1 */
 

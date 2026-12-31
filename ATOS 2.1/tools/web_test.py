@@ -20,7 +20,7 @@ def kd(sym, name, n=6):
 def hook(sym, v):
     atosctl.send(["hatari-debug w $%x 0 0 0 %d" % (sym["kdbg_test_spawn"], v)])
 
-def run(sym, cfg_text, tag):
+def run(sym, cfg_text, tag, want=2, min_bytes=1500):
     shutil.copyfile(os.path.join(atos_dev.ROOT, "work", "ATOS-TEST.img"), R.IMG)
     cfg = tempfile.mkdtemp(prefix="atos-web-")
     open(os.path.join(cfg, "WEB.CFG"), "w", newline="\r\n").write(cfg_text)
@@ -36,7 +36,7 @@ def run(sym, cfg_text, tag):
         k = [0] * 6
         for _ in range(40):
             time.sleep(1); k = kd(sym, "kdbg_appnet")
-            if k[3] >= 2: break
+            if k[3] >= want: break
         time.sleep(3)
         R.shot("web_%s_1" % tag)
         atosctl.send(["hatari-event keydown 29", "sleep 0.2", "hatari-event keypress 15", "sleep 0.2", "hatari-event keyup 29", "sleep 2"])
@@ -46,7 +46,7 @@ def run(sym, cfg_text, tag):
         R.shot("web_%s_3_scroll" % tag)
         k = kd(sym, "kdbg_appnet")
         log("  polaczenia %d, wyslane %d B, odebrane %d B, zamkniete %d, DNS %d" % (k[0], k[1], k[2], k[3], k[5]))
-        res["loaded"] = k[0] >= 2 and k[3] >= 2 and k[2] > 1500
+        res["loaded"] = k[0] >= 2 and k[3] >= 2 and k[2] > min_bytes
         res["alive"] = atos_dev.wait_desktop(sym, timeout=10) is not False
     finally:
         R.finish(p, stop)
@@ -61,10 +61,10 @@ if __name__ == "__main__":
     time.sleep(1)
     try:
         log("== 1: HTTP bez proxy (strona testowa + 404)")
-        r = run(sym, "START=http://10.0.2.2:8000/web_sample.html|http://10.0.2.2:8000/brak.html\n", "direct")
+        r = run(sym, "START=http://10.0.2.2:8000/web_css.html|http://10.0.2.2:8000/brak.html\n", "direct", 3, 2500)
         for k, v in r.items(): allres["1_" + k] = v
         srv = open(os.path.join(atosctl.WORK, "web-server.log")).read()
-        allres["1_server"] = "GET /web_sample.html" in srv and "GET /brak.html" in srv and " 404 " in srv
+        allres["1_server"] = "GET /web_css.html" in srv and "GET /web_ext.css" in srv and "GET /brak.html" in srv and " 404 " in srv
         try:
             import urllib.request
             open(os.path.join(atosctl.WORK, "web-example.html"), "wb").write(urllib.request.urlopen("https://example.com/", timeout=20).read())

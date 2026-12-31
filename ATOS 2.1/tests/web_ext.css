@@ -1,0 +1,3 @@
+/* external stylesheet for tests/web_css.html */
+.ext-hide { display: none }
+.ext-box { background: #ddeeff; padding-left: 12px }

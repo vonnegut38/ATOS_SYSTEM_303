@@ -43,6 +43,8 @@ static unsigned head, tail;
 static char proxy_host[128]; static uint16_t proxy_port;
 static char home_url[HURL] = "about:start";
 static char start_urls[1024];              /* START=url|url: tabs opened at start */
+static int css_on = 1;                     /* CSS=0 in WEB.CFG: no external stylesheets */
+static int pal_borrowed;                   /* we wrote 236..255 (old kernel): restore at exit */
 
 typedef struct {
     uint8_t used, pending;                 /* pending: load url when the loader is free */
@@ -51,6 +53,9 @@ typedef struct {
     int32_t scroll;
     wpage_t page;
     uint8_t *src; uint32_t src_len, src_cap;
+    uint8_t *css; uint32_t css_len, css_cap;   /* the page's external stylesheets */
+    uint8_t css_next, plain;
+    char charset[24];
     uint8_t *pmem; uint32_t pmem_bytes;
     char ctype[48];
 } tab_t;
@@ -121,6 +126,7 @@ static void load_config(void)
         *v++ = 0;
         if (web_strieq(k, "HOME") && *v) web_strcpy(home_url, v, sizeof home_url);
         else if (web_strieq(k, "START") && *v) web_strcpy(start_urls, v, sizeof start_urls);
+        else if (web_strieq(k, "CSS")) css_on = *v != '0';
         else if (web_strieq(k, "PROXY") && *v) {
             for (i = 0; v[i] && v[i] != ':' && i + 1u < sizeof proxy_host; ++i) proxy_host[i] = v[i];
             proxy_host[i] = 0; proxy_port = 8080;
@@ -145,7 +151,8 @@ static void show_html(tab_t *t, const char *html, int keep_scroll)
     uint32_t n = web_strlen(html);
     if (n > t->src_cap) n = t->src_cap;
     web_memcpy(t->src, html, n); t->src_len = n;
-    web_layout(&t->page, t->src, n, (int16_t)page_w(), "utf-8", 0);
+    web_layout(&t->page, t->src, n, (int16_t)page_w(), "utf-8", 0, 0, 0);
+    t->css_len = 0; t->charset[0] = 0; t->plain = 0;
     if (!keep_scroll) t->scroll = 0;
     clamp_scroll(t); dirty = 1;
 }
@@ -214,7 +221,7 @@ static void hist_push(tab_t *t, const char *url)
 /* --- loader (one download at a time) --------------------------------------------------- */
 enum { L_IDLE, L_DNS, L_CONNECT, L_SEND, L_RECV };
 static struct {
-    int state, tab, redirects, from_hist;
+    int state, tab, redirects, from_hist, kind;   /* kind 1: a stylesheet of the page */
     wurl_t url;
     char text[URL_MAX];
     uint32_t ip; int32_t h;
@@ -222,20 +229,23 @@ static struct {
     char req[URL_MAX + 512]; uint32_t req_len, req_sent;
     whttp_t http;
 } ld;
+static void ld_say(const char *a, const char *b);
 static uint8_t rxbuf[4096];
 static void ld_close(void)
 {
     if (ld.h > 0) (void)gui_call(ATOS_CALL_NET, ATOS_NET_CLOSE, (uint32_t)ld.h, 0, 0);
     ld.h = 0; ld.state = L_IDLE;
 }
+static void css_continue(unsigned tabi);
 static void ld_fail(const char *what, const char *detail)
 {
     tab_t *t = &tabs[ld.tab];
     ld_close();
+    if (ld.kind) { css_continue((unsigned)ld.tab); return; }
     web_strcpy(t->url, ld.text, sizeof t->url);
     if (ld.tab == (int)cur && !addr_focus) web_strcpy(addr, t->url, sizeof addr);
     error_page(t, what, detail);
-    say(what, 0);
+    ld_say(what, 0);
 }
 static void navigate(unsigned tabi, const char *url, int from_hist);
 static void ld_start(unsigned tabi, const char *text, int from_hist)
@@ -243,7 +253,7 @@ static void ld_start(unsigned tabi, const char *text, int from_hist)
     tab_t *t = &tabs[tabi];
     if (ld.state != L_IDLE) ld_close();
     web_strcpy(ld.text, text, sizeof ld.text);
-    ld.tab = (int)tabi; ld.from_hist = from_hist;
+    ld.tab = (int)tabi; ld.from_hist = from_hist; ld.kind = 0;
     if (!wurl_parse(&ld.url, text)) { ld_fail("Nieznany adres", "Obs\xc5\x82ugiwane s\xc4\x85 adresy http:// i https://."); return; }
     wurl_format(&ld.url, ld.text, sizeof ld.text);
     web_strcpy(t->url, ld.text, sizeof t->url);
@@ -259,7 +269,41 @@ static void ld_start(unsigned tabi, const char *text, int from_hist)
     whttp_init(&ld.http, t->src, t->src_cap);
     ld.t0 = ld.last = hires(); ld.h = 0;
     ld.state = L_DNS;
-    say("Szukam ", proxy_host[0] ? proxy_host : ld.url.host);
+    ld_say("Szukam ", proxy_host[0] ? proxy_host : ld.url.host);
+}
+static void relayout(tab_t *t, int keep_scroll)
+{
+    web_layout(&t->page, t->src, t->src_len, (int16_t)page_w(), t->charset[0] ? t->charset : 0, t->plain,
+               t->css_len ? (const char *)t->css : 0, t->css_len);
+    if (!keep_scroll) t->scroll = 0;
+    clamp_scroll(t); dirty = 1;
+}
+/* fetch the next <link rel=stylesheet> of the page in the tab, or lay out with them */
+static void css_continue(unsigned tabi)
+{
+    tab_t *t = &tabs[tabi];
+    while (t->css_next < t->page.ncss) {
+        const char *href = t->page.str + t->page.css[t->css_next++];
+        static char full[URL_MAX];
+        wurl_resolve(t->page.base[0] ? t->page.base : t->url, href, full, sizeof full);
+        if (t->css_cap - t->css_len < 2048u) break;
+        if (!wurl_parse(&ld.url, full) || (ld.url.https && !proxy_host[0])) continue;
+        web_strcpy(ld.text, full, sizeof ld.text);
+        ld.tab = (int)tabi; ld.kind = 1; ld.redirects = 0;
+        ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0);
+        ld.req_sent = 0;
+        whttp_init(&ld.http, t->css + t->css_len, t->css_cap - t->css_len - 1u);
+        ld.t0 = ld.last = hires(); ld.h = 0;
+        ld.state = L_DNS;
+        {   char m[48]; m[0] = 0; cat(m, sizeof m, "Pobieram style "); catn(m, sizeof m, t->css_next); cat(m, sizeof m, "/"); catn(m, sizeof m, t->page.ncss);
+            ld_say(m, 0); }
+        return;
+    }
+    t->css_next = 0xff;
+    if (t->css_len) {
+        relayout(t, 1);
+        ld_say("Gotowe (ze stylami CSS)", 0);
+    }
 }
 static void ld_done(void)
 {
@@ -270,7 +314,21 @@ static void ld_done(void)
         char next[URL_MAX];
         wurl_resolve(ld.text, h->location, next, sizeof next);
         ++ld.redirects;
+        if (ld.kind) {           /* a stylesheet moved: follow it */
+            if (wurl_parse(&ld.url, next) && !(ld.url.https && !proxy_host[0])) {
+                web_strcpy(ld.text, next, sizeof ld.text);
+                ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0); ld.req_sent = 0;
+                whttp_init(&ld.http, t->css + t->css_len, t->css_cap - t->css_len - 1u);
+                ld.t0 = ld.last = hires(); ld.h = 0; ld.state = L_DNS;
+            } else css_continue((unsigned)ld.tab);
+            return;
+        }
         ld_start((unsigned)ld.tab, next, ld.from_hist);
+        return;
+    }
+    if (ld.kind) {
+        if (h->status < 300 && !h->gzip && h->body_len) { t->css_len += h->body_len; t->css[t->css_len++] = '\n'; }
+        css_continue((unsigned)ld.tab);
         return;
     }
     if (h->final_url[0]) web_strcpy(ld.text, h->final_url, sizeof ld.text);
@@ -279,17 +337,19 @@ static void ld_done(void)
     if (!ld.from_hist) hist_push(t, t->url);
     web_strcpy(t->ctype, h->content_type, sizeof t->ctype);
     t->src_len = h->body_len;
-    if (h->gzip) { error_page(t, "Serwer przys\xc5\x82" "a\xc5\x82 dane spakowane (gzip)", 0); say("Gzip", 0); return; }
-    if (!h->content_type[0] || web_strnieq(h->content_type, "text/html", 9) || web_strnieq(h->content_type, "application/xhtml", 17))
-        web_layout(&t->page, t->src, t->src_len, (int16_t)page_w(), h->charset[0] ? h->charset : 0, 0);
-    else if (web_strnieq(h->content_type, "text/", 5))
-        web_layout(&t->page, t->src, t->src_len, (int16_t)page_w(), h->charset[0] ? h->charset : 0, 1);
-    else {
+    if (h->gzip) { error_page(t, "Serwer przys\xc5\x82" "a\xc5\x82 dane spakowane (gzip)", 0); ld_say("Gzip", 0); return; }
+    web_strcpy(t->charset, h->charset, sizeof t->charset);
+    t->css_len = 0; t->css_next = 0;
+    if (!h->content_type[0] || web_strnieq(h->content_type, "text/html", 9) || web_strnieq(h->content_type, "application/xhtml", 17)) {
+        t->plain = 0; relayout(t, 0);
+    } else if (web_strnieq(h->content_type, "text/", 5)) {
+        t->plain = 1; relayout(t, 0);
+    } else {
         static char m[512];
         m[0] = 0; cat(m, sizeof m, "Plik typu <b>"); html_escape_cat(m, sizeof m, h->content_type);
         cat(m, sizeof m, "</b>, "); catn(m, sizeof m, h->got / 1024u); cat(m, sizeof m, " KB - WebATOS pokazuje na razie tylko strony i tekst.");
         error_page(t, "To nie jest strona", m);
-        say("Gotowe", 0);
+        ld_say("Gotowe", 0);
         return;
     }
     t->scroll = 0; clamp_scroll(t);
@@ -301,9 +361,10 @@ static void ld_done(void)
             catn(s, sizeof s, tenths % 10u); cat(s, sizeof s, " s"); }
         if (h->overflow) cat(s, sizeof s, " (strona przyci\xc4\x99ta)");
         if (t->page.truncated) cat(s, sizeof s, " (za du\xc5\xbc" "a)");
-        say(s, 0);
+        ld_say(s, 0);
     }
     dirty = 1;
+    if (css_on && t->page.ncss && !t->plain) css_continue((unsigned)ld.tab);
 }
 static void ld_poll(void)
 {
@@ -320,7 +381,7 @@ static void ld_poll(void)
         ld.h = gui_call(ATOS_CALL_NET, ATOS_NET_OPEN, proxy_host[0] ? proxy_port : ld.url.port, 0, (void *)(uintptr_t)ip);
         if (ld.h <= 0) { ld.h = 0; ld_fail("Nie mo\xc5\xbcna nawi\xc4\x85za\xc4\x87 po\xc5\x82\xc4\x85" "czenia", "Brak wolnych po\xc5\x82\xc4\x85" "cze\xc5\x84 TCP."); return; }
         ld.state = L_CONNECT; ld.last = now;
-        say("\xc5\x81\xc4\x85" "cz\xc4\x99 z ", proxy_host[0] ? proxy_host : ld.url.host);
+        ld_say("\xc5\x81\xc4\x85" "cz\xc4\x99 z ", proxy_host[0] ? proxy_host : ld.url.host);
         return; }
     case L_CONNECT:
         r = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0);
@@ -332,7 +393,7 @@ static void ld_poll(void)
         r = gui_call(ATOS_CALL_NET, ATOS_NET_SEND, (uint32_t)ld.h, ld.req + ld.req_sent, (void *)(uintptr_t)(ld.req_len - ld.req_sent));
         if (r < 0) { ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0); return; }
         ld.req_sent += (uint32_t)r;
-        if (ld.req_sent >= ld.req_len) { ld.state = L_RECV; ld.last = now; say("Czekam na odpowied\xc5\xba...", 0); }
+        if (ld.req_sent >= ld.req_len) { ld.state = L_RECV; ld.last = now; ld_say("Czekam na odpowied\xc5\xba...", 0); }
         return;
     case L_RECV: {
         unsigned rounds;
@@ -356,11 +417,13 @@ static void ld_poll(void)
         if (now - ld.last > 30u * HZ) { ld_fail("Serwer nie odpowiada", 0); return; }
         {   char s[64]; s[0] = 0; cat(s, sizeof s, "Pobieram: "); catn(s, sizeof s, ld.http.got / 1024u); cat(s, sizeof s, " KB");
             if (ld.http.has_len && ld.http.content_len) { cat(s, sizeof s, " z "); catn(s, sizeof s, ld.http.content_len / 1024u); cat(s, sizeof s, " KB"); }
-            if (web_strlen(s) != web_strlen(status) || s[10] != status[10]) say(s, 0); else web_strcpy(status, s, sizeof status); }
+            if (web_strlen(s) != web_strlen(status) || s[10] != status[10]) ld_say(s, 0); else if (ld.tab == (int)cur) web_strcpy(status, s, sizeof status); }
         return; }
     default: return;
     }
 }
+/* loader messages only for the tab on screen */
+static void ld_say(const char *a, const char *b) { if (ld.tab == (int)cur) say(a, b); else dirty = 1; }
 static void navigate(unsigned tabi, const char *url, int from_hist)
 {
     tab_t *t = &tabs[tabi];
@@ -387,7 +450,8 @@ static int tab_new_ex(const char *url, int later)
     {   tab_t *t = &tabs[i];
         t->used = 1; t->nhist = 0; t->hpos = 0; t->scroll = 0; t->url[0] = 0;
         t->src = arena + (uint32_t)i * slot_bytes; t->src_cap = slot_bytes * 2u / 5u;
-        t->pmem = t->src + t->src_cap; t->pmem_bytes = slot_bytes - t->src_cap;
+        t->css = t->src + t->src_cap; t->css_cap = slot_bytes / 6u; t->css_len = 0; t->css_next = 0xff;
+        t->pmem = t->css + t->css_cap; t->pmem_bytes = slot_bytes - t->src_cap - t->css_cap;
         web_page_init(&t->page, t->pmem, t->pmem_bytes);
     }
     cur = i;
@@ -676,13 +740,37 @@ int app_main(void)
     for (i = 0; i < sizeof sizes / sizeof sizes[0] && !arena; ++i) { arena = (uint8_t *)alloc(sizes[i], 1); if (arena) arena_bytes = sizes[i]; }
     if (!arena) { arena = (uint8_t *)alloc(768u << 10, 0); arena_bytes = 768u << 10; }
     if (!arena) return 3;
+    {   uint32_t cb = arena_bytes >= (4u << 20) ? (1u << 20) : (192u << 10);
+        web_css_memory(arena, cb); arena += cb; arena_bytes -= cb; }
     ntabs_max = arena_bytes / (1536u << 10); if (ntabs_max > TABS_MAX) ntabs_max = TABS_MAX; if (!ntabs_max) ntabs_max = 1;
     slot_bytes = (arena_bytes / ntabs_max) & ~15u;
     surf.pix = fb; surf.w = W; surf.h = H; surf.pitch = W; surf.cx0 = 0; surf.cy0 = 0; surf.cx1 = W; surf.cy1 = H;
     if (gfx(20, ((uint32_t)(uint16_t)wx << 16) | (uint16_t)wy, ((uint32_t)W << 16) | (uint32_t)(H + 16), 0) < 0) return 4;
     (void)gfx(21, (uint32_t)(uintptr_t)"WebATOS", 0, 0);
-    {   uint16_t pal[20]; for (i = 0; i < 20u; ++i) pal[i] = web_palette[i];
-        (void)gui_call(ATOS_CALL_PALETTE, WC_BASE, 20, pal, 0); }
+    /* colours: use the palette as it is (desktop theme + icon colours), each
+       of our colours drawn with the nearest entry; 236..251 belong to TOS
+       windows and demos.  An older kernel cannot read the palette: then set
+       our 20 entries as before. */
+    {   static uint16_t pal[256]; unsigned k, any = 0;
+        if (gui_call(ATOS_CALL_PALETTE, 0x80000000u, 256, pal, 0) == 0) for (k = 2; k < 236u; ++k) any |= pal[k];
+        if (any) {
+            for (i = 0; i < 22u; ++i) {
+                uint16_t want = i == 0u ? 0x000u : i == 1u ? 0xfffu : web_palette[i - 2u];
+                int wr = want >> 8 & 15, wg = want >> 4 & 15, wb = want & 15; uint32_t best = 0xffffffffu; unsigned bi = 0;
+                for (k = 0; k < 236u; ++k) {
+                    int r = pal[k] >> 8 & 15, g2 = pal[k] >> 4 & 15, b = pal[k] & 15;
+                    uint32_t d = (uint32_t)((r - wr) * (r - wr) * 3 + (g2 - wg) * (g2 - wg) * 4 + (b - wb) * (b - wb) * 2);
+                    if (d < best) { best = d; bi = k; }
+                }
+                web_map_set((uint8_t)(i == 0u ? WC_BLACK : i == 1u ? WC_WHITE : WC_BASE + i - 2u), (uint8_t)bi);
+            }
+            pal_borrowed = 0;
+        } else {
+            for (i = 0; i < 20u; ++i) pal[i] = web_palette[i];
+            (void)gui_call(ATOS_CALL_PALETTE, WC_BASE, 20, pal, 0);
+            pal_borrowed = 1;
+        }
+    }
     load_config();
     if (start_urls[0]) {
         char *p = start_urls;
@@ -712,7 +800,7 @@ int app_main(void)
         if (ld.state == L_IDLE || ld.state == L_CONNECT || ld.state == L_DNS) pause_tick();
     }
     if (ld.state != L_IDLE) ld_close();
-    (void)gui_call(ATOS_CALL_PALETTE, 0, 0, 0, 0);
+    if (pal_borrowed) (void)gui_call(ATOS_CALL_PALETTE, 0, 0, 0, 0);
     (void)gfx(20, 0, 0, 0);
     return 0;
 }

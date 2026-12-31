@@ -11,7 +11,8 @@ int main(int argc, char **argv)
     f = fopen(argv[1], "rb"); if (!f) return 2;
     fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET); src = malloc(n + 1); fread(src, 1, n, f); fclose(f);
     web_page_init(&p, mem, 4u << 20);
-    web_layout(&p, src, (uint32_t)n, (int16_t)W, argc > 4 ? argv[4] : 0, 0);
+    { static uint8_t cssmem[1<<20]; web_css_memory(cssmem, sizeof cssmem); }
+    web_layout(&p, src, (uint32_t)n, (int16_t)W, argc > 4 ? argv[4] : 0, 0, 0, 0);
     printf("title '%s' height %d items %u glyphs %u links %u trunc %d images %u\n", p.title, p.height, p.nitems, p.nglyphs, p.nlinks, p.truncated, p.images);
     H = p.height > 2400 ? 2400 : p.height;
     s.w = W; s.h = H; s.pitch = W; s.pix = calloc((size_t)W * H, 1); s.cx0 = 0; s.cy0 = 0; s.cx1 = W; s.cy1 = H;

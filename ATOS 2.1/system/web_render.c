@@ -8,6 +8,13 @@ const uint16_t web_palette[20] = {
     0xeee, 0x999, 0x808
 };
 
+/* logical colour -> palette entry actually used (WebATOS maps its colours
+   onto the palette in use; identity until web_map_set) */
+static uint8_t cmap[256]; static int cmap_ready;
+static void cmap_init(void) { unsigned i; for (i = 0; i < 256u; ++i) cmap[i] = (uint8_t)i; cmap_ready = 1; }
+void web_map_set(uint8_t logical, uint8_t real) { if (!cmap_ready) cmap_init(); cmap[logical] = real; }
+#define MAPC(c) (cmap_ready ? cmap[c] : (c))
+
 typedef struct {
     const uint8_t *adv, *w, *bits; const int8_t *xo; const uint32_t *off; int h, asc;
 } font_t;
@@ -77,6 +84,7 @@ int web_text_w(unsigned f, const uint16_t *g, unsigned n)
 void web_fill(wsurf_t *s, int x, int y, int w, int h, uint8_t c)
 {
     int x1 = x + w, y1 = y + h, yy;
+    c = MAPC(c);
     if (x < s->cx0) x = s->cx0;
     if (y < s->cy0) y = s->cy0;
     if (x1 > s->cx1) x1 = s->cx1;
@@ -131,6 +139,7 @@ static void glyph(wsurf_t *s, int x, int y, const font_t *ft, uint16_t g, uint8_
 int web_draw_glyphs(wsurf_t *s, int x, int y, unsigned f, uint8_t c, const uint16_t *g, unsigned n)
 {
     const font_t *ft = font(f); unsigned i;
+    c = MAPC(c);
     for (i = 0; i < n; ++i) {
         if (g[i] >= WF_GLYPHS) continue;
         if (x >= s->cx1) break;
@@ -142,6 +151,7 @@ int web_draw_glyphs(wsurf_t *s, int x, int y, unsigned f, uint8_t c, const uint1
 int web_draw_utf8(wsurf_t *s, int x, int y, unsigned f, uint8_t c, const char *t, int maxw)
 {
     const font_t *ft = font(f); int x0 = x;
+    c = MAPC(c);
     uint16_t dots = web_glyph_of(0x2026);
     while (*t) {
         uint32_t cp = web_utf8_next(&t);
@@ -167,25 +177,18 @@ int web_utf8_w(unsigned f, const char *t)
 
 void web_draw_page(wsurf_t *s, const wpage_t *p, int sx, int sy, int w, int h, int32_t scroll, int hover_link)
 {
-    uint32_t i, lo = 0, hi;
+    uint32_t i;
     int ox0 = s->cx0, oy0 = s->cy0, ox1 = s->cx1, oy1 = s->cy1;
     s->cx0 = sx; s->cy0 = sy; s->cx1 = sx + w; s->cy1 = sy + h;
     if (s->cx0 < ox0) s->cx0 = ox0;
     if (s->cy0 < oy0) s->cy0 = oy0;
     if (s->cx1 > ox1) s->cx1 = ox1;
     if (s->cy1 > oy1) s->cy1 = oy1;
-    web_fill(s, sx, sy, w, h, WC_WHITE);
-    /* items are in document order: y grows, except boxes drawn before their
-       contents.  Skip what ends above the view with a binary search on y. */
-    hi = p->nitems;
-    while (lo < hi) {
-        uint32_t mid = (lo + hi) / 2u;
-        if (p->items[mid].y + 64 < scroll) lo = mid + 1u; else hi = mid;
-    }
-    for (i = lo; i < p->nitems; ++i) {
+    web_fill(s, sx, sy, w, h, p->bg);
+    /* table cells go back up the page: look at every item, skip by y */
+    for (i = 0; i < p->nitems; ++i) {
         const witem_t *it = &p->items[i];
         int x = sx + it->x, y = sy + (int)(it->y - scroll);
-        if (it->y - scroll > h + 64) break;
         if (y + (int)it->h < sy || y >= sy + h) continue;
         switch (it->kind) {
         case WI_TEXT: {
@@ -226,3 +229,10 @@ uint32_t web_utf8_next(const char **sp)
     *sp = (const char *)s;
     return c;
 }
+
+#ifdef __m68k__
+/* the compiler turns struct copies into memcpy/memset calls; no libc here */
+#include <stddef.h>
+void *memcpy(void *d, const void *s, size_t n) { web_memcpy(d, s, (uint32_t)n); return d; }
+void *memset(void *d, int v, size_t n) { web_memset(d, v, (uint32_t)n); return d; }
+#endif
