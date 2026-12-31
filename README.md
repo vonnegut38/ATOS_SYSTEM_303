@@ -30,10 +30,11 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 8. [Pliki z peceta: pendrive i karty FAT32](#pliki-z-peceta-pendrive-i-karty-fat32)
 9. [Menedżer dysków (DISKS)](#menedżer-dysków-disks)
 10. [Sieć: NetUSBee i dysk N: (SMB)](#sieć-netusbee-i-dysk-n-smb)
-11. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
-12. [Konfiguracja](#konfiguracja)
-13. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
-14. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
+11. [Przeglądarka WWW (WebATOS)](#przeglądarka-www-webatos)
+12. [Uruchomienie](#uruchomienie) – z BIOS-em ATOS, z EmuTOS/TOS (restart), na karcie Aramis
+13. [Konfiguracja](#konfiguracja)
+14. [Uruchomienie w emulatorze Hatari](#uruchomienie-w-emulatorze-hatari)
+15. [Struktura repozytorium i licencje](#struktura-repozytorium-i-licencje)
 
 ---
 
@@ -498,6 +499,33 @@ Testy: `ATOS-SMBD-TEST.command` (`tools/smbd_test.py`) – w Hatari slirp przeki
 czyta, zapisuje, tworzy katalog, przenosi, kasuje, używa długich nazw; złe hasło jest odrzucane;
 po teście fsck obrazu. Serwer jest też testowany na hoście (`tests/smbd_host.c`) klientami
 impacket i smbprotocol – ten drugi wymaga podpisów i używa zapytań złożonych (compound).
+
+## Przeglądarka WWW (WebATOS)
+
+Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpicie
+(`\SYSTEM\APP\WEB.APP`). Własny, mały silnik pisany pod Atari (bez JavaScriptu, Flasha, Javy).
+- **Karty jak w Operze**: Ctrl+T nowa, Ctrl+W zamknij, Ctrl+Tab następna, klik na „+”;
+  prawy przycisk na linku otwiera go w nowej karcie; pomarańczowa kropka = karta się ładuje.
+- Pasek: wstecz, dalej, odśwież/zatrzymaj, strona startowa, adres (Ctrl+L / F6). Słowa bez
+  kropki w pasku adresu = wyszukiwanie w FrogFind.
+- Silnik: tolerancyjny parser HTML (jak w przeglądarkach: brakujące znaczniki końcowe,
+  encje, `<head>` bez `</head>`), nagłówki, pogrubienie, kursywa, kod, listy, cytaty, `pre`,
+  linie, wyrównanie, linki, proste tabele, formularze jako ramki, obrazki jako tekst `[alt]`.
+  Polskie litery (UTF-8, ISO-8859-2, Windows-1250), własne czcionki proporcjonalne (DejaVu).
+- HTTP/1.1 (chunked, przekierowania, strony błędów) przez nowe wywołania jądra dla aplikacji:
+  `ATOS_CALL_NET` 2–7 (DNS i TCP, `include/atos_net.h`).
+- **HTTPS**: na razie przez proxy na PC/Mac – `tools/atos_web_proxy.py` (sam Python, bez
+  dodatkowych pakietów) pobiera stronę po HTTPS i oddaje Atari zwykłe HTTP w UTF-8; w
+  `\SYSTEM\WEB.CFG` wpis `PROXY=adres-PC:8080`. TLS na Atari (BearSSL) to etap D.
+- `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
+  `PROXY=host:port`.
+- Wymaga trybu karty graficznej 8 bpp (ET4000, PCI).
+
+Plan: B – CSS (kolory, czcionki, `display:none`, marginesy) i prawdziwe tabele; C – obrazki
+GIF/PNG/JPEG z ditheringiem (na 030 domyślnie wyłączone, jednym klikiem włączane; na 040/060
+włączone); D – HTTPS/TLS na Atari; E – formularze, cache, części w asemblerze.
+Test w Hatari: `ATOS-WEB-TEST.command` (`tools/web_test.py`) – strona testowa i 404 przez
+HTTP oraz https://example.com przez proxy.
 
 ## Uruchomienie
 

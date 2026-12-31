@@ -1413,3 +1413,35 @@ int32_t kdisk_user_call(uint32_t op,uint32_t arg,void *p0,void *p1)
     }
     return -1;
 }
+
+/* ---- TCP and DNS for applications (WEB.APP), 31.12.2026 --------------------
+   ATOS_CALL_NET d1 = 2 DNS, 3 OPEN, 4 STATE, 5 SEND, 6 RECV, 7 CLOSE (see
+   include/atos_net.h).  Every connection belongs to the process that opened
+   it; connections of processes that ended are closed on the next OPEN. */
+#define APP_SOCKS 8u
+static int app_sock_h[APP_SOCKS];
+static uint32_t app_sock_pid[APP_SOCKS];
+uint32_t kdbg_appnet[6];   /* 0 opens, 1 bytes sent, 2 bytes received, 3 closes, 4 reaped, 5 dns */
+int32_t knet_app_call(uint32_t op,uint32_t pid,uint32_t arg,void *p0,void *p1)
+{
+    extern int kernel_user_pid_alive(uint32_t);
+    unsigned i;
+    if(!knet)return -100;
+    knet_poll();
+    if(op==2u){++kdbg_appnet[5];return knet->dns_lookup((const char *)p0,(uint32_t *)p1);}
+    if(op==3u){int h;
+        for(i=0;i<APP_SOCKS;i++)if(app_sock_h[i]&&!kernel_user_pid_alive(app_sock_pid[i])){
+            knet->tcp_close(app_sock_h[i]);app_sock_h[i]=0;++kdbg_appnet[4];}
+        for(i=0;i<APP_SOCKS&&app_sock_h[i];i++){}
+        if(i==APP_SOCKS)return -3;
+        h=knet->tcp_open((uint32_t)(uintptr_t)p1,(uint16_t)arg);
+        if(h>0){app_sock_h[i]=h;app_sock_pid[i]=pid;++kdbg_appnet[0];}
+        return h;}
+    for(i=0;i<APP_SOCKS;i++)if(app_sock_h[i]==(int)arg&&app_sock_pid[i]==pid)break;
+    if(!arg||i==APP_SOCKS)return -9;
+    if(op==4u)return knet->tcp_state((int)arg);
+    if(op==5u){int32_t r=knet->tcp_send((int)arg,p0,(uint32_t)(uintptr_t)p1);if(r>0)kdbg_appnet[1]+=(uint32_t)r;return r;}
+    if(op==6u){int32_t r=knet->tcp_recv((int)arg,p0,(uint32_t)(uintptr_t)p1);if(r>0)kdbg_appnet[2]+=(uint32_t)r;return r;}
+    if(op==7u){knet->tcp_close((int)arg);app_sock_h[i]=0;++kdbg_appnet[3];return 0;}
+    return -2;
+}

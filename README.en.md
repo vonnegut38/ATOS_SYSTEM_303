@@ -30,10 +30,11 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 8. [Files from a PC: USB stick and FAT32 cards](#files-from-a-pc-usb-stick-and-fat32-cards)
 9. [Disk manager (DISKS)](#disk-manager-disks)
 10. [Network: NetUSBee and drive N: (SMB)](#network-netusbee-and-drive-n-smb)
-11. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
-12. [Configuration](#configuration)
-13. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
-14. [Repository layout and licences](#repository-layout-and-licences)
+11. [Web browser (WebATOS)](#web-browser-webatos)
+12. [Booting](#booting) – with the ATOS BIOS, from EmuTOS/TOS (with a reset), on the Aramis card
+13. [Configuration](#configuration)
+14. [Running in the Hatari emulator](#running-in-the-hatari-emulator)
+15. [Repository layout and licences](#repository-layout-and-licences)
 
 ---
 
@@ -498,6 +499,33 @@ reads, writes, makes a folder, moves, deletes, uses long names; a wrong password
 the image is checked with fsck afterwards.  The server is also tested on the host
 (`tests/smbd_host.c`) with impacket and smbprotocol clients – the latter requires signing and
 uses compound requests.
+
+## Web browser (WebATOS)
+
+Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the desktop
+(`\SYSTEM\APP\WEB.APP`). A small engine of its own, written for the Atari (no JavaScript, Flash, Java).
+- **Tabs like Opera**: Ctrl+T new, Ctrl+W close, Ctrl+Tab next, click "+"; the right
+  button on a link opens it in a new tab; an orange dot = the tab is loading.
+- Toolbar: back, forward, reload/stop, home, address (Ctrl+L / F6). Words without a dot in
+  the address bar = a FrogFind search.
+- Engine: tolerant HTML parser (as browsers are: missing end tags, entities, `<head>`
+  without `</head>`), headings, bold, italic, code, lists, quotes, `pre`, rules, alignment,
+  links, simple tables, forms as boxes, images as `[alt]` text. Polish and other Latin
+  letters (UTF-8, ISO-8859-2, Windows-1250), own proportional fonts (DejaVu).
+- HTTP/1.1 (chunked, redirects, error pages) through new kernel calls for applications:
+  `ATOS_CALL_NET` 2-7 (DNS and TCP, `include/atos_net.h`).
+- **HTTPS**: for now through a proxy on a PC/Mac - `tools/atos_web_proxy.py` (plain Python,
+  no extra packages) fetches the page over HTTPS and gives the Atari plain HTTP in UTF-8;
+  `\SYSTEM\WEB.CFG` line `PROXY=pc-address:8080`. TLS on the Atari (BearSSL) is stage D.
+- `\SYSTEM\WEB.CFG`: `HOME=` start page, `START=url|url` tabs opened at start,
+  `PROXY=host:port`.
+- Needs an 8 bpp graphics card mode (ET4000, PCI).
+
+Plan: B - CSS (colours, fonts, `display:none`, margins) and real tables; C - GIF/PNG/JPEG
+images with dithering (off by default on the 030, one click to load; on on the 040/060);
+D - HTTPS/TLS on the Atari; E - forms, cache, parts in assembler.
+Hatari test: `ATOS-WEB-TEST.command` (`tools/web_test.py`) - a test page and a 404 over
+HTTP, and https://example.com through the proxy.
 
 ## Booting
 

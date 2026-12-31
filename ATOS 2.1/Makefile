@@ -104,6 +104,7 @@ all: build/system/PATH.APP
 all: build/system/ARKANOID.APP
 all: build/system/NETWORK.APP
 all: build/system/DISKS.APP
+all: build/system/WEB.APP
 all: build/system/VOFA.SYS build/system/ASND.SYS build/system/USB.SYS build/system/NET.SYS build/system/SMB.SYS build/system/SMBD.SYS
 
 build/boot/mmu030.o: boot/mmu030.S
@@ -2246,6 +2247,26 @@ build/system/network_app.o: system/network_app.c include/gui_app.h include/atos_
 build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_app.o build/system/app_math.o linker/app-sys.ld tools/patch_boot_checksum.py
 	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-sys.ld -Wl,--gc-sections -o build/system/network_app.elf $(filter %.o,$^) -lgcc
 	$(OBJCOPY) -O binary build/system/network_app.elf $@
+	python3 tools/patch_boot_checksum.py $@
+
+# ---- 31.12.2026: WEB.APP - web browser (WebATOS).  Self-relocating like DESKTOP.APP
+# (fonts and code are far over the 32 KB a -mpcrel program can reach), 68020 code.
+WEB_CFLAGS = $(CFLAGS) -m68020 -O2 -ffunction-sections -fdata-sections -fno-jump-tables
+WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o
+build/system/web/runtime.o: system/unpack/unrar_runtime.S
+	@mkdir -p build/system/web
+	$(CC) $(ASFLAGS) -DAPP_STACK=32768 -c $< -o $@
+build/system/web/%.o: system/%.c include/web.h include/web_http.h include/web_fonts.inc include/web_tables.inc include/gui_app.h include/atos_net.h
+	@mkdir -p build/system/web
+	$(CC) $(WEB_CFLAGS) -MMD -MP -c $< -o $@
+build/system/WEB.APP: $(WEB_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py
+	printf '    .section .reloc_table,"a"\n    .long 0\n' > build/system/web/reloc0.S
+	$(CC) $(ASFLAGS) -c build/system/web/reloc0.S -o build/system/web/reloc0.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/web1.elf $(WEB_OBJS) build/system/web/reloc0.o -lgcc
+	python3 tools/mk_reloc.py build/system/web1.elf build/system/web/reloc.S
+	$(CC) $(ASFLAGS) -c build/system/web/reloc.S -o build/system/web/reloc.o
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/web.elf $(WEB_OBJS) build/system/web/reloc.o -lgcc
+	$(OBJCOPY) -O binary build/system/web.elf $@
 	python3 tools/patch_boot_checksum.py $@
 
 # ---- 30.12.2026: DISKS.APP - disk manager (partitions, format; ATOS_CALL_DISK) ----

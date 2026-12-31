@@ -2767,6 +2767,7 @@ void kernel_wm_frame_tick(uint32_t now)
         else if(kdbg_test_spawn==18u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\NETWORK.APP","","\\",&tp);kdbg_test_spawn=0u;}
         else if(kdbg_test_spawn==19u){extern void knet_test_dhcp(void);knet_test_dhcp();kdbg_test_spawn=0u;}
         else if(kdbg_test_spawn==20u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\DISKS.APP","","\\",&tp);kdbg_test_spawn=0u;}
+        else if(kdbg_test_spawn==21u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\WEB.APP","","\\",&tp);kdbg_test_spawn=0u;}
     else if(kdbg_test_spawn==14u||kdbg_test_spawn==15u){extern void kernel_fat_selftest(int);kernel_fat_selftest(kdbg_test_spawn==15u);kdbg_test_spawn=0u;}
     else if(kdbg_test_spawn==13u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\STRESS.APP","T90","\\",&tp);kdbg_test_spawn=0u;}
     else if(kdbg_test_spawn==12u){(void)kernel_spawn_user_async("\\SYSTEM\\APP\\PRIOTEST.APP","MMU","\\",&tp);kdbg_test_spawn=0u;}

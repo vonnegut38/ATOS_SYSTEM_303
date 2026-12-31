@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""atos_web_proxy.py - HTTPS for WebATOS through a PC or Mac (31.12.2026).
+
+The Atari sends an ordinary HTTP proxy request ("GET https://site/page
+HTTP/1.1"), this program fetches the page over HTTPS (or HTTP), unpacks gzip,
+converts text to UTF-8 and sends it back as plain HTTP.  Redirects are
+followed here; the final address goes back in the X-ATOS-URL header.
+
+Run on the PC/Mac in the same network as the Atari (Python 3, no extra
+packages):
+    python3 atos_web_proxy.py            # port 8080
+    python3 atos_web_proxy.py 8888
+Then on the Atari, \\SYSTEM\\WEB.CFG:
+    PROXY=192.168.1.10:8080              # the PC's address (printed at start)
+Only addresses of the local network may use it (10.x, 172.16-31.x, 192.168.x,
+127.x); the program is not an open proxy for the internet.
+"""
+import gzip, html, http.server, ipaddress, re, socket, socketserver, sys, urllib.error, urllib.request, zlib
+
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36 WebATOS-proxy/0.1"
+MAX_BODY = 4 << 20
+
+
+def local(addr):
+    try:
+        ip = ipaddress.ip_address(addr)
+        return ip.is_private or ip.is_loopback
+    except ValueError:
+        return False
+
+
+def charset_of(ctype, body):
+    m = re.search(r"charset=[\"']?([\w-]+)", ctype or "", re.I)
+    if m:
+        return m.group(1)
+    m = re.search(rb"<meta[^>]+charset=[\"']?([\w-]+)", body[:4096], re.I)
+    if m:
+        return m.group(1).decode("ascii", "replace")
+    return "utf-8"
+
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (self.client_address[0], fmt % args))
+
+    def do_GET(self):
+        self.fetch(None)
+
+    def do_HEAD(self):
+        self.fetch(None)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0") or 0)
+        self.fetch(self.rfile.read(min(n, 1 << 20)))
+
+    def reply(self, status, ctype, body, final):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-ATOS-URL", final)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def fetch(self, data):
+        if not local(self.client_address[0]):
+            self.reply(403, "text/plain", b"only for the local network\n", "")
+            return
+        url = self.path
+        if url.startswith("/"):              # http://proxy:8080/https://site/... typed by hand
+            url = url[1:]
+        if not re.match(r"https?://", url, re.I):
+            url = "http://" + url
+        req = urllib.request.Request(url, data=data, method=self.command, headers={
+            "User-Agent": UA, "Accept": self.headers.get("Accept", "text/html,*/*;q=0.8"),
+            "Accept-Language": self.headers.get("Accept-Language", "pl,en;q=0.7"),
+            "Accept-Encoding": "gzip, deflate"})
+        if data is not None:
+            req.add_header("Content-Type", self.headers.get("Content-Type", "application/x-www-form-urlencoded"))
+        final = url
+        try:
+            r = urllib.request.urlopen(req, timeout=30)
+            status, hdrs, body, final = r.status, r.headers, r.read(MAX_BODY), r.geturl()
+        except urllib.error.HTTPError as e:
+            status, hdrs, body = e.code, e.headers, e.read(MAX_BODY)
+        except Exception as e:
+            msg = "<html><head><title>Proxy</title></head><body><h2>Proxy: nie mo\u017cna pobra\u0107 strony</h2>" \
+                  "<p>%s<p><b>%s</b></body></html>" % (html.escape(url), html.escape(str(e)))
+            self.reply(502, "text/html; charset=utf-8", msg.encode("utf-8"), url)
+            return
+        enc = (hdrs.get("Content-Encoding") or "").lower()
+        try:
+            if enc == "gzip":
+                body = gzip.decompress(body)
+            elif enc == "deflate":
+                try:
+                    body = zlib.decompress(body)
+                except zlib.error:
+                    body = zlib.decompress(body, -15)
+        except Exception:
+            pass
+        ctype = hdrs.get("Content-Type") or "application/octet-stream"
+        base = ctype.split(";")[0].strip().lower()
+        if base.startswith("text/") or base in ("application/xhtml+xml", "application/xml"):
+            cs = charset_of(ctype, body)
+            try:
+                body = body.decode(cs, "replace").encode("utf-8")
+                ctype = base + "; charset=utf-8"
+            except LookupError:
+                pass
+        self.reply(status, ctype, body, final)
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def addresses():
+    out = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("192.0.2.1", 9))
+        out.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    return sorted(out) or ["(adres tego komputera)"]
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    srv = Server(("0.0.0.0", port), Proxy)
+    print("WebATOS proxy na porcie %d.  W \\SYSTEM\\WEB.CFG na Atari wpisz:" % port)
+    for a in addresses():
+        print("    PROXY=%s:%d" % (a, port))
+    print("(w Hatari ze slirp: PROXY=10.0.2.2:%d)  Ctrl+C konczy." % port)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

@@ -1,0 +1,239 @@
+/* web_http.c - URLs and HTTP/1.1 for WEB.APP (31.12.2026).  See web_http.h. */
+#include "web.h"
+#include "web_http.h"
+
+static int lc(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static void cat(char *d, uint32_t cap, const char *s)
+{ uint32_t k = web_strlen(d), i = 0; while (s[i] && k + 1u < cap) d[k++] = s[i++]; d[k] = 0; }
+static void catn(char *d, uint32_t cap, uint32_t v)
+{ char t[12]; unsigned n = 0, k; char o[12]; do { t[n++] = (char)('0' + v % 10u); v /= 10u; } while (v); for (k = 0; k < n; ++k) o[k] = t[n - 1u - k]; o[n] = 0; cat(d, cap, o); }
+
+int wurl_parse(wurl_t *u, const char *s)
+{
+    uint32_t i = 0, k;
+    web_memset(u, 0, sizeof *u);
+    while (*s == ' ') ++s;
+    if (web_strnieq(s, "http://", 7)) s += 7;
+    else if (web_strnieq(s, "https://", 8)) { s += 8; u->https = 1; }
+    else {
+        /* another scheme (mailto:, ftp:...) is not ours */
+        for (k = 0; s[k] && s[k] != '/' && s[k] != '.'; ++k) if (s[k] == ':' && !(s[k + 1] >= '0' && s[k + 1] <= '9')) return 0;
+    }
+    u->port = u->https ? 443 : 80;
+    while (s[i] && s[i] != '/' && s[i] != '?' && s[i] != '#' && s[i] != ':' && i < sizeof u->host - 1u) { u->host[i] = (char)lc(s[i]); ++i; }
+    u->host[i] = 0;
+    if (!i) return 0;
+    if (s[i] == '@') return 0;
+    if (s[i] == ':') {
+        uint32_t p = 0; ++i;
+        while (s[i] >= '0' && s[i] <= '9') { p = p * 10u + (uint32_t)(s[i] - '0'); ++i; if (p > 65535u) return 0; }
+        if (p) u->port = (uint16_t)p;
+    }
+    k = 0;
+    if (s[i] != '/') u->path[k++] = '/';
+    while (s[i] && s[i] != '#' && k + 4u < URL_MAX) {
+        uint8_t c = (uint8_t)s[i++];
+        /* spaces and non-ASCII are sent %-encoded */
+        if (c <= 0x20 || c >= 0x7f) {
+            static const char hx[] = "0123456789ABCDEF";
+            u->path[k++] = '%'; u->path[k++] = hx[c >> 4]; u->path[k++] = hx[c & 15u];
+        } else u->path[k++] = (char)c;
+    }
+    u->path[k] = 0;
+    return 1;
+}
+void wurl_format(const wurl_t *u, char *o, uint32_t cap)
+{
+    o[0] = 0;
+    cat(o, cap, u->https ? "https://" : "http://");
+    cat(o, cap, u->host);
+    if (u->port != (u->https ? 443 : 80)) { cat(o, cap, ":"); catn(o, cap, u->port); }
+    cat(o, cap, u->path);
+}
+static int has_scheme(const char *r)
+{
+    uint32_t i = 0;
+    if (!((r[0] | 32) >= 'a' && (r[0] | 32) <= 'z')) return 0;
+    while (r[i] && r[i] != ':' && r[i] != '/' && r[i] != '?' && r[i] != '#') ++i;
+    return r[i] == ':';
+}
+void wurl_resolve(const char *base, const char *ref, char *out, uint32_t cap)
+{
+    wurl_t b; char path[URL_MAX]; uint32_t i, k;
+    while (*ref == ' ' || *ref == '\n' || *ref == '\t') ++ref;
+    if (has_scheme(ref)) { web_strcpy(out, ref, cap); return; }
+    if (!wurl_parse(&b, base)) { web_strcpy(out, ref, cap); return; }
+    if (ref[0] == '/' && ref[1] == '/') {
+        out[0] = 0; cat(out, cap, b.https ? "https:" : "http:"); cat(out, cap, ref); return; }
+    if (ref[0] == '#' || !ref[0]) { wurl_format(&b, out, cap); return; }
+    if (ref[0] == '/') web_strcpy(path, ref, sizeof path);
+    else if (ref[0] == '?') {
+        web_strcpy(path, b.path, sizeof path);
+        for (i = 0; path[i] && path[i] != '?'; ++i) {}
+        path[i] = 0; cat(path, sizeof path, ref);
+    } else {
+        /* directory of the base path + ref */
+        web_strcpy(path, b.path, sizeof path);
+        for (i = 0; path[i] && path[i] != '?'; ++i) {}
+        path[i] = 0;
+        while (i && path[i - 1u] != '/') --i;
+        path[i] = 0;
+        cat(path, sizeof path, ref);
+    }
+    /* remove the fragment, then the dot segments (/./ and /x/../) */
+    for (i = 0; path[i] && path[i] != '#'; ++i) {}
+    path[i] = 0;
+    {   char o[URL_MAX]; uint32_t q = 0, end;
+        for (end = 0; path[end] && path[end] != '?'; ++end) {}
+        k = 0;
+        while (k < end) {
+            if (path[k] == '/' && path[k + 1] == '.' && (path[k + 2] == '/' || k + 2u == end)) { k += 2; if (k == end) o[q++] = '/'; continue; }
+            if (path[k] == '/' && path[k + 1] == '.' && path[k + 2] == '.' && (path[k + 3] == '/' || k + 3u == end)) {
+                while (q && o[q - 1u] != '/') --q;   /* drop the last segment */
+                if (q) --q;
+                k += 3;
+                if (k == end) o[q++] = '/';
+                continue;
+            }
+            if (q + 1u < sizeof o) o[q++] = path[k];
+            ++k;
+        }
+        if (!q || o[0] != '/') { uint32_t m; for (m = q; m; --m) o[m] = o[m - 1u]; o[0] = '/'; ++q; }
+        while (path[k] && q + 1u < sizeof o) o[q++] = path[k++];
+        o[q] = 0;
+        web_strcpy(b.path, o, sizeof b.path);
+    }
+    wurl_format(&b, out, cap);
+}
+
+uint32_t whttp_request(char *o, uint32_t cap, const wurl_t *u, int via_proxy)
+{
+    o[0] = 0;
+    cat(o, cap, "GET ");
+    if (via_proxy) { char full[URL_MAX + 160]; wurl_format(u, full, sizeof full); cat(o, cap, full); }
+    else cat(o, cap, u->path);
+    cat(o, cap, " HTTP/1.1\r\nHost: "); cat(o, cap, u->host);
+    if (u->port != (u->https ? 443 : 80)) { cat(o, cap, ":"); catn(o, cap, u->port); }
+    cat(o, cap, "\r\nUser-Agent: Mozilla/5.0 (Atari; ATOS 2.1) WebATOS/0.1\r\n"
+                "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\n"
+                "Accept-Language: pl,en;q=0.7\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+    return web_strlen(o);
+}
+
+void whttp_init(whttp_t *h, uint8_t *body, uint32_t cap)
+{
+    web_memset(h, 0, sizeof *h);
+    h->body = body; h->body_cap = cap;
+}
+static void body_put(whttp_t *h, const uint8_t *d, uint32_t n)
+{
+    h->got += n;
+    if (h->body_len + n > h->body_cap) { n = h->body_cap - h->body_len; h->overflow = 1; }
+    web_memcpy(h->body + h->body_len, d, n);
+    h->body_len += n;
+}
+static void header_value(const char *line, const char *name, char *out, uint32_t cap)
+{
+    uint32_t n = web_strlen(name), i = 0;
+    if (!web_strnieq(line, name, n) || line[n] != ':') return;
+    line += n + 1u;
+    while (*line == ' ' || *line == '\t') ++line;
+    while (line[i] && line[i] != '\r' && line[i] != '\n' && i + 1u < cap) { out[i] = line[i]; ++i; }
+    out[i] = 0;
+}
+static void parse_headers(whttp_t *h)
+{
+    char *p = h->hdr, te[32], cl[16], ce[24];
+    te[0] = cl[0] = ce[0] = 0;
+    /* status line */
+    while (*p && *p != ' ') ++p;
+    while (*p == ' ') ++p;
+    h->status = 0;
+    while (*p >= '0' && *p <= '9') h->status = (uint16_t)(h->status * 10u + (uint16_t)(*p++ - '0'));
+    while (*p) {
+        while (*p && *p != '\n') ++p;
+        if (*p) ++p;
+        if (!*p || *p == '\r' || *p == '\n') break;
+        header_value(p, "content-type", h->content_type, sizeof h->content_type);
+        header_value(p, "transfer-encoding", te, sizeof te);
+        header_value(p, "content-length", cl, sizeof cl);
+        header_value(p, "content-encoding", ce, sizeof ce);
+        header_value(p, "location", h->location, sizeof h->location);
+        header_value(p, "x-atos-url", h->final_url, sizeof h->final_url);
+    }
+    {   const char *c = h->content_type; uint32_t i;
+        while (*c && !web_strnieq(c, "charset=", 8)) ++c;
+        if (*c) { c += 8; if (*c == '"') ++c;
+            for (i = 0; c[i] && c[i] != ';' && c[i] != '"' && c[i] != ' ' && i + 1u < sizeof h->charset; ++i) h->charset[i] = c[i];
+            h->charset[i] = 0; }
+        for (i = 0; h->content_type[i] && h->content_type[i] != ';'; ++i) h->content_type[i] = (char)lc(h->content_type[i]);
+        h->content_type[i] = 0;
+        while (i && h->content_type[i - 1u] == ' ') h->content_type[--i] = 0;
+    }
+    if (web_strnieq(te, "chunked", 7)) h->chunked = 1;
+    if (cl[0]) { uint32_t v = 0; const char *q = cl; while (*q >= '0' && *q <= '9') v = v * 10u + (uint32_t)(*q++ - '0'); h->content_len = v; h->has_len = 1; }
+    if (web_strnieq(ce, "gzip", 4) || web_strnieq(ce, "deflate", 7) || web_strnieq(ce, "br", 2)) h->gzip = 1;
+    /* no body for these */
+    if (h->status == 204 || h->status == 304 || (h->status >= 100 && h->status < 200)) h->state = 2;
+    else if (h->has_len && !h->chunked && !h->content_len) h->state = 2;
+}
+static void chunk_feed(whttp_t *h, const uint8_t *d, uint32_t n)
+{
+    uint32_t i = 0;
+    while (i < n && h->state == 1) {
+        if (h->chunk_state == 0 || h->chunk_state == 2 || h->chunk_state == 3) {
+            uint8_t c = d[i++];
+            if (c != '\n') { if (c != '\r' && h->chunk_ll < sizeof h->chunk_line - 1u) h->chunk_line[h->chunk_ll++] = (char)c; continue; }
+            h->chunk_line[h->chunk_ll] = 0;
+            if (h->chunk_state == 2) { h->chunk_state = 0; h->chunk_ll = 0; continue; }   /* CRLF after data */
+            if (h->chunk_state == 3) { if (!h->chunk_ll) h->state = 2; h->chunk_ll = 0; continue; }
+            {   uint32_t v = 0, k; int any = 0;
+                for (k = 0; k < h->chunk_ll; ++k) {
+                    char ch = h->chunk_line[k]; unsigned dg;
+                    if (ch >= '0' && ch <= '9') dg = (unsigned)(ch - '0');
+                    else if ((ch | 32) >= 'a' && (ch | 32) <= 'f') dg = (unsigned)((ch | 32) - 'a' + 10);
+                    else break;
+                    v = v << 4 | dg; any = 1;
+                }
+                h->chunk_ll = 0;
+                if (!any) continue;                   /* blank line between chunks */
+                if (!v) { h->chunk_state = 3; continue; }
+                h->chunk_left = v; h->chunk_state = 1;
+            }
+        } else {
+            uint32_t take = n - i < h->chunk_left ? n - i : h->chunk_left;
+            body_put(h, d + i, take);
+            i += take; h->chunk_left -= take;
+            if (!h->chunk_left) h->chunk_state = 2;
+        }
+    }
+}
+void whttp_feed(whttp_t *h, const uint8_t *d, uint32_t n)
+{
+    while (n && h->state == 0) {
+        if (h->hdr_len + 1u >= sizeof h->hdr) { h->state = 3; return; }
+        h->hdr[h->hdr_len++] = (char)*d++; --n;
+        h->hdr[h->hdr_len] = 0;
+        if (h->hdr_len >= 4u && h->hdr[h->hdr_len - 1u] == '\n' &&
+            (h->hdr[h->hdr_len - 2u] == '\n' || (h->hdr[h->hdr_len - 2u] == '\r' && h->hdr[h->hdr_len - 3u] == '\n'))) {
+            h->state = 1;
+            parse_headers(h);
+            if (h->status == 100) { h->hdr_len = 0; h->state = 0; }   /* 100 Continue: the real answer follows */
+        }
+    }
+    if (!n || h->state != 1) return;
+    if (h->chunked) { chunk_feed(h, d, n); return; }
+    if (h->has_len) {
+        uint32_t left = h->content_len > h->got ? h->content_len - h->got : 0u;
+        if (n > left) n = left;
+        body_put(h, d, n);
+        if (h->got >= h->content_len) h->state = 2;
+        return;
+    }
+    body_put(h, d, n);
+}
+void whttp_eof(whttp_t *h)
+{
+    if (h->state == 0 && h->hdr_len) { h->state = 3; return; }
+    if (h->state == 1) h->state = 2;
+}

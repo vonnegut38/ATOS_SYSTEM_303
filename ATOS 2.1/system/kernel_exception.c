@@ -243,6 +243,16 @@ static uint8_t gui_persistent[SESSION_COUNT];
 static uint32_t gui_focus_pids[SESSION_COUNT];
 #define gui_focus_pid gui_focus_pids[ksessions_current()]
 uint32_t kernel_gui_focus_pid(void){return gui_focus_pid;}
+/* WEB.APP sockets (kernel_module.c): does the process still run? */
+int kernel_user_pid_alive(uint32_t pid)
+{
+    uint8_t i;
+    if(!pid)return 0;
+    for(i=0;i<USER_PROCESS_SLOTS;++i)
+        if(process_table[i].pid==pid&&process_table[i].state!=USER_PROCESS_FREE&&
+           process_table[i].state!=USER_PROCESS_TERMINATED)return 1;
+    return 0;
+}
 void kernel_gui_focus_set(uint32_t pid){gui_focus_pid=pid;}
 static int32_t gui_mouse_x,gui_mouse_y;
 static char system_exec_path[64]="\\SYSTEM;\\SYSTEM\\COMMAND;\\SYSTEM\\APP;\\SYSTEM\\TEST";
@@ -2529,6 +2539,15 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
         /* NETWORK.APP: status (d1=0, a0 buffer, d2 size) / apply NET.CFG+SMB.CFG (d1=1) */
         if(argument0==0u&&(!argument1||argument1>512u||!user_write_aligned(pointer0,argument1,2u))){
             user_syscall_result=-0x3c0;return 0;}
+        if(argument0>=2u){extern int32_t knet_app_call(uint32_t,uint32_t,uint32_t,void *,void *);
+            /* WEB.APP: 2 DNS (a0 name, a1 uint32_t *ip), 3 OPEN (d2 port, a1 ip),
+               4 STATE, 5 SEND, 6 RECV (d2 handle, a0 buffer, a1 length), 7 CLOSE */
+            uint32_t n=(uint32_t)(uintptr_t)pointer1;
+            if((argument0==2u&&(!user_string((const char *)pointer0,128u)||!user_write_aligned(pointer1,4u,2u)))||
+               (argument0==5u&&(!n||n>65536u||!user_range(pointer0,n)))||
+               (argument0==6u&&(!n||n>65536u||!user_write_range(pointer0,n)))||argument0>7u){
+                user_syscall_result=-0x3c0;return 0;}
+            user_syscall_result=(uint32_t)knet_app_call(argument0,current_process->pid,argument1,pointer0,pointer1);return 0;}
         user_syscall_result=(uint32_t)knet_user_call(argument0,pointer0,argument1);return 0;}
     if(call==94u){extern int khw_report(hw_report_t *);
         /* SYSINFO: BIOS, ISA PnP, cartridge port, ATOS Sound. */

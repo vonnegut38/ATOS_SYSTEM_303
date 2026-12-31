@@ -1,0 +1,718 @@
+/* web_app.c - WEB.APP, the ATOS web browser (31.12.2026), stage A.
+ *
+ * Window: tabs (like Opera), toolbar (back, forward, reload/stop, home,
+ * address), the page, a status line.  The whole window is drawn by the app
+ * into its own 8 bpp buffer (own fonts, web_render.c) and handed to the
+ * window manager in one call (ATOS_CALL 89, BLIT8).
+ * Network: ATOS_CALL_NET 2..7 (DNS, TCP; include/atos_net.h), HTTP/1.1.
+ * https:// goes through a proxy on a PC (\SYSTEM\WEB.CFG PROXY=host:port,
+ * tools/atos_web_proxy.py) until TLS comes (stage D).
+ * Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+Tab next tab, Ctrl+L / F6 address,
+ * F5 / Ctrl+R reload, Esc stop, Backspace / Alt+Left back, Alt+Right
+ * forward, arrows scroll, Shift+arrows or Space a page, Help start page.
+ * Mouse: left = open link, right = link in a new tab.
+ */
+#include "app_abi.h"
+#include "gui_app.h"
+#include "atos_net.h"
+#include "web.h"
+#include "web_http.h"
+
+#define KKEY 0x4b4b4559u
+#define KMOU 0x4b4d4f55u
+#define WCLS 0x57434c53u
+#define WMOV 0x574d4f56u
+#define TABS_MAX 8u
+#define HIST 16u
+#define HURL 512u
+#define TAB_H 22
+#define TOOL_H 28
+#define STAT_H 17
+#define SB_W 12
+#define PAGE_Y (TAB_H + TOOL_H)
+#define HZ 12288u
+
+static int32_t gfx_pid;
+static uint32_t my_pid;
+static int W = 640, H = 440, wx = 40, wy = 30;
+static uint8_t *fb;
+static wsurf_t surf;
+static unsigned quit, dirty = 1;
+static gui_message_t pending[32];
+static unsigned head, tail;
+static char proxy_host[128]; static uint16_t proxy_port;
+static char home_url[HURL] = "about:start";
+static char start_urls[1024];              /* START=url|url: tabs opened at start */
+
+typedef struct {
+    uint8_t used, pending;                 /* pending: load url when the loader is free */
+    char url[URL_MAX];
+    char hist[HIST][HURL]; uint8_t nhist, hpos;
+    int32_t scroll;
+    wpage_t page;
+    uint8_t *src; uint32_t src_len, src_cap;
+    uint8_t *pmem; uint32_t pmem_bytes;
+    char ctype[48];
+} tab_t;
+static tab_t tabs[TABS_MAX];
+static unsigned ntabs_max = 1, cur;
+static uint8_t *arena; static uint32_t slot_bytes;
+
+/* address bar */
+static char addr[URL_MAX];
+static int addr_focus, addr_fresh;
+static char status[160];
+static int hover_link;
+static int drag_sb; static int drag_y0; static int32_t drag_s0;
+static unsigned prev_buttons;
+
+/* --- messages, gfx --------------------------------------------------------------- */
+static void copy_message(gui_message_t *d, const gui_message_t *s)
+{ unsigned i; for (i = 0; i < sizeof(*d); ++i) ((volatile uint8_t *)d)[i] = ((const uint8_t *)s)[i]; }
+static void push(const gui_message_t *m)
+{
+    if (tail != head && m->v[0] == KMOU) {
+        gui_message_t *last = &pending[(tail - 1u) % 32u];
+        if (last->v[0] == KMOU && last->v[2] == m->v[2]) { copy_message(last, m); return; }
+    }
+    if (tail - head < 32u) copy_message(&pending[tail++ % 32u], m);
+}
+static int pop(gui_message_t *m) { if (head == tail) return 0; copy_message(m, &pending[head++ % 32u]); return 1; }
+static int32_t gfx(uint32_t op, uint32_t a, uint32_t b, uint32_t c)
+{
+    gui_message_t m;
+    if (send((uint32_t)gfx_pid, op, a, b, c)) return -1;
+    for (;;) {
+        if (receive(&m, 1)) return -1;
+        if (m.sender == (uint32_t)gfx_pid) return (int32_t)m.v[1];
+        push(&m);
+    }
+}
+static void cat(char *d, uint32_t cap, const char *s)
+{ uint32_t k = web_strlen(d), i = 0; while (s[i] && k + 1u < cap) d[k++] = s[i++]; d[k] = 0; }
+static void catn(char *d, uint32_t cap, uint32_t v) { char t[12]; number(t, v); cat(d, cap, t); }
+static void say(const char *a, const char *b) { status[0] = 0; cat(status, sizeof status, a); if (b) cat(status, sizeof status, b); dirty = 1; }
+
+/* --- files --------------------------------------------------------------------------- */
+static int32_t read_file(const char *path, char *buf, uint32_t cap)
+{
+    uint32_t sz[2] = {0, 0}; int32_t fd; uint32_t at = 0;
+    if (gui_call(ATOS_CALL_STAT, 0, 0, (void *)path, sz) < 0) return -1;
+    if (sz[0] >= cap) sz[0] = cap - 1u;
+    fd = gui_call(ATOS_CALL_OPEN, 0, 0, (void *)path, 0);
+    if (fd < 0) return -1;
+    while (at < sz[0]) { int32_t r = gui_call(ATOS_CALL_READ, (uint32_t)fd, sz[0] - at, buf + at, 0); if (r <= 0) break; at += (uint32_t)r; }
+    (void)gui_call(ATOS_CALL_CLOSE, (uint32_t)fd, 0, 0, 0);
+    buf[at] = 0;
+    return (int32_t)at;
+}
+static void load_config(void)
+{
+    static char t[2048]; char *p = t;
+    if (read_file("\\SYSTEM\\WEB.CFG", t, sizeof t) <= 0) return;
+    while (*p) {
+        char *k = p, *v, *e; uint32_t i;
+        while (*p && *p != '\n') ++p;
+        e = p; if (*p) *p++ = 0;
+        while (e > k && (e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+        if (*k == '#' || *k == ';') continue;
+        for (v = k; *v && *v != '='; ++v) {}
+        if (!*v) continue;
+        *v++ = 0;
+        if (web_strieq(k, "HOME") && *v) web_strcpy(home_url, v, sizeof home_url);
+        else if (web_strieq(k, "START") && *v) web_strcpy(start_urls, v, sizeof start_urls);
+        else if (web_strieq(k, "PROXY") && *v) {
+            for (i = 0; v[i] && v[i] != ':' && i + 1u < sizeof proxy_host; ++i) proxy_host[i] = v[i];
+            proxy_host[i] = 0; proxy_port = 8080;
+            if (v[i] == ':') { uint32_t n = 0; const char *q = v + i + 1; while (*q >= '0' && *q <= '9') n = n * 10u + (uint32_t)(*q++ - '0'); if (n && n < 65536u) proxy_port = (uint16_t)n; }
+        }
+    }
+}
+
+/* --- pages ------------------------------------------------------------------------------ */
+static tab_t *T(void) { return &tabs[cur]; }
+static int page_h(void) { return H - PAGE_Y - STAT_H; }
+static int page_w(void) { return W - SB_W; }
+static void clamp_scroll(tab_t *t)
+{
+    int32_t m = t->page.height - page_h();
+    if (m < 0) m = 0;
+    if (t->scroll > m) t->scroll = m;
+    if (t->scroll < 0) t->scroll = 0;
+}
+static void show_html(tab_t *t, const char *html, int keep_scroll)
+{
+    uint32_t n = web_strlen(html);
+    if (n > t->src_cap) n = t->src_cap;
+    web_memcpy(t->src, html, n); t->src_len = n;
+    web_layout(&t->page, t->src, n, (int16_t)page_w(), "utf-8", 0);
+    if (!keep_scroll) t->scroll = 0;
+    clamp_scroll(t); dirty = 1;
+}
+static void html_escape_cat(char *o, uint32_t cap, const char *s)
+{
+    char one[2] = {0, 0};
+    while (*s) {
+        if (*s == '<') cat(o, cap, "&lt;"); else if (*s == '>') cat(o, cap, "&gt;"); else if (*s == '&') cat(o, cap, "&amp;");
+        else { one[0] = *s; cat(o, cap, one); }
+        ++s;
+    }
+}
+static void error_page(tab_t *t, const char *what, const char *detail)
+{
+    static char h[3072];
+    h[0] = 0;
+    cat(h, sizeof h, "<html><head><title>B\xc5\x82\xc4\x85" "d</title></head><body><h2>Nie mo\xc5\xbcna otworzy\xc4\x87 strony</h2><p><b>");
+    html_escape_cat(h, sizeof h, what);
+    cat(h, sizeof h, "</b><p>");
+    html_escape_cat(h, sizeof h, t->url);
+    if (detail) { cat(h, sizeof h, "<p>"); cat(h, sizeof h, detail); }
+    cat(h, sizeof h, "<hr><p><a href=\"about:start\">Strona startowa</a></body></html>");
+    show_html(t, h, 0);
+}
+static void start_page(tab_t *t)
+{
+    static char h[6144];
+    h[0] = 0;
+    cat(h, sizeof h,
+        "<html><head><title>WebATOS</title></head><body>"
+        "<h1>WebATOS 0.1</h1><p>Przegl\xc4\x85" "darka WWW dla ATOS (etap A: tekst, linki, karty).</p>"
+        "<h3>Strony dla starszych komputer\xc3\xb3w</h3><ul>"
+        "<li><a href=\"http://frogfind.com/\">FrogFind</a> - wyszukiwarka, strony uproszczone do tekstu"
+        "<li><a href=\"http://68k.news/\">68k.news</a> - wiadomo\xc5\x9b" "ci w prostym HTML"
+        "<li><a href=\"http://info.cern.ch/hypertext/WWW/TheProject.html\">info.cern.ch</a> - pierwsza strona WWW (1991)"
+        "<li><a href=\"http://textfiles.com/\">textfiles.com</a></ul>");
+    cat(h, sizeof h, "<h3>Po\xc5\x82\xc4\x85" "czenie</h3><p>");
+    if (proxy_host[0]) {
+        cat(h, sizeof h, "Proxy: <b>"); html_escape_cat(h, sizeof h, proxy_host); cat(h, sizeof h, ":"); catn(h, sizeof h, proxy_port);
+        cat(h, sizeof h, "</b> - strony https:// przez komputer PC/Mac.");
+    } else cat(h, sizeof h, "Bez proxy: tylko strony http://. Strony https:// - uruchom na PC/Mac "
+                            "<code>tools/atos_web_proxy.py</code> i wpisz w <code>\\SYSTEM\\WEB.CFG</code> lini\xc4\x99 "
+                            "<code>PROXY=adres-PC:8080</code>.");
+    cat(h, sizeof h, "<h3>Klawisze</h3><table>"
+        "<tr><td><b>Ctrl+T</b><td>nowa karta<tr><td><b>Ctrl+W</b><td>zamknij kart\xc4\x99"
+        "<tr><td><b>Ctrl+Tab</b><td>nast\xc4\x99pna karta<tr><td><b>Ctrl+L, F6</b><td>pasek adresu"
+        "<tr><td><b>F5, Ctrl+R</b><td>od\xc5\x9bwie\xc5\xbc<tr><td><b>Esc</b><td>zatrzymaj"
+        "<tr><td><b>Backspace, Alt+\xe2\x86\x90</b><td>wstecz<tr><td><b>Alt+\xe2\x86\x92</b><td>dalej"
+        "<tr><td><b>\xe2\x86\x91 \xe2\x86\x93</b><td>przewijanie, z Shift lub Spacja - o stron\xc4\x99"
+        "<tr><td><b>prawy przycisk</b><td>link w nowej karcie<tr><td><b>Help</b><td>ta strona</table>"
+        "</body></html>");
+    show_html(t, h, 0);
+}
+
+/* --- history --------------------------------------------------------------------------- */
+static void hist_push(tab_t *t, const char *url)
+{
+    unsigned i;
+    if (t->nhist && web_strieq(t->hist[t->hpos], url)) return;
+    if (t->nhist) t->nhist = (uint8_t)(t->hpos + 1u);     /* forward entries go */
+    if (t->nhist >= HIST) { for (i = 1; i < HIST; ++i) web_strcpy(t->hist[i - 1u], t->hist[i], HURL); t->nhist = HIST - 1u; }
+    web_strcpy(t->hist[t->nhist], url, HURL);
+    t->hpos = t->nhist++;
+}
+
+/* --- loader (one download at a time) --------------------------------------------------- */
+enum { L_IDLE, L_DNS, L_CONNECT, L_SEND, L_RECV };
+static struct {
+    int state, tab, redirects, from_hist;
+    wurl_t url;
+    char text[URL_MAX];
+    uint32_t ip; int32_t h;
+    uint32_t t0, last;
+    char req[URL_MAX + 512]; uint32_t req_len, req_sent;
+    whttp_t http;
+} ld;
+static uint8_t rxbuf[4096];
+static void ld_close(void)
+{
+    if (ld.h > 0) (void)gui_call(ATOS_CALL_NET, ATOS_NET_CLOSE, (uint32_t)ld.h, 0, 0);
+    ld.h = 0; ld.state = L_IDLE;
+}
+static void ld_fail(const char *what, const char *detail)
+{
+    tab_t *t = &tabs[ld.tab];
+    ld_close();
+    web_strcpy(t->url, ld.text, sizeof t->url);
+    if (ld.tab == (int)cur && !addr_focus) web_strcpy(addr, t->url, sizeof addr);
+    error_page(t, what, detail);
+    say(what, 0);
+}
+static void navigate(unsigned tabi, const char *url, int from_hist);
+static void ld_start(unsigned tabi, const char *text, int from_hist)
+{
+    tab_t *t = &tabs[tabi];
+    if (ld.state != L_IDLE) ld_close();
+    web_strcpy(ld.text, text, sizeof ld.text);
+    ld.tab = (int)tabi; ld.from_hist = from_hist;
+    if (!wurl_parse(&ld.url, text)) { ld_fail("Nieznany adres", "Obs\xc5\x82ugiwane s\xc4\x85 adresy http:// i https://."); return; }
+    wurl_format(&ld.url, ld.text, sizeof ld.text);
+    web_strcpy(t->url, ld.text, sizeof t->url);
+    if (tabi == cur && !addr_focus) web_strcpy(addr, t->url, sizeof addr);
+    if (ld.url.https && !proxy_host[0]) {
+        ld_fail("Ta strona u\xc5\xbcywa HTTPS (szyfrowanie)",
+                "ATOS nie ma jeszcze TLS (etap D). Na razie: uruchom na PC/Mac <code>tools/atos_web_proxy.py</code> "
+                "i wpisz <code>PROXY=adres-PC:8080</code> w <code>\\SYSTEM\\WEB.CFG</code>, potem otw\xc3\xb3rz WebATOS ponownie.");
+        return;
+    }
+    ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0);
+    ld.req_sent = 0;
+    whttp_init(&ld.http, t->src, t->src_cap);
+    ld.t0 = ld.last = hires(); ld.h = 0;
+    ld.state = L_DNS;
+    say("Szukam ", proxy_host[0] ? proxy_host : ld.url.host);
+}
+static void ld_done(void)
+{
+    tab_t *t = &tabs[ld.tab];
+    whttp_t *h = &ld.http;
+    ld_close();
+    if (h->status >= 300 && h->status < 400 && h->location[0] && ld.redirects < 8) {
+        char next[URL_MAX];
+        wurl_resolve(ld.text, h->location, next, sizeof next);
+        ++ld.redirects;
+        ld_start((unsigned)ld.tab, next, ld.from_hist);
+        return;
+    }
+    if (h->final_url[0]) web_strcpy(ld.text, h->final_url, sizeof ld.text);
+    web_strcpy(t->url, ld.text, sizeof t->url);
+    if (ld.tab == (int)cur && !addr_focus) web_strcpy(addr, t->url, sizeof addr);
+    if (!ld.from_hist) hist_push(t, t->url);
+    web_strcpy(t->ctype, h->content_type, sizeof t->ctype);
+    t->src_len = h->body_len;
+    if (h->gzip) { error_page(t, "Serwer przys\xc5\x82" "a\xc5\x82 dane spakowane (gzip)", 0); say("Gzip", 0); return; }
+    if (!h->content_type[0] || web_strnieq(h->content_type, "text/html", 9) || web_strnieq(h->content_type, "application/xhtml", 17))
+        web_layout(&t->page, t->src, t->src_len, (int16_t)page_w(), h->charset[0] ? h->charset : 0, 0);
+    else if (web_strnieq(h->content_type, "text/", 5))
+        web_layout(&t->page, t->src, t->src_len, (int16_t)page_w(), h->charset[0] ? h->charset : 0, 1);
+    else {
+        static char m[512];
+        m[0] = 0; cat(m, sizeof m, "Plik typu <b>"); html_escape_cat(m, sizeof m, h->content_type);
+        cat(m, sizeof m, "</b>, "); catn(m, sizeof m, h->got / 1024u); cat(m, sizeof m, " KB - WebATOS pokazuje na razie tylko strony i tekst.");
+        error_page(t, "To nie jest strona", m);
+        say("Gotowe", 0);
+        return;
+    }
+    t->scroll = 0; clamp_scroll(t);
+    {   char s[80]; s[0] = 0;
+        if (h->status >= 400) { cat(s, sizeof s, "HTTP "); catn(s, sizeof s, h->status); cat(s, sizeof s, " - "); }
+        cat(s, sizeof s, "Gotowe: "); catn(s, sizeof s, h->got < 1024u ? h->got : h->got / 1024u); cat(s, sizeof s, h->got < 1024u ? " B" : " KB");
+        {   uint32_t tenths = (hires() - ld.t0) * 10u / HZ;
+            cat(s, sizeof s, ", "); catn(s, sizeof s, tenths / 10u); cat(s, sizeof s, ".");
+            catn(s, sizeof s, tenths % 10u); cat(s, sizeof s, " s"); }
+        if (h->overflow) cat(s, sizeof s, " (strona przyci\xc4\x99ta)");
+        if (t->page.truncated) cat(s, sizeof s, " (za du\xc5\xbc" "a)");
+        say(s, 0);
+    }
+    dirty = 1;
+}
+static void ld_poll(void)
+{
+    uint32_t now = hires();
+    int32_t r;
+    switch (ld.state) {
+    case L_DNS: {
+        uint32_t ip = 0;
+        r = gui_call(ATOS_CALL_NET, ATOS_NET_DNS, 0, proxy_host[0] ? proxy_host : ld.url.host, &ip);
+        if (r == -100) { ld_fail("Brak sieci", "Nie ma karty sieciowej (NetUSBee) albo NET.SYS si\xc4\x99 nie za\xc5\x82" "adowa\xc5\x82."); return; }
+        if (r < 0) { ld_fail("Nie znaleziono serwera", "DNS nie zna tej nazwy."); return; }
+        if (r == 0) { if (now - ld.t0 > 12u * HZ) ld_fail("Nie znaleziono serwera", "DNS nie odpowiada."); return; }
+        ld.ip = ip;
+        ld.h = gui_call(ATOS_CALL_NET, ATOS_NET_OPEN, proxy_host[0] ? proxy_port : ld.url.port, 0, (void *)(uintptr_t)ip);
+        if (ld.h <= 0) { ld.h = 0; ld_fail("Nie mo\xc5\xbcna nawi\xc4\x85za\xc4\x87 po\xc5\x82\xc4\x85" "czenia", "Brak wolnych po\xc5\x82\xc4\x85" "cze\xc5\x84 TCP."); return; }
+        ld.state = L_CONNECT; ld.last = now;
+        say("\xc5\x81\xc4\x85" "cz\xc4\x99 z ", proxy_host[0] ? proxy_host : ld.url.host);
+        return; }
+    case L_CONNECT:
+        r = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0);
+        if (r == 2) { ld.state = L_SEND; ld.last = now; return; }
+        if (r < 0 || r == 0 || r == 3) { ld_fail("Serwer nie przyjmuje po\xc5\x82\xc4\x85" "czenia", 0); return; }
+        if (now - ld.last > 20u * HZ) ld_fail("Serwer nie odpowiada", "Up\xc5\x82yn\xc4\x85\xc5\x82 czas oczekiwania na po\xc5\x82\xc4\x85" "czenie.");
+        return;
+    case L_SEND:
+        r = gui_call(ATOS_CALL_NET, ATOS_NET_SEND, (uint32_t)ld.h, ld.req + ld.req_sent, (void *)(uintptr_t)(ld.req_len - ld.req_sent));
+        if (r < 0) { ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0); return; }
+        ld.req_sent += (uint32_t)r;
+        if (ld.req_sent >= ld.req_len) { ld.state = L_RECV; ld.last = now; say("Czekam na odpowied\xc5\xba...", 0); }
+        return;
+    case L_RECV: {
+        unsigned rounds;
+        for (rounds = 0; rounds < 16u; ++rounds) {
+            r = gui_call(ATOS_CALL_NET, ATOS_NET_RECV, (uint32_t)ld.h, rxbuf, (void *)(uintptr_t)sizeof rxbuf);
+            if (r <= 0) break;
+            whttp_feed(&ld.http, rxbuf, (uint32_t)r);
+            ld.last = now;
+            if (ld.http.state >= 2u) break;
+        }
+        if (ld.http.state == 3u) { ld_fail("Niezrozumia\xc5\x82" "a odpowied\xc5\xba serwera", 0); return; }
+        if (ld.http.state == 2u) { ld_done(); return; }
+        if (r == 0) {
+            int s = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0);
+            if (s == 3 || s == 0 || s < 0) {          /* server closed: the body ends here */
+                whttp_eof(&ld.http);
+                if (ld.http.state == 2u) ld_done(); else ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0);
+                return;
+            }
+        } else if (r < 0) { ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0); return; }
+        if (now - ld.last > 30u * HZ) { ld_fail("Serwer nie odpowiada", 0); return; }
+        {   char s[64]; s[0] = 0; cat(s, sizeof s, "Pobieram: "); catn(s, sizeof s, ld.http.got / 1024u); cat(s, sizeof s, " KB");
+            if (ld.http.has_len && ld.http.content_len) { cat(s, sizeof s, " z "); catn(s, sizeof s, ld.http.content_len / 1024u); cat(s, sizeof s, " KB"); }
+            if (web_strlen(s) != web_strlen(status) || s[10] != status[10]) say(s, 0); else web_strcpy(status, s, sizeof status); }
+        return; }
+    default: return;
+    }
+}
+static void navigate(unsigned tabi, const char *url, int from_hist)
+{
+    tab_t *t = &tabs[tabi];
+    ld.redirects = 0;
+    if (web_strnieq(url, "about:", 6)) {
+        if (ld.state != L_IDLE && ld.tab == (int)tabi) ld_close();
+        web_strcpy(t->url, "about:start", sizeof t->url);
+        if (!from_hist) hist_push(t, t->url);
+        start_page(t);
+        if (tabi == cur) { web_strcpy(addr, t->url, sizeof addr); addr_focus = 0; }
+        say("", 0);
+        return;
+    }
+    if (web_strnieq(url, "mailto:", 7) || web_strnieq(url, "tel:", 4) || web_strnieq(url, "javascript:", 11)) { say("Tego linku WebATOS nie otworzy: ", url); return; }
+    ld_start(tabi, url, from_hist);
+}
+
+/* --- tabs ------------------------------------------------------------------------------- */
+static int tab_new_ex(const char *url, int later)
+{
+    unsigned i;
+    for (i = 0; i < ntabs_max && tabs[i].used; ++i) {}
+    if (i == ntabs_max) { say("Nie ma miejsca na kolejn\xc4\x85 kart\xc4\x99", 0); return -1; }
+    {   tab_t *t = &tabs[i];
+        t->used = 1; t->nhist = 0; t->hpos = 0; t->scroll = 0; t->url[0] = 0;
+        t->src = arena + (uint32_t)i * slot_bytes; t->src_cap = slot_bytes * 2u / 5u;
+        t->pmem = t->src + t->src_cap; t->pmem_bytes = slot_bytes - t->src_cap;
+        web_page_init(&t->page, t->pmem, t->pmem_bytes);
+    }
+    cur = i;
+    if (later) { tabs[i].pending = 1; web_strcpy(tabs[i].url, url, sizeof tabs[i].url); }
+    else navigate(i, url, 0);
+    dirty = 1;
+    return (int)i;
+}
+static int tab_new(const char *url) { return tab_new_ex(url, 0); }
+static unsigned tab_count(void) { unsigned i, n = 0; for (i = 0; i < ntabs_max; ++i) n += tabs[i].used; return n; }
+static void tab_select(unsigned i)
+{
+    if (i >= ntabs_max || !tabs[i].used) return;
+    cur = i; addr_focus = 0; web_strcpy(addr, tabs[i].url, sizeof addr); hover_link = 0; dirty = 1;
+}
+static void tab_close(unsigned i)
+{
+    unsigned k;
+    if (!tabs[i].used) return;
+    if (tab_count() == 1u) { quit = 1; return; }
+    if (ld.state != L_IDLE && ld.tab == (int)i) ld_close();
+    tabs[i].used = 0;
+    if (cur == i) {
+        for (k = i; k > 0 && !tabs[k].used; --k) {}
+        if (!tabs[k].used) for (k = 0; k < ntabs_max && !tabs[k].used; ++k) {}
+        tab_select(k);
+    }
+    dirty = 1;
+}
+static void tab_next(void)
+{
+    unsigned k = cur;
+    do { k = (k + 1u) % ntabs_max; } while (!tabs[k].used && k != cur);
+    tab_select(k);
+}
+
+/* --- drawing ------------------------------------------------------------------------------- */
+struct tabpos { int x, w; };
+static void tab_geometry(struct tabpos *pos)
+{
+    unsigned i, n = tab_count(); int x = 2, w;
+    w = n ? (W - 34) / (int)n : 0;
+    if (w > 180) w = 180;
+    for (i = 0; i < ntabs_max; ++i) if (tabs[i].used) { pos[i].x = x; pos[i].w = w - 2; x += w; } else pos[i].w = 0;
+}
+static void draw_button(int x, int y, int w, const char *label, int on)
+{
+    web_fill(&surf, x, y, w, 22, on ? WC_WHITE : WC_BAR);
+    web_frame(&surf, x, y, w, 22, WC_BAR2);
+    web_draw_utf8(&surf, x + (w - web_utf8_w(WF_BOLD, label)) / 2, y + 3, WF_BOLD, on ? WC_BLACK : WC_DARK, label, 0);
+}
+static void draw_all(void)
+{
+    tab_t *t = T();
+    struct tabpos pos[TABS_MAX];
+    unsigned i;
+    int ax, ph = page_h();
+    /* tabs */
+    web_fill(&surf, 0, 0, W, TAB_H, WC_BAR2);
+    tab_geometry(pos);
+    for (i = 0; i < ntabs_max; ++i) if (tabs[i].used) {
+        tab_t *k = &tabs[i];
+        const char *title = k->page.title[0] ? k->page.title : (k->url[0] ? k->url : "Nowa karta");
+        int x = pos[i].x, w = pos[i].w;
+        web_fill(&surf, x, 3, w, TAB_H - 3, i == cur ? WC_BAR : WC_TAB);
+        web_frame(&surf, x, 3, w, TAB_H - 2, WC_DARK);
+        if (i == cur) web_fill(&surf, x + 1, TAB_H - 1, w - 2, 1, WC_BAR);
+        if (ld.state != L_IDLE && ld.tab == (int)i) web_fill(&surf, x + 3, 9, 4, 4, WC_ORANGE);
+        web_draw_utf8(&surf, x + 9, 6, WF_SMALL, WC_BLACK, title, w - 26);
+        web_draw_utf8(&surf, x + w - 14, 5, WF_SMALL, WC_DARK, "\xe2\x9c\x95", 0);
+    }
+    {   int x = 2; for (i = 0; i < ntabs_max; ++i) if (tabs[i].used) x = pos[i].x + pos[i].w + 2;
+        web_fill(&surf, x + 2, 5, 22, 15, WC_TAB); web_frame(&surf, x + 2, 5, 22, 15, WC_DARK);
+        web_draw_utf8(&surf, x + 9, 4, WF_BOLD, WC_BLACK, "+", 0); }
+    /* toolbar */
+    web_fill(&surf, 0, TAB_H, W, TOOL_H, WC_BAR);
+    web_fill(&surf, 0, PAGE_Y - 1, W, 1, WC_BAR2);
+    draw_button(4, TAB_H + 3, 26, "\xe2\x86\x90", t->nhist && t->hpos > 0);
+    draw_button(32, TAB_H + 3, 26, "\xe2\x86\x92", t->hpos + 1u < t->nhist);
+    draw_button(60, TAB_H + 3, 26, ld.state != L_IDLE && ld.tab == (int)cur ? "\xe2\x9c\x95" : "\xe2\x86\xbb", 1);
+    draw_button(88, TAB_H + 3, 26, "\xe2\x8c\x82", 1);
+    ax = 120;
+    web_fill(&surf, ax, TAB_H + 3, W - ax - 6, 22, WC_WHITE);
+    web_frame(&surf, ax, TAB_H + 3, W - ax - 6, 22, addr_focus ? WC_SEL : WC_BAR2);
+    {   const char *show = addr_focus ? addr : t->url;
+        int maxw = W - ax - 18, tw = web_utf8_w(WF_NORMAL, show);
+        const char *from = show;
+        if (addr_focus) {           /* keep the end (cursor) visible */
+            while (tw > maxw && *from) { const char *q = from; tw -= web_glyph_adv(WF_NORMAL, web_glyph_of(web_utf8_next(&q))); from = q; }
+        }
+        if (addr_focus && addr_fresh && addr[0]) web_fill(&surf, ax + 4, TAB_H + 6, web_utf8_w(WF_NORMAL, from), 16, WC_LIGHTBLUE);
+        {   int xe = web_draw_utf8(&surf, ax + 5, TAB_H + 6, WF_NORMAL, WC_BLACK, from, addr_focus ? 0 : maxw);
+            if (addr_focus) web_fill(&surf, xe + 1, TAB_H + 7, 1, 15, WC_BLACK); }
+    }
+    /* page + scrollbar */
+    web_draw_page(&surf, &t->page, 0, PAGE_Y, page_w(), ph, t->scroll, hover_link);
+    web_fill(&surf, W - SB_W, PAGE_Y, SB_W, ph, WC_TAB);
+    if (t->page.height > ph) {
+        int th = (int)((int32_t)ph * ph / t->page.height), ty;
+        if (th < 16) th = 16;
+        ty = PAGE_Y + (int)((t->scroll) * (ph - th) / (t->page.height - ph));
+        web_fill(&surf, W - SB_W + 2, ty, SB_W - 4, th, drag_sb ? WC_DARK : WC_BAR2);
+    }
+    /* status */
+    web_fill(&surf, 0, H - STAT_H, W, STAT_H, WC_BAR);
+    web_fill(&surf, 0, H - STAT_H, W, 1, WC_BAR2);
+    {   const char *s = status;
+        if (hover_link) { const char *l = web_link(&t->page, (uint16_t)hover_link); static char full[URL_MAX];
+            if (l) { wurl_resolve(t->page.base[0] ? t->page.base : t->url, l, full, sizeof full); s = full; } }
+        web_draw_utf8(&surf, 6, H - STAT_H + 2, WF_SMALL, WC_BLACK, s, W - 12);
+    }
+    (void)gui_call(89, (uint32_t)W, (uint32_t)H, fb, 0);
+    dirty = 0;
+}
+
+/* --- input ------------------------------------------------------------------------------------ */
+static void go_addr(void)
+{
+    char *a = addr;
+    while (*a == ' ') ++a;
+    if (!*a) return;
+    addr_focus = 0;
+    /* words with a space and no dot: search with FrogFind */
+    {   int dot = 0, spc = 0; const char *q = a;
+        for (; *q; ++q) { if (*q == '.' || *q == ':' || *q == '/') dot = 1; if (*q == ' ') spc = 1; }
+        if (!dot || spc) {
+            static char s[URL_MAX]; s[0] = 0; cat(s, sizeof s, "http://frogfind.com/?q=");
+            for (q = a; *q; ++q) { char one[2] = {*q == ' ' ? '+' : *q, 0}; cat(s, sizeof s, one); }
+            navigate(cur, s, 0); return;
+        }
+    }
+    navigate(cur, a, 0);
+}
+static void back(void)
+{
+    tab_t *t = T();
+    if (!t->nhist || !t->hpos) return;
+    --t->hpos; navigate(cur, t->hist[t->hpos], 1);
+}
+static void forward(void)
+{
+    tab_t *t = T();
+    if (t->hpos + 1u >= t->nhist) return;
+    ++t->hpos; navigate(cur, t->hist[t->hpos], 1);
+}
+static void reload(void) { tab_t *t = T(); if (t->url[0]) navigate(cur, t->url, 1); }
+static void scroll_by(int32_t d) { tab_t *t = T(); t->scroll += d; clamp_scroll(t); dirty = 1; }
+static void open_link(int link, int new_tab)
+{
+    tab_t *t = T();
+    const char *l = web_link(&t->page, (uint16_t)link);
+    static char full[URL_MAX];
+    if (!l) return;
+    wurl_resolve(t->page.base[0] ? t->page.base : t->url, l, full, sizeof full);
+    if (new_tab) { unsigned keep = cur; if (tab_new(full) >= 0) tab_select(keep); return; }
+    navigate(cur, full, 0);
+}
+static void key(unsigned scan, unsigned ch, unsigned mods)
+{
+    int ctrl = (mods & 4u) != 0, alt = (mods & 8u) != 0, shift = (mods & 3u) != 0;
+    if (ctrl && scan == 0x14) { tab_new(home_url); return; }                     /* T */
+    if (ctrl && scan == 0x11) { tab_close(cur); return; }                        /* W */
+    if (ctrl && scan == 0x0f) { tab_next(); return; }                            /* Tab */
+    if ((ctrl && scan == 0x26) || scan == 0x40) { addr_focus = 1; addr_fresh = 1; web_strcpy(addr, T()->url, sizeof addr); dirty = 1; return; }
+    if ((ctrl && scan == 0x13) || scan == 0x3f) { reload(); return; }            /* R, F5 */
+    if (scan == 0x62) { navigate(cur, "about:start", 0); return; }               /* Help */
+    if (addr_focus) {
+        unsigned l = web_strlen(addr);
+        if (scan == 0x01) { addr_focus = 0; dirty = 1; return; }
+        if (scan == 0x1c || scan == 0x72 || ch == 13u) { go_addr(); dirty = 1; return; }
+        if (scan == 0x0e || ch == 8u) { if (addr_fresh) addr[0] = 0; else if (l) addr[l - 1u] = 0; addr_fresh = 0; dirty = 1; return; }
+        if (ch >= 32u && ch < 127u && !ctrl) {
+            if (addr_fresh) { addr[0] = 0; l = 0; addr_fresh = 0; }
+            if (l + 1u < sizeof addr) { addr[l] = (char)ch; addr[l + 1u] = 0; }
+            dirty = 1;
+        }
+        return;
+    }
+    if (scan == 0x01) { if (ld.state != L_IDLE) { ld_close(); say("Zatrzymano", 0); } return; }
+    if ((alt && scan == 0x4b) || scan == 0x0e) { back(); return; }
+    if (alt && scan == 0x4d) { forward(); return; }
+    if (scan == 0x48) { scroll_by(shift ? -(page_h() - 30) : -45); return; }
+    if (scan == 0x50) { scroll_by(shift ? page_h() - 30 : 45); return; }
+    if (scan == 0x39) { scroll_by(shift ? -(page_h() - 30) : page_h() - 30); return; }
+    if (scan == 0x47) { scroll_by(shift ? 0x3fffffff : -0x3fffffff); return; }   /* Clr/Home */
+    if (ch >= 32u && ch < 127u && !ctrl && !alt) {          /* typing starts a new address */
+        addr_focus = 1; addr_fresh = 0; addr[0] = (char)ch; addr[1] = 0; dirty = 1;
+    }
+}
+static void mouse(int x, int y, unsigned buttons)
+{
+    tab_t *t = T();
+    unsigned left = buttons & 1u, right = buttons & 2u;
+    unsigned press_l = left && !(prev_buttons & 1u), press_r = right && !(prev_buttons & 2u);
+    int ph = page_h();
+    prev_buttons = buttons;
+    if (drag_sb) {
+        if (!left) { drag_sb = 0; dirty = 1; return; }
+        if (t->page.height > ph) {
+            int th = (int)((int32_t)ph * ph / t->page.height); if (th < 16) th = 16;
+            t->scroll = drag_s0 + (int32_t)(y - drag_y0) * (t->page.height - ph) / (ph - th);
+            clamp_scroll(t); dirty = 1;
+        }
+        return;
+    }
+    if (!press_l && !press_r) {
+        /* hover */
+        int link = 0;
+        if (y >= PAGE_Y && y < PAGE_Y + ph && x < page_w()) {
+            int32_t i = web_item_at(&t->page, x, y - PAGE_Y + t->scroll);
+            if (i >= 0) link = t->page.items[i].link;
+        }
+        if (link != hover_link) { hover_link = link; dirty = 1; }
+        return;
+    }
+    if (y < TAB_H) {
+        struct tabpos pos[TABS_MAX]; unsigned i; int endx = 2;
+        tab_geometry(pos);
+        for (i = 0; i < ntabs_max; ++i) if (tabs[i].used) {
+            endx = pos[i].x + pos[i].w + 2;
+            if (x >= pos[i].x && x < pos[i].x + pos[i].w) {
+                if (press_r || x >= pos[i].x + pos[i].w - 16) tab_close(i); else tab_select(i);
+                return;
+            }
+        }
+        if (x >= endx && x < endx + 26) tab_new(home_url);
+        return;
+    }
+    if (y < PAGE_Y) {
+        if (x < 30) back(); else if (x < 58) forward();
+        else if (x < 86) { if (ld.state != L_IDLE && ld.tab == (int)cur) { ld_close(); say("Zatrzymano", 0); } else reload(); }
+        else if (x < 114) navigate(cur, home_url, 0);
+        else if (x >= 120) { addr_focus = 1; addr_fresh = 1; web_strcpy(addr, t->url, sizeof addr); }
+        dirty = 1;
+        return;
+    }
+    if (y >= PAGE_Y + ph) return;
+    if (x >= W - SB_W) {
+        if (t->page.height > ph) {
+            int th = (int)((int32_t)ph * ph / t->page.height), ty; if (th < 16) th = 16;
+            ty = PAGE_Y + (int)(t->scroll * (ph - th) / (t->page.height - ph));
+            if (y < ty) scroll_by(-(ph - 30)); else if (y >= ty + th) scroll_by(ph - 30);
+            else { drag_sb = 1; drag_y0 = y; drag_s0 = t->scroll; dirty = 1; }
+        }
+        return;
+    }
+    if (addr_focus) { addr_focus = 0; dirty = 1; }
+    {   int32_t i = web_item_at(&t->page, x, y - PAGE_Y + t->scroll);
+        if (i >= 0 && t->page.items[i].link) open_link(t->page.items[i].link, press_r != 0);
+    }
+}
+static void event(const gui_message_t *m)
+{
+    if (m->sender) return;
+    if (m->v[0] == WCLS) { quit = 1; return; }
+    if (m->v[0] == WMOV) { wx = (int16_t)(m->v[1] >> 16); wy = (int16_t)m->v[1]; dirty = 1; return; }
+    if (m->v[0] == KKEY && ((m->v[1] >> 24) & 255u) == 1u) { key(m->v[1] & 127u, m->v[2] & 255u, (m->v[1] >> 16) & 255u); return; }
+    if (m->v[0] == KMOU) {
+        int x = (int16_t)(m->v[1] >> 16) - wx, y = (int16_t)m->v[1] - wy - 16;
+        unsigned b = (m->v[2] >> 24) & 7u;
+        if (x < 0 || x >= W || y < 0 || y >= H) { if (!drag_sb) { prev_buttons = b; if (hover_link) { hover_link = 0; dirty = 1; } return; } }
+        mouse(x, y, b);
+    }
+}
+
+/* --- start ---------------------------------------------------------------------------------------- */
+static void *alloc(uint32_t bytes, int tt) { int32_t r = gui_call(ATOS_CALL_ALLOC, bytes, tt ? 1u : 0u, 0, 0); return r > 0 ? (void *)(uintptr_t)(uint32_t)r : 0; }
+int app_main(void)
+{
+    gui_message_t m; int32_t g; unsigned budget; uint32_t arena_bytes = 0;
+    static const uint32_t sizes[] = {12u << 20, 8u << 20, 4u << 20, 2u << 20};
+    unsigned i;
+    gfx_pid = lookup("SYSTEM.GFX"); if (gfx_pid < 0) return 1;
+    my_pid = (uint32_t)gui_call(ATOS_CALL_GETPID, 0, 0, 0, 0);
+    g = gfx(30, 0, 0, 0);
+    if (g > 0) {
+        int sw = (int)((uint32_t)g >> 16), sh = (int)(uint16_t)g;
+        W = sw - 40 > 900 ? 900 : sw - 40; H = sh - 70 > 640 ? 640 : sh - 70;
+        if (W < 400) W = sw;
+        if (H < 240) H = sh - 20;
+        W &= ~3;
+        wx = (sw - W) / 2; wy = (sh - H - 16) / 2; if (wy < 20) wy = 20;
+    }
+    fb = (uint8_t *)alloc((uint32_t)W * (uint32_t)H, 1);
+    if (!fb) return 2;
+    for (i = 0; i < sizeof sizes / sizeof sizes[0] && !arena; ++i) { arena = (uint8_t *)alloc(sizes[i], 1); if (arena) arena_bytes = sizes[i]; }
+    if (!arena) { arena = (uint8_t *)alloc(768u << 10, 0); arena_bytes = 768u << 10; }
+    if (!arena) return 3;
+    ntabs_max = arena_bytes / (1536u << 10); if (ntabs_max > TABS_MAX) ntabs_max = TABS_MAX; if (!ntabs_max) ntabs_max = 1;
+    slot_bytes = (arena_bytes / ntabs_max) & ~15u;
+    surf.pix = fb; surf.w = W; surf.h = H; surf.pitch = W; surf.cx0 = 0; surf.cy0 = 0; surf.cx1 = W; surf.cy1 = H;
+    if (gfx(20, ((uint32_t)(uint16_t)wx << 16) | (uint16_t)wy, ((uint32_t)W << 16) | (uint32_t)(H + 16), 0) < 0) return 4;
+    (void)gfx(21, (uint32_t)(uintptr_t)"WebATOS", 0, 0);
+    {   uint16_t pal[20]; for (i = 0; i < 20u; ++i) pal[i] = web_palette[i];
+        (void)gui_call(ATOS_CALL_PALETTE, WC_BASE, 20, pal, 0); }
+    load_config();
+    if (start_urls[0]) {
+        char *p = start_urls;
+        while (*p) {
+            char *e = p; while (*e && *e != '|') ++e;
+            if (*e) *e++ = 0;
+            if (*p) (void)tab_new_ex(p, 1);
+            p = e;
+        }
+        tab_select(0);
+    }
+    if (!tab_count()) tab_new(home_url);
+    draw_all();
+    if (gui_call(89, (uint32_t)W, (uint32_t)H, fb, 0) < 0) {
+        /* BLIT8 needs an 8 bpp screen (graphics card mode) */
+        (void)gfx(20, 0, 0, 0); return 5;
+    }
+    (void)gfx(32, 0, 0, my_pid);
+    while (!quit) {
+        budget = 0;
+        while (budget++ < 24 && (pop(&m) || receive(&m, 0) == 0)) { event(&m); if (quit) break; }
+        if (quit) break;
+        if (ld.state != L_IDLE) ld_poll();
+        else for (i = 0; i < ntabs_max; ++i) if (tabs[i].used && tabs[i].pending) {
+            tabs[i].pending = 0; navigate(i, tabs[i].url, 0); break; }
+        if (dirty) draw_all();
+        if (ld.state == L_IDLE || ld.state == L_CONNECT || ld.state == L_DNS) pause_tick();
+    }
+    if (ld.state != L_IDLE) ld_close();
+    (void)gui_call(ATOS_CALL_PALETTE, 0, 0, 0, 0);
+    (void)gfx(20, 0, 0, 0);
+    return 0;
+}

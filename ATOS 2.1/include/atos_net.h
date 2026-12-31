@@ -23,4 +23,19 @@ typedef struct {
     uint32_t server_logons, server_failed;
     char served[48];                   /* "\\MEGAST\ATARI = C:\" */
 } atos_net_status_t;
+/* TCP and DNS for applications (31.12.2026), ATOS_CALL_NET d1:
+ *   2 DNS   a0 = host name, a1 = uint32_t *ip -> 1 done, 0 pending (call
+ *           again), < 0 failed.  One lookup at a time.
+ *   3 OPEN  d2 = port, a1 = ip (value)         -> handle > 0 or < 0
+ *   4 STATE d2 = handle -> 0 closed, 1 connecting, 2 open, 3 peer closed, -1 error
+ *   5 SEND  d2 = handle, a0 = data, a1 = length -> bytes taken (0 = buffer full)
+ *   6 RECV  d2 = handle, a0 = buffer, a1 = size -> bytes (0 = nothing yet)
+ *   7 CLOSE d2 = handle
+ * Connections of a process that ended are closed by the kernel. */
+#define ATOS_NET_DNS 2u
+#define ATOS_NET_OPEN 3u
+#define ATOS_NET_STATE 4u
+#define ATOS_NET_SEND 5u
+#define ATOS_NET_RECV 6u
+#define ATOS_NET_CLOSE 7u
 #endif
