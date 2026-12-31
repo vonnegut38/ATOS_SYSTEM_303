@@ -18,6 +18,8 @@
 #include "web.h"
 #include "web_http.h"
 #include "web_img.h"
+#include "web_tls.h"
+#include "rtc.h"
 #include "system_report.h"
 
 #define KKEY 0x4b4b4559u
@@ -50,6 +52,12 @@ static int pal_borrowed;                   /* we wrote 236..255 (old kernel): re
 static int images_on;                      /* IMAGES=: on 040/060 by default, off on the 030 */
 static int images_cfg = -1;                /* -1 auto */
 static uint8_t real_white;                 /* palette entry of white: transparent image pixels */
+static int tls_ready;                      /* CACERTS.BIN loaded: https:// directly (BearSSL) */
+static int https_mode;                     /* HTTPS=auto 0 (proxy if set, else direct), 1 direct, 2 proxy */
+static int time_known;                     /* 1 battery clock, 2 a server's Date:, 0 none */
+static uint32_t ent[32]; static unsigned ent_i;    /* entropy for TLS: timings of events */
+static uint32_t tls_max;                   /* longest single TLS step (hires counts) */
+static void ent_add(uint32_t v) { unsigned i = ent_i++; ent[i & 31u] ^= v ^ hires() ^ (i << 24); }
 static int small_images;                   /* 030: ask the proxy for small, simple images */
 static uint8_t *img_buf; static uint32_t img_buf_cap;     /* one downloaded image */
 static uint8_t *img_scratch; static uint32_t img_scratch_cap;
@@ -139,6 +147,7 @@ static void load_config(void)
         if (web_strieq(k, "HOME") && *v) web_strcpy(home_url, v, sizeof home_url);
         else if (web_strieq(k, "START") && *v) web_strcpy(start_urls, v, sizeof start_urls);
         else if (web_strieq(k, "CSS")) css_on = *v != '0';
+        else if (web_strieq(k, "HTTPS")) https_mode = web_strieq(v, "direct") ? 1 : web_strieq(v, "proxy") ? 2 : 0;
         else if (web_strieq(k, "IMAGES")) images_cfg = web_strieq(v, "on") || *v == '1' ? 1 : web_strieq(v, "off") || *v == '0' ? 0 : -1;
         else if (web_strieq(k, "PROXY") && *v) {
             for (i = 0; v[i] && v[i] != ':' && i + 1u < sizeof proxy_host; ++i) proxy_host[i] = v[i];
@@ -197,19 +206,24 @@ static void start_page(tab_t *t)
     h[0] = 0;
     cat(h, sizeof h,
         "<html><head><title>WebATOS</title></head><body>"
-        "<h1>WebATOS 0.1</h1><p>Przegl\xc4\x85" "darka WWW dla ATOS (etap A: tekst, linki, karty).</p>"
+        "<h1>WebATOS 0.4</h1><p>Przegl\xc4\x85" "darka WWW dla ATOS: HTML, CSS, tabele, obrazki, karty, HTTPS.</p>"
         "<h3>Strony dla starszych komputer\xc3\xb3w</h3><ul>"
         "<li><a href=\"http://frogfind.com/\">FrogFind</a> - wyszukiwarka, strony uproszczone do tekstu"
         "<li><a href=\"http://68k.news/\">68k.news</a> - wiadomo\xc5\x9b" "ci w prostym HTML"
         "<li><a href=\"http://info.cern.ch/hypertext/WWW/TheProject.html\">info.cern.ch</a> - pierwsza strona WWW (1991)"
         "<li><a href=\"http://textfiles.com/\">textfiles.com</a></ul>");
     cat(h, sizeof h, "<h3>Po\xc5\x82\xc4\x85" "czenie</h3><p>");
+    if (tls_ready) cat(h, sizeof h, "HTTPS: <b>bezpo\xc5\x9brednio z Atari</b> (TLS 1.0-1.2, BearSSL, certyfikaty z <code>\\SYSTEM\\WEB\\CACERTS.BIN</code>). "
+                                   "Pierwsze po\xc5\x82\xc4\x85" "czenie z serwerem trwa na 68030 kilka sekund, nast\xc4\x99pne s\xc4\x85 wznawiane szybko. ");
+    else cat(h, sizeof h, "Brak <code>\\SYSTEM\\WEB\\CACERTS.BIN</code>: HTTPS tylko przez proxy. ");
+    cat(h, sizeof h, time_known == 1 ? "Zegar Atari: daty certyfikat\xc3\xb3w s\xc4\x85 sprawdzane. " :
+                     "Bez zegara: daty certyfikat\xc3\xb3w sprawdzane wed\xc5\x82ug nag\xc5\x82\xc3\xb3wka Date pierwszego serwera (albo wcale). ");
     if (proxy_host[0]) {
-        cat(h, sizeof h, "Proxy: <b>"); html_escape_cat(h, sizeof h, proxy_host); cat(h, sizeof h, ":"); catn(h, sizeof h, proxy_port);
-        cat(h, sizeof h, "</b> - strony https:// przez komputer PC/Mac.");
-    } else cat(h, sizeof h, "Bez proxy: tylko strony http://. Strony https:// - uruchom na PC/Mac "
-                            "<code>tools/atos_web_proxy.py</code> i wpisz w <code>\\SYSTEM\\WEB.CFG</code> lini\xc4\x99 "
+        cat(h, sizeof h, "<p>Proxy: <b>"); html_escape_cat(h, sizeof h, proxy_host); cat(h, sizeof h, ":"); catn(h, sizeof h, proxy_port);
+        cat(h, sizeof h, https_mode == 1 ? "</b> - tylko dla http://, https:// bezpo\xc5\x9brednio." : "</b> - strony https:// przez proxy (szybciej na 68030; HTTPS=direct w WEB.CFG zmienia).");
+    } else if (!tls_ready) cat(h, sizeof h, "Uruchom na PC/Mac <code>tools/atos_web_proxy.py</code> i wpisz w <code>\\SYSTEM\\WEB.CFG</code> lini\xc4\x99 "
                             "<code>PROXY=adres-PC:8080</code>.");
+    cat(h, sizeof h, "<p>Strony tylko z TLS 1.3 wymagaj\xc4\x85 proxy.");
     cat(h, sizeof h, "<h3>Klawisze</h3><table>"
         "<tr><td><b>Ctrl+T</b><td>nowa karta<tr><td><b>Ctrl+W</b><td>zamknij kart\xc4\x99"
         "<tr><td><b>Ctrl+Tab</b><td>nast\xc4\x99pna karta<tr><td><b>Ctrl+L, F6</b><td>pasek adresu"
@@ -233,9 +247,10 @@ static void hist_push(tab_t *t, const char *url)
 }
 
 /* --- loader (one download at a time) --------------------------------------------------- */
-enum { L_IDLE, L_DNS, L_CONNECT, L_SEND, L_RECV };
+enum { L_IDLE, L_DNS, L_CONNECT, L_SEND, L_RECV, L_TLS };
 static struct {
     int state, tab, redirects, from_hist, kind;   /* kind 1: a stylesheet of the page, 2: an image */
+    int via, tls, peer_closed;                    /* through the proxy; TLS on the Atari */
     unsigned img;
     wurl_t url;
     char text[URL_MAX];
@@ -246,6 +261,20 @@ static struct {
 } ld;
 static void ld_say(const char *a, const char *b);
 static uint8_t rxbuf[4096];
+static int via_proxy(const wurl_t *u) { return proxy_host[0] && !(u->https && https_mode == 1 && tls_ready); }
+static int reachable(const wurl_t *u) { return !u->https || via_proxy(u) || (tls_ready && https_mode != 2); }
+/* ld.url and ld.text are set: build the request and start with DNS */
+static void ld_go(uint8_t *body, uint32_t cap)
+{
+    ld.via = via_proxy(&ld.url);
+    ld.tls = ld.url.https && !ld.via;
+    ld.peer_closed = 0;
+    ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, ld.via);
+    ld.req_sent = 0;
+    whttp_init(&ld.http, body, cap);
+    ld.t0 = ld.last = hires(); ld.h = 0;
+    ld.state = L_DNS;
+}
 static void ld_close(void)
 {
     if (ld.h > 0) (void)gui_call(ATOS_CALL_NET, ATOS_NET_CLOSE, (uint32_t)ld.h, 0, 0);
@@ -279,18 +308,15 @@ static void ld_start(unsigned tabi, const char *text, int from_hist)
     wurl_format(&ld.url, ld.text, sizeof ld.text);
     web_strcpy(t->url, ld.text, sizeof t->url);
     if (tabi == cur && !addr_focus) web_strcpy(addr, t->url, sizeof addr);
-    if (ld.url.https && !proxy_host[0]) {
+    if (!reachable(&ld.url)) {
         ld_fail("Ta strona u\xc5\xbcywa HTTPS (szyfrowanie)",
-                "ATOS nie ma jeszcze TLS (etap D). Na razie: uruchom na PC/Mac <code>tools/atos_web_proxy.py</code> "
-                "i wpisz <code>PROXY=adres-PC:8080</code> w <code>\\SYSTEM\\WEB.CFG</code>, potem otw\xc3\xb3rz WebATOS ponownie.");
+                "Brak pliku <code>\\SYSTEM\\WEB\\CACERTS.BIN</code> (certyfikaty urz\xc4\x99" "d\xc3\xb3w) albo HTTPS=proxy bez proxy. "
+                "Mo\xc5\xbcna te\xc5\xbc u\xc5\xbcy\xc4\x87 proxy: <code>tools/atos_web_proxy.py</code> na PC/Mac i "
+                "<code>PROXY=adres-PC:8080</code> w <code>\\SYSTEM\\WEB.CFG</code>.");
         return;
     }
-    ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0);
-    ld.req_sent = 0;
-    whttp_init(&ld.http, t->src, t->src_cap);
-    ld.t0 = ld.last = hires(); ld.h = 0;
-    ld.state = L_DNS;
-    ld_say("Szukam ", proxy_host[0] ? proxy_host : ld.url.host);
+    ld_go(t->src, t->src_cap);
+    ld_say("Szukam ", ld.via ? proxy_host : ld.url.host);
 }
 static void relayout(tab_t *t, int keep_scroll)
 {
@@ -312,14 +338,10 @@ static void css_continue(unsigned tabi)
         static char full[URL_MAX];
         wurl_resolve(t->page.base[0] ? t->page.base : t->url, href, full, sizeof full);
         if (t->css_cap - t->css_len < 2048u) break;
-        if (!wurl_parse(&ld.url, full) || (ld.url.https && !proxy_host[0])) continue;
+        if (!wurl_parse(&ld.url, full) || !reachable(&ld.url)) continue;
         web_strcpy(ld.text, full, sizeof ld.text);
         ld.tab = (int)tabi; ld.kind = 1; ld.redirects = 0;
-        ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0);
-        ld.req_sent = 0;
-        whttp_init(&ld.http, t->css + t->css_len, t->css_cap - t->css_len - 1u);
-        ld.t0 = ld.last = hires(); ld.h = 0;
-        ld.state = L_DNS;
+        ld_go(t->css + t->css_len, t->css_cap - t->css_len - 1u);
         {   char m[48]; m[0] = 0; cat(m, sizeof m, "Pobieram style "); catn(m, sizeof m, t->css_next); cat(m, sizeof m, "/"); catn(m, sizeof m, t->page.ncss);
             ld_say(m, 0); }
         return;
@@ -374,15 +396,11 @@ static int img_next(unsigned tabi)
         static char full[URL_MAX];
         if (!q) { t->imgtab[k].state = WIS_FAIL; continue; }
         wurl_resolve(t->page.base[0] ? t->page.base : t->url, t->page.str + q->src, full, sizeof full);
-        if (!wurl_parse(&ld.url, full) || (ld.url.https && !proxy_host[0])) { t->imgtab[k].state = WIS_FAIL; continue; }
+        if (!wurl_parse(&ld.url, full) || !reachable(&ld.url)) { t->imgtab[k].state = WIS_FAIL; continue; }
         t->imgtab[k].state = WIS_LOADING;
         web_strcpy(ld.text, full, sizeof ld.text);
         ld.tab = (int)tabi; ld.kind = 2; ld.img = k; ld.redirects = 0;
-        ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0);
-        ld.req_sent = 0;
-        whttp_init(&ld.http, img_buf, img_buf_cap);
-        ld.t0 = ld.last = hires(); ld.h = 0;
-        ld.state = L_DNS;
+        ld_go(img_buf, img_buf_cap);
         {   unsigned done = 0, all = 0, j; char m[48];
             for (j = 0; j < t->page.nimgtab; ++j) { if (t->imgtab[j].state != WIS_IDLE) ++all; if (t->imgtab[j].state == WIS_OK || t->imgtab[j].state == WIS_FAIL) ++done; }
             m[0] = 0; cat(m, sizeof m, "Obrazki: "); catn(m, sizeof m, done + 1u); cat(m, sizeof m, " z "); catn(m, sizeof m, all);
@@ -391,22 +409,43 @@ static int img_next(unsigned tabi)
     }
     return 0;
 }
+/* "Thu, 31 Dec 2026 21:00:00 GMT" -> the TLS clock (when the Atari has no clock) */
+static void set_time_from_date(const char *d)
+{
+    static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    int day = 0, m = 0, y = 0, hh = 0, mm = 0, ss = 0, k;
+    while (*d && !(*d >= '0' && *d <= '9')) ++d;
+    while (*d >= '0' && *d <= '9') day = day * 10 + (*d++ - '0');
+    while (*d == ' ') ++d;
+    for (k = 0; k < 12; ++k) if (web_strnieq(d, mon + 3 * k, 3)) { m = k + 1; break; }
+    while (*d && *d != ' ') ++d;
+    while (*d == ' ') ++d;
+    while (*d >= '0' && *d <= '9') y = y * 10 + (*d++ - '0');
+    while (*d == ' ') ++d;
+    while (*d >= '0' && *d <= '9') hh = hh * 10 + (*d++ - '0');
+    if (*d == ':') ++d;
+    while (*d >= '0' && *d <= '9') mm = mm * 10 + (*d++ - '0');
+    if (*d == ':') ++d;
+    while (*d >= '0' && *d <= '9') ss = ss * 10 + (*d++ - '0');
+    if (y < 2024 || !m || !day) return;
+    wtls_time(wtls_days(y, m, day), (uint32_t)(hh * 3600 + mm * 60 + ss));
+    time_known = 2;
+}
 static void ld_done(void)
 {
     tab_t *t = &tabs[ld.tab];
     whttp_t *h = &ld.http;
     ld_close();
+    if (time_known != 1 && h->date[0]) set_time_from_date(h->date);
     if (h->status >= 300 && h->status < 400 && h->location[0] && ld.redirects < 8) {
         char next[URL_MAX];
         wurl_resolve(ld.text, h->location, next, sizeof next);
         ++ld.redirects;
         if (ld.kind) {           /* a stylesheet or an image moved: follow it */
-            if (wurl_parse(&ld.url, next) && !(ld.url.https && !proxy_host[0])) {
+            if (wurl_parse(&ld.url, next) && reachable(&ld.url)) {
                 web_strcpy(ld.text, next, sizeof ld.text);
-                ld.req_len = whttp_request(ld.req, sizeof ld.req, &ld.url, proxy_host[0] != 0); ld.req_sent = 0;
-                if (ld.kind == 2) whttp_init(&ld.http, img_buf, img_buf_cap);
-                else whttp_init(&ld.http, t->css + t->css_len, t->css_cap - t->css_len - 1u);
-                ld.t0 = ld.last = hires(); ld.h = 0; ld.state = L_DNS;
+                if (ld.kind == 2) ld_go(img_buf, img_buf_cap);
+                else ld_go(t->css + t->css_len, t->css_cap - t->css_len - 1u);
             } else if (ld.kind == 2) { if (ld.img < t->page.nimgtab) t->imgtab[ld.img].state = WIS_FAIL; }
             else css_continue((unsigned)ld.tab);
             return;
@@ -450,12 +489,40 @@ static void ld_done(void)
             cat(s, sizeof s, ", "); catn(s, sizeof s, tenths / 10u); cat(s, sizeof s, ".");
             catn(s, sizeof s, tenths % 10u); cat(s, sizeof s, " s"); }
         if (h->overflow) cat(s, sizeof s, " (strona przyci\xc4\x99ta)");
+        if (ld.tls) { cat(s, sizeof s, ", "); cat(s, sizeof s, wtls_cipher()); if (wtls_resumed()) cat(s, sizeof s, " (wznowione)"); }
         if (t->page.truncated) cat(s, sizeof s, " (za du\xc5\xbc" "a)");
         ld_say(s, 0);
     }
     dirty = 1;
     if (css_on && t->page.ncss && !t->plain) css_continue((unsigned)ld.tab);
     else t->css_next = 0xff;
+}
+static void ld_progress(void)
+{
+    char s[64]; s[0] = 0; cat(s, sizeof s, "Pobieram: "); catn(s, sizeof s, ld.http.got / 1024u); cat(s, sizeof s, " KB");
+    if (ld.http.has_len && ld.http.content_len) { cat(s, sizeof s, " z "); catn(s, sizeof s, ld.http.content_len / 1024u); cat(s, sizeof s, " KB"); }
+    if (ld.tls) cat(s, sizeof s, " (TLS)");
+    if (web_strlen(s) != web_strlen(status) || s[10] != status[10]) ld_say(s, 0); else if (ld.tab == (int)cur) web_strcpy(status, s, sizeof status);
+}
+static int32_t tls_send(void *b, uint32_t n)
+{ int32_t r = gui_call(ATOS_CALL_NET, ATOS_NET_SEND, (uint32_t)ld.h, b, (void *)(uintptr_t)n); return r < 0 ? -1 : r; }
+static int32_t tls_recv(void *b, uint32_t n)
+{
+    int32_t r = gui_call(ATOS_CALL_NET, ATOS_NET_RECV, (uint32_t)ld.h, b, (void *)(uintptr_t)(n > 8192u ? 8192u : n));
+    if (r < 0) return -1;
+    if (!r) { int s = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0); if (s == 3 || s <= 0) ld.peer_closed = 1; }
+    else ent_add((uint32_t)r);
+    return r;
+}
+static void tls_in(const uint8_t *d, uint32_t n) { whttp_feed(&ld.http, d, n); ld.last = hires(); }
+static void draw_all(void);
+static void tls_diag(char *m, unsigned cap)
+{
+    uint32_t dg[4]; wtls_debug(dg);
+    cat(m, cap, " [TLS: wywo\xc5\x82" "a\xc5\x84 "); catn(m, cap, dg[0]); cat(m, cap, ", stan ");
+    catn(m, cap, dg[1]); cat(m, cap, ", przyj\xc4\x99to "); catn(m, cap, dg[2]); cat(m, cap, " B, wys\xc5\x82" "ano ");
+    catn(m, cap, dg[3]); cat(m, cap, " B, czas "); catn(m, cap, (hires() - ld.t0) / (HZ / 10u));
+    cat(m, cap, "/10 s, najd\xc5\x82u\xc5\xbcsze obliczenie "); catn(m, cap, tls_max / (HZ / 100u)); cat(m, cap, "/100 s]");
 }
 static void ld_poll(void)
 {
@@ -464,19 +531,32 @@ static void ld_poll(void)
     switch (ld.state) {
     case L_DNS: {
         uint32_t ip = 0;
-        r = gui_call(ATOS_CALL_NET, ATOS_NET_DNS, 0, proxy_host[0] ? proxy_host : ld.url.host, &ip);
+        r = gui_call(ATOS_CALL_NET, ATOS_NET_DNS, 0, ld.via ? proxy_host : ld.url.host, &ip);
         if (r == -100) { ld_fail("Brak sieci", "Nie ma karty sieciowej (NetUSBee) albo NET.SYS si\xc4\x99 nie za\xc5\x82" "adowa\xc5\x82."); return; }
         if (r < 0) { ld_fail("Nie znaleziono serwera", "DNS nie zna tej nazwy."); return; }
         if (r == 0) { if (now - ld.t0 > 12u * HZ) ld_fail("Nie znaleziono serwera", "DNS nie odpowiada."); return; }
         ld.ip = ip;
-        ld.h = gui_call(ATOS_CALL_NET, ATOS_NET_OPEN, proxy_host[0] ? proxy_port : ld.url.port, 0, (void *)(uintptr_t)ip);
+        ld.h = gui_call(ATOS_CALL_NET, ATOS_NET_OPEN, ld.via ? proxy_port : ld.url.port, 0, (void *)(uintptr_t)ip);
         if (ld.h <= 0) { ld.h = 0; ld_fail("Nie mo\xc5\xbcna nawi\xc4\x85za\xc4\x87 po\xc5\x82\xc4\x85" "czenia", "Brak wolnych po\xc5\x82\xc4\x85" "cze\xc5\x84 TCP."); return; }
         ld.state = L_CONNECT; ld.last = now;
-        ld_say("\xc5\x81\xc4\x85" "cz\xc4\x99 z ", proxy_host[0] ? proxy_host : ld.url.host);
+        ld_say("\xc5\x81\xc4\x85" "cz\xc4\x99 z ", ld.via ? proxy_host : ld.url.host);
         return; }
     case L_CONNECT:
         r = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0);
-        if (r == 2) { ld.state = L_SEND; ld.last = now; return; }
+        if (r == 2) {
+            ld.last = now;
+            if (ld.tls) {
+                uint32_t seed[40]; unsigned k;
+                for (k = 0; k < 32u; ++k) seed[k] = ent[k];
+                seed[32] = hires(); seed[33] = ld.ip; seed[34] = (uint32_t)(uintptr_t)&seed; seed[35] = my_pid;
+                seed[36] = ld.t0; seed[37] = ld.url.port; seed[38] = ent_i; seed[39] = now;
+                if (wtls_start(ld.url.host, seed, sizeof seed) < 0) { ld_fail("TLS", wtls_error_text(wtls_error())); return; }
+                ld_say("Szyfrowanie TLS z ", ld.url.host);
+                draw_all();               /* the key exchange can take seconds on a 68030 */
+                ld.state = L_TLS;
+            } else ld.state = L_SEND;
+            return;
+        }
         if (r < 0 || r == 0 || r == 3) { ld_fail("Serwer nie przyjmuje po\xc5\x82\xc4\x85" "czenia", 0); return; }
         if (now - ld.last > 20u * HZ) ld_fail("Serwer nie odpowiada", "Up\xc5\x82yn\xc4\x85\xc5\x82 czas oczekiwania na po\xc5\x82\xc4\x85" "czenie.");
         return;
@@ -506,9 +586,34 @@ static void ld_poll(void)
             }
         } else if (r < 0) { ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0); return; }
         if (now - ld.last > 30u * HZ) { ld_fail("Serwer nie odpowiada", 0); return; }
-        {   char s[64]; s[0] = 0; cat(s, sizeof s, "Pobieram: "); catn(s, sizeof s, ld.http.got / 1024u); cat(s, sizeof s, " KB");
-            if (ld.http.has_len && ld.http.content_len) { cat(s, sizeof s, " z "); catn(s, sizeof s, ld.http.content_len / 1024u); cat(s, sizeof s, " KB"); }
-            if (web_strlen(s) != web_strlen(status) || s[10] != status[10]) ld_say(s, 0); else if (ld.tab == (int)cur) web_strcpy(status, s, sizeof status); }
+        ld_progress();
+        return; }
+    case L_TLS: {
+        unsigned rounds; int r2 = 0;
+        for (rounds = 0; rounds < 32u; ++rounds) {
+            uint32_t t1 = hires();
+            r2 = wtls_pump(tls_send, tls_recv, (const uint8_t *)ld.req, ld.req_len, &ld.req_sent, tls_in, ld.peer_closed);
+            if (hires() - t1 > tls_max) tls_max = hires() - t1;
+            if (r2 == 1) ld.last = hires();          /* local computation counts as progress */
+            if (r2 < 0 || r2 == 2 || ld.http.state >= 2u || !r2) break;
+        }
+        if (ld.http.state == 3u) { ld_fail("Niezrozumia\xc5\x82" "a odpowied\xc5\xba serwera", 0); return; }
+        if (ld.http.state == 2u) { ld_done(); return; }
+        if (r2 < 0) {
+            static char m[512];
+            m[0] = 0; cat(m, sizeof m, wtls_error_text(wtls_error()));
+            if (wtls_error() > 0) { cat(m, sizeof m, " (kod "); catn(m, sizeof m, (uint32_t)wtls_error()); cat(m, sizeof m, ")"); }
+            tls_diag(m, sizeof m);
+            if (!wtls_handshake_done() && proxy_host[0] == 0)
+                cat(m, sizeof m, " Strona mo\xc5\xbc" "e by\xc4\x87 dost\xc4\x99pna przez proxy (tools/atos_web_proxy.py).");
+            ld_fail("Nie uda\xc5\x82o si\xc4\x99 nawi\xc4\x85za\xc4\x87 bezpiecznego po\xc5\x82\xc4\x85" "czenia", m);
+            return;
+        }
+        if (r2 == 2) { whttp_eof(&ld.http); if (ld.http.state == 2u) ld_done(); else ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0); return; }
+        if (hires() - ld.last > 30u * HZ) {     /* ld.last may be newer than "now" after a long step */
+            static char m2[256]; m2[0] = 0; cat(m2, sizeof m2, "Brak danych przez 30 s."); tls_diag(m2, sizeof m2);
+            ld_fail("Serwer nie odpowiada", m2); return; }
+        if (wtls_handshake_done()) ld_progress();
         return; }
     default: return;
     }
@@ -818,6 +923,7 @@ static void mouse(int x, int y, unsigned buttons)
 static void event(const gui_message_t *m)
 {
     if (m->sender) return;
+    ent_add(m->v[1] ^ m->v[2] << 7);
     if (m->v[0] == WCLS) { quit = 1; return; }
     if (m->v[0] == WMOV) { wx = (int16_t)(m->v[1] >> 16); wy = (int16_t)m->v[1]; dirty = 1; return; }
     if (m->v[0] == KKEY && ((m->v[1] >> 24) & 255u) == 1u) { key(m->v[1] & 127u, m->v[2] & 255u, (m->v[1] >> 16) & 255u); return; }
@@ -891,8 +997,21 @@ int app_main(void)
         }
     }
     load_config();
+    /* HTTPS: root certificates and the clock */
+    {   static rtc_datetime_t dt; uint32_t sz[2] = {0, 0};
+        if (gui_call(ATOS_CALL_DATETIME, 0, 0, &dt, 0) == 1 && dt.year >= 2024 && dt.month >= 1 && dt.month <= 12) {
+            wtls_time(wtls_days(dt.year, dt.month, dt.day), (uint32_t)dt.hour * 3600u + dt.minute * 60u + dt.second);
+            time_known = 1; }
+        if (gui_call(ATOS_CALL_STAT, 0, 0, (void *)"\\SYSTEM\\WEB\\CACERTS.BIN", sz) >= 0 && sz[0] > 6u && sz[0] < (1u << 20)) {
+            char *blob = (char *)alloc(sz[0] + 16u, 1); void *idx = alloc(32768u, 1);
+            if (blob && idx && read_file("\\SYSTEM\\WEB\\CACERTS.BIN", blob, sz[0] + 16u) > 0 &&
+                wtls_anchors((const uint8_t *)blob, sz[0], idx, 32768u) > 0) tls_ready = 1;
+        }
+        ent_add((uint32_t)(uintptr_t)fb); ent_add(sz[0]);
+    }
     {   static system_report_t rep; int cpu = 3;
         if (gui_call(ATOS_CALL_SYSTEM_REPORT, sizeof rep, 0, &rep, 0) == 0 && rep.magic == SYSREPORT_MAGIC) cpu = (int)rep.cpu;
+        wtls_set_cpu(cpu);
         images_on = images_cfg >= 0 ? images_cfg : cpu >= 4;      /* 040/060: on; 030: off, a click loads */
         small_images = cpu < 4;
         if (!img_buf_cap) images_on = 0;

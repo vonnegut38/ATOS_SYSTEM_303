@@ -75,9 +75,12 @@ if __name__ == "__main__":
         pl = open(plog).read()
         log("  proxy: " + " | ".join(l for l in pl.splitlines() if "GET" in l)[:300])
         allres["2_https"] = "https://example.com/" in pl and '" 200 ' in pl
+        log("== 3: HTTPS z Atari (TLS, BearSSL), bez proxy: example.com, wikipedia.org")
+        r = run(sym, "START=https://example.com/|https://en.wikipedia.org/wiki/Atari_ST\n", "tls", 2, 20000)
+        for k, v in r.items(): allres["3_" + k] = v
     finally:
         web.terminate(); proxy.terminate()
     for k in sorted(allres): log("  %-12s %s" % (k, "OK" if allres[k] else "BLAD"))
-    ok = len(allres) == 6 and all(allres.values())
+    ok = len(allres) == 8 and all(allres.values())
     log("WYNIK: " + ("PASS" if ok else "FAIL"))
     open(os.path.join(atosctl.WORK, "WEB-TEST.TXT"), "w").write("\n".join(out) + "\n")

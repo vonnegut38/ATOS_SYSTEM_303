@@ -35,6 +35,7 @@ typedef struct {
     char charset[24];
     char location[URL_MAX];
     char final_url[URL_MAX];     /* X-ATOS-URL from the proxy */
+    char date[40];               /* Date: (the clock for certificates on an Atari without one) */
     uint8_t *body; uint32_t body_len, body_cap;
     uint8_t overflow;            /* body bigger than body_cap: the rest is dropped */
     uint32_t got;                /* body bytes received (also the dropped ones) */

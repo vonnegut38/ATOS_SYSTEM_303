@@ -2251,21 +2251,43 @@ build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_ap
 
 # ---- 31.12.2026: WEB.APP - web browser (WebATOS).  Self-relocating like DESKTOP.APP
 # (fonts and code are far over the 32 KB a -mpcrel program can reach), 68020 code.
-WEB_CFLAGS = $(CFLAGS) -m68020 -O2 -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -fno-jump-tables
-WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o build/system/web/web_css.o build/system/web/web_img.o
+WEB_CFLAGS = $(filter-out -m68000 -Os,$(CFLAGS)) -m68020-60 -O2 -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -fno-jump-tables -Ithird_party/bearssl/inc -Isystem/web_libc
+WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o build/system/web/web_css.o build/system/web/web_img.o build/system/web/web_tls.o
 build/system/web/runtime.o: system/unpack/unrar_runtime.S
 	@mkdir -p build/system/web
-	$(CC) $(ASFLAGS) -DAPP_STACK=32768 -c $< -o $@
-build/system/web/%.o: system/%.c include/web.h include/web_http.h include/web_css.h include/web_img.h include/web_fonts.inc include/web_tables.inc include/gui_app.h include/atos_net.h
+	$(CC) $(ASFLAGS) -DAPP_STACK=65536 -c $< -o $@
+build/system/web/%.o: system/%.c include/web.h include/web_http.h include/web_css.h include/web_img.h include/web_tls.h include/web_fonts.inc include/web_tables.inc include/gui_app.h include/atos_net.h
 	@mkdir -p build/system/web
 	$(CC) $(WEB_CFLAGS) -MMD -MP -c $< -o $@
-build/system/WEB.APP: $(WEB_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py
+# BearSSL (third_party/bearssl, MIT licence, Thomas Pornin) for HTTPS: no C
+# library on ATOS - system/web_libc/string.h, functions in system/web_render.c
+BEARSSL_SRC := $(wildcard third_party/bearssl/src/*.c third_party/bearssl/src/*/*.c)
+BEARSSL_OBJ := $(patsubst third_party/bearssl/src/%.c,build/bearssl/%.o,$(BEARSSL_SRC))
+BEARSSL_CFLAGS := -O2 -ffreestanding -fno-builtin -fomit-frame-pointer -fno-tree-loop-distribute-patterns \
+  -ffunction-sections -fdata-sections -std=gnu11 -Ithird_party/bearssl/inc -Ithird_party/bearssl/src -Isystem/web_libc \
+  -DBR_USE_UNIX_TIME=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_RDRAND=0 -DBR_64=0 -DBR_LOMUL=0
+# 31-bit arithmetic for 68030/68040 (hardware 32x32->64 MULU.L, chosen at run time in web_tls.c);
+# everything else, incl. the 15-bit code the 68060 uses, stays -m68020-60
+BEARSSL_030_OBJ := $(filter build/bearssl/int/i31_% build/bearssl/ec/%_m31.o build/bearssl/ec/%_i31.o build/bearssl/ec/ecdsa_i31_% build/bearssl/rsa/rsa_i31_%,$(BEARSSL_OBJ))
+BEARSSL_CPU = -m68020-60 -DBR_SLOW_MUL=1
+$(BEARSSL_030_OBJ): BEARSSL_CPU = -m68030 -DBR_SLOW_MUL=0
+build/bearssl/%.o: third_party/bearssl/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BEARSSL_CPU) $(BEARSSL_CFLAGS) -c $< -o $@
+build/bearssl/libbearssl.a: $(BEARSSL_OBJ)
+	rm -f $@
+	$(CROSS)ar rcs $@ $^
+# root certificates for HTTPS (\SYSTEM\WEB\CACERTS.BIN) from the Mac's bundle
+build/system/CACERTS.BIN: tools/mk_web_cacerts.py
+	python3 tools/mk_web_cacerts.py /etc/ssl/cert.pem $@
+all: build/system/CACERTS.BIN
+build/system/WEB.APP: build/bearssl/libbearssl.a $(WEB_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py
 	printf '    .section .reloc_table,"a"\n    .long 0\n' > build/system/web/reloc0.S
 	$(CC) $(ASFLAGS) -c build/system/web/reloc0.S -o build/system/web/reloc0.o
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/web1.elf $(WEB_OBJS) build/system/web/reloc0.o -lgcc
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/web1.elf $(WEB_OBJS) build/system/web/reloc0.o build/bearssl/libbearssl.a -lgcc
 	python3 tools/mk_reloc.py build/system/web1.elf build/system/web/reloc.S
 	$(CC) $(ASFLAGS) -c build/system/web/reloc.S -o build/system/web/reloc.o
-	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/web.elf $(WEB_OBJS) build/system/web/reloc.o -lgcc
+	$(CC) $(CFLAGS) -nostdlib -nostartfiles -Wl,-T,linker/app-reloc.ld -Wl,--gc-sections -Wl,-q -o build/system/web.elf $(WEB_OBJS) build/system/web/reloc.o build/bearssl/libbearssl.a -lgcc
 	$(OBJCOPY) -O binary build/system/web.elf $@
 	python3 tools/patch_boot_checksum.py $@
 

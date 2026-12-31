@@ -339,6 +339,7 @@ void kernel_user_end(void);
 void kernel_exception_bind(const boot_handoff_t *h){services=h;}
 #include "kernel_mmu.h"
 #include "atos_disk.h"
+#include "rtc.h"
 /* Punkt 1: wejscie do procesu laduje jego drzewo stron (obraz, stos, bloki
    ALLOC - te same obszary, ktore sprawdza user_process_range).  Proces bez
    wlasnego stosu albo obrazu dziala bez ochrony (tlumaczenie wylaczone). */
@@ -2372,6 +2373,13 @@ int kernel_user_syscall(uint32_t call,uint32_t argument0,uint32_t argument1,
            !user_write_range(pointer0,argument1*512u)){user_syscall_result=-0x281;return 0;}
         user_syscall_result=kblock_read_uncached(start+argument0,(uint16_t)argument1,pointer0)?(int32_t)(argument1*512u):-0x282;return 0;}
     if(call==58u){user_syscall_result=(int32_t)kernel_user_clock();return 0;}
+    if(call==100u){
+        /* ATOS_CALL_DATETIME (31.12.2026, WebATOS certificates): a0 = rtc_datetime_t
+           -> 1 the battery clock answered, 0 no clock */
+        extern int kernel_rtc_read(rtc_datetime_t *);rtc_datetime_t dt;
+        if(!user_write_aligned(pointer0,sizeof dt,2u)){user_syscall_result=-0x3c0;return 0;}
+        if(!kernel_rtc_read(&dt)){user_syscall_result=0;return 0;}
+        *(rtc_datetime_t *)pointer0=dt;user_syscall_result=1;return 0;}
     if(call==67u){user_syscall_result=(int32_t)kernel_user_hires_clock();return 0;}
     /* ATOS_CALL_UI_PUBLISH: named items on screen for tools/tests (atos_ui). */
     if(call==96u){extern int32_t kernel_ui_publish(uint32_t,const atos_ui_item_t *,uint32_t);

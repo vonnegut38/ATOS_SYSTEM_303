@@ -511,6 +511,7 @@ Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the des
 - **CSS (stage B, 31.12.2026)**: `<style>`, `style=""` and `<link rel=stylesheet>` files (fetched after the page, then the page is laid out again): tag/class/id selectors, descendant and child, `@media` (window width), `!important`; `display` (including `none` - hidden menus and banners disappear), colours and backgrounds, bold, italic, font size, `text-align`, `text-decoration`, `list-style:none`, indents, "sr-only" hidden text. `CSS=0` in WEB.CFG turns stylesheet downloads off.
 - **Tables**: column widths from the content (as browsers do: longest word and the whole text), `width`, `colspan`, `border`, `cellpadding`, cell and row backgrounds, nested tables.
 - **Images (stage C, 31.12.2026)**: the browser's own GIF, PNG and JPEG (baseline) decoders; each image is scaled to its place on the page while it is decoded and dithered to the system palette (no full-size copy in memory). On the **68040/68060 images are on**, on the **68030 off**: boxes with the description instead, a click (or the right button on an image link) loads one image, the **IMG** button or Ctrl+I all of them. `IMAGES=on|off` in WEB.CFG changes the default. The page shows at once, images follow one by one (the tab on screen first). Through the proxy with Pillow (`pip3 install pillow`) WebP, AVIF, progressive JPEG and interlaced PNG become plain PNG, and on the 030 every image is cut down to 640 pixels and 128 colours.
+- **HTTPS straight from the Atari (stage D, 31.12.2026)**: TLS 1.0-1.2 with [BearSSL](https://bearssl.org/) (MIT licence, `third_party/bearssl`), no proxy needed. Server certificates are checked against `\SYSTEM\WEB\CACERTS.BIN` (root authorities, made at build time by `tools/mk_web_cacerts.py` from the Mac's certificate bundle) and the Atari's clock (new call `ATOS_CALL_DATETIME`); without a clock the date comes from the first server's `Date` header. ChaCha20 suites first (cheaper than AES on a 68030). The first connection to a server is a few seconds of arithmetic on a 68030, later ones resume the session. TLS 1.3-only sites still need the proxy. `HTTPS=auto|direct|proxy` in WEB.CFG: `auto` = through the proxy when one is set (faster on the 030), otherwise direct.
 - Engine: tolerant HTML parser (as browsers are: missing end tags, entities, `<head>`
   without `</head>`), headings, bold, italic, code, lists, quotes, `pre`, rules, alignment,
   links, forms as boxes. Polish and other Latin
@@ -521,10 +522,10 @@ Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the des
   no extra packages) fetches the page over HTTPS and gives the Atari plain HTTP in UTF-8;
   `\SYSTEM\WEB.CFG` line `PROXY=pc-address:8080`. TLS on the Atari (BearSSL) is stage D.
 - `\SYSTEM\WEB.CFG`: `HOME=` start page, `START=url|url` tabs opened at start,
-  `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`.
+  `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Needs an 8 bpp graphics card mode (ET4000, PCI).
 
-Plan: D - HTTPS/TLS on the Atari; E - forms, cache, parts in assembler.
+Plan: E - forms, cache, parts in assembler.
 Hatari test: `ATOS-WEB-TEST.command` (`tools/web_test.py`) - a test page and a 404 over
 HTTP, and https://example.com through the proxy.
 

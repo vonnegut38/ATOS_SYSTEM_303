@@ -248,4 +248,15 @@ uint32_t web_utf8_next(const char **sp)
 #include <stddef.h>
 void *memcpy(void *d, const void *s, size_t n) { web_memcpy(d, s, (uint32_t)n); return d; }
 void *memset(void *d, int v, size_t n) { web_memset(d, v, (uint32_t)n); return d; }
+/* BearSSL needs these too */
+void *memmove(void *d, const void *s, size_t n)
+{
+    uint8_t *a = d; const uint8_t *b = s;
+    if (a < b) while (n--) *a++ = *b++;
+    else { a += n; b += n; while (n--) *--a = *--b; }
+    return d;
+}
+int memcmp(const void *x, const void *y, size_t n)
+{ const uint8_t *a = x, *b = y; for (; n; --n, ++a, ++b) if (*a != *b) return *a < *b ? -1 : 1; return 0; }
+size_t strlen(const char *s) { size_t n = 0; while (s[n]) ++n; return n; }
 #endif

@@ -240,6 +240,10 @@ def main():
     (sysd / "DRV").mkdir(exist_ok=True)
     for f in FRESH_DRV:
         shutil.copy(bs / f, sysd / "DRV" / f)
+    # WebATOS: root certificates for HTTPS (Makefile: tools/mk_web_cacerts.py)
+    if (bs / "CACERTS.BIN").exists():
+        (sysd / "WEB").mkdir(exist_ok=True)
+        shutil.copy(bs / "CACERTS.BIN", sysd / "WEB" / "CACERTS.BIN")
     (S / "AUTO").mkdir(exist_ok=True)
     for f in FRESH_AUTO:
         shutil.copy(bs / f, S / "AUTO" / f)

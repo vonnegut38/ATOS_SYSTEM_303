@@ -164,6 +164,7 @@ static void parse_headers(whttp_t *h)
         header_value(p, "content-encoding", ce, sizeof ce);
         header_value(p, "location", h->location, sizeof h->location);
         header_value(p, "x-atos-url", h->final_url, sizeof h->final_url);
+        header_value(p, "date", h->date, sizeof h->date);
     }
     {   const char *c = h->content_type; uint32_t i;
         while (*c && !web_strnieq(c, "charset=", 8)) ++c;
