@@ -2252,13 +2252,22 @@ build/system/NETWORK.APP: build/system/gui_app_runtime.o build/system/network_ap
 # ---- 31.12.2026: WEB.APP - web browser (WebATOS).  Self-relocating like DESKTOP.APP
 # (fonts and code are far over the 32 KB a -mpcrel program can reach), 68020 code.
 WEB_CFLAGS = $(filter-out -m68000 -Os,$(CFLAGS)) -m68020-60 -O2 -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections -fno-jump-tables -Ithird_party/bearssl/inc -Isystem/web_libc
-WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o build/system/web/web_css.o build/system/web/web_img.o build/system/web/web_tls.o
+WEB_OBJS = build/system/web/runtime.o build/system/web/web_app.o build/system/web/web_html.o build/system/web/web_render.o build/system/web/web_http.o build/system/web/web_css.o build/system/web/web_img.o build/system/web/web_tls.o build/system/web/web_ecv.o build/system/web/web_ecv60.o
 build/system/web/runtime.o: system/unpack/unrar_runtime.S
 	@mkdir -p build/system/web
 	$(CC) $(ASFLAGS) -DAPP_STACK=65536 -c $< -o $@
 build/system/web/%.o: system/%.c include/web.h include/web_http.h include/web_css.h include/web_img.h include/web_tls.h include/web_fonts.inc include/web_tables.inc include/gui_app.h include/atos_net.h
 	@mkdir -p build/system/web
 	$(CC) $(WEB_CFLAGS) -MMD -MP -c $< -o $@
+# fast ECDSA (P-384) verification: 32x32->64 MULU.L, 68030/68040 only (web_tls.c does not use it on a 68060)
+build/system/web/web_ecv.o: WEB_CFLAGS := $(subst -m68020-60,-m68030,$(WEB_CFLAGS))
+build/system/web/web_ecv.o: include/web_ecv_tab.inc include/web_ecv.h
+# the same for the 68060 (no 64-bit MULU.L: 16x16 products), P-256 as well
+build/system/web/web_ecv60.o: system/web_ecv.c include/web_ecv_tab.inc include/web_ecv.h
+	@mkdir -p build/system/web
+	$(CC) $(WEB_CFLAGS) -DECV_NO_MUL64 -c $< -o $@
+include/web_ecv_tab.inc: tools/mk_web_ecv.py
+	python3 tools/mk_web_ecv.py $@
 # BearSSL (third_party/bearssl, MIT licence, Thomas Pornin) for HTTPS: no C
 # library on ATOS - system/web_libc/string.h, functions in system/web_render.c
 BEARSSL_SRC := $(wildcard third_party/bearssl/src/*.c third_party/bearssl/src/*/*.c)
@@ -2277,9 +2286,13 @@ build/bearssl/%.o: third_party/bearssl/src/%.c
 build/bearssl/libbearssl.a: $(BEARSSL_OBJ)
 	rm -f $@
 	$(CROSS)ar rcs $@ $^
-# root certificates for HTTPS (\SYSTEM\WEB\CACERTS.BIN) from the Mac's bundle
+# root certificates for HTTPS (\SYSTEM\WEB\CACERTS.BIN): the macOS system roots (current),
+# /etc/ssl/cert.pem when `security` is not there
 build/system/CACERTS.BIN: tools/mk_web_cacerts.py
-	python3 tools/mk_web_cacerts.py /etc/ssl/cert.pem $@
+	@mkdir -p build/system
+	security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain > build/system/roots.pem 2>/dev/null || true
+	[ -s build/system/roots.pem ] || cp /etc/ssl/cert.pem build/system/roots.pem
+	python3 tools/mk_web_cacerts.py build/system/roots.pem $@
 all: build/system/CACERTS.BIN
 build/system/WEB.APP: build/bearssl/libbearssl.a $(WEB_OBJS) linker/app-reloc.ld tools/mk_reloc.py tools/patch_boot_checksum.py
 	printf '    .section .reloc_table,"a"\n    .long 0\n' > build/system/web/reloc0.S

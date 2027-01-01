@@ -30,7 +30,7 @@ typedef struct {
     uint32_t chunk_left;         /* chunked: bytes left in this chunk */
     uint8_t chunk_state;         /* 0 size line, 1 data, 2 CRLF after data, 3 trailer */
     char chunk_line[20]; uint8_t chunk_ll;
-    char hdr[4096]; uint32_t hdr_len;
+    char hdr[4096]; uint32_t hdr_len; uint8_t skip;   /* skip: dropping a long unwanted header line */
     char content_type[64];
     char charset[24];
     char location[URL_MAX];

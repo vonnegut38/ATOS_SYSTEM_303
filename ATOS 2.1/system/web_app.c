@@ -19,6 +19,7 @@
 #include "web_http.h"
 #include "web_img.h"
 #include "web_tls.h"
+#include "web_ecv.h"
 #include "rtc.h"
 #include "system_report.h"
 
@@ -251,6 +252,7 @@ enum { L_IDLE, L_DNS, L_CONNECT, L_SEND, L_RECV, L_TLS };
 static struct {
     int state, tab, redirects, from_hist, kind;   /* kind 1: a stylesheet of the page, 2: an image */
     int via, tls, peer_closed;                    /* through the proxy; TLS on the Atari */
+    int retried;                                  /* one automatic reconnection (TLS, see ld_retry) */
     unsigned img;
     wurl_t url;
     char text[URL_MAX];
@@ -264,7 +266,9 @@ static uint8_t rxbuf[4096];
 static int via_proxy(const wurl_t *u) { return proxy_host[0] && !(u->https && https_mode == 1 && tls_ready); }
 static int reachable(const wurl_t *u) { return !u->https || via_proxy(u) || (tls_ready && https_mode != 2); }
 /* ld.url and ld.text are set: build the request and start with DNS */
-static void ld_go(uint8_t *body, uint32_t cap)
+static void ld_go2(uint8_t *body, uint32_t cap);
+static void ld_go(uint8_t *body, uint32_t cap) { ld.retried = 0; ld_go2(body, cap); }
+static void ld_go2(uint8_t *body, uint32_t cap)
 {
     ld.via = via_proxy(&ld.url);
     ld.tls = ld.url.https && !ld.via;
@@ -516,6 +520,20 @@ static int32_t tls_recv(void *b, uint32_t n)
 }
 static void tls_in(const uint8_t *d, uint32_t n) { whttp_feed(&ld.http, d, n); ld.last = hires(); }
 static void draw_all(void);
+/* A 68030 needs ~10 s to check a certificate chain; some servers (Cloudflare)
+   close the connection meanwhile.  The check is finished anyway and the session
+   kept, so one new connection resumes it (or finds the signatures in the cache)
+   and is quick. */
+static int ld_retry(void)
+{
+    if (ld.retried || !wtls_verified() || ld.http.got || ld.http.hdr_len) return 0;
+    if (ld.h > 0) (void)gui_call(ATOS_CALL_NET, ATOS_NET_CLOSE, (uint32_t)ld.h, 0, 0);
+    ld.h = 0;
+    ld_go2(ld.http.body, ld.http.body_cap);
+    ld.retried = 1;
+    ld_say("Certyfikat sprawdzony, ponawiam po\xc5\x82\xc4\x85" "czenie: ", ld.url.host);
+    return 1;
+}
 static void tls_diag(char *m, unsigned cap)
 {
     uint32_t dg[4]; wtls_debug(dg);
@@ -523,6 +541,11 @@ static void tls_diag(char *m, unsigned cap)
     catn(m, cap, dg[1]); cat(m, cap, ", przyj\xc4\x99to "); catn(m, cap, dg[2]); cat(m, cap, " B, wys\xc5\x82" "ano ");
     catn(m, cap, dg[3]); cat(m, cap, " B, czas "); catn(m, cap, (hires() - ld.t0) / (HZ / 10u));
     cat(m, cap, "/10 s, najd\xc5\x82u\xc5\xbcsze obliczenie "); catn(m, cap, tls_max / (HZ / 100u)); cat(m, cap, "/100 s]");
+    {   uint32_t p[16]; static const char *nm[5] = { " EC mul ", " mulgen ", " muladd ", " ECDSA ", " RSA " }; unsigned i;
+        wtls_profile(p); cat(m, cap, " [czasy w 1/100 s:");
+        for (i = 0; i < 5u; ++i) { cat(m, cap, nm[i]); catn(m, cap, p[2 * i]); cat(m, cap, "x="); catn(m, cap, p[2 * i + 1] / (HZ / 100u)); }
+        cat(m, cap, " (P-384 "); catn(m, cap, p[12]); cat(m, cap, "x="); catn(m, cap, p[13] / (HZ / 100u)); cat(m, cap, "), krzywe "); catn(m, cap, p[10]); cat(m, cap, ", RSA "); catn(m, cap, p[11]); cat(m, cap, " bit, cpu "); catn(m, cap, (uint32_t)wtls_cpu()); cat(m, cap, ", asm "); catn(m, cap, (uint32_t)ecv_row_kind);
+        cat(m, cap, ", uzgodnienie po "); catn(m, cap, p[15] / (HZ / 100u)); cat(m, cap, ", \xc5\x82" "a\xc5\x84" "cuch "); catn(m, cap, p[14] / (HZ / 100u)); cat(m, cap, "]"); }
 }
 static void ld_poll(void)
 {
@@ -599,6 +622,7 @@ static void ld_poll(void)
         }
         if (ld.http.state == 3u) { ld_fail("Niezrozumia\xc5\x82" "a odpowied\xc5\xba serwera", 0); return; }
         if (ld.http.state == 2u) { ld_done(); return; }
+        if (r2 < 0 && ld_retry()) return;
         if (r2 < 0) {
             static char m[512];
             m[0] = 0; cat(m, sizeof m, wtls_error_text(wtls_error()));
@@ -609,9 +633,13 @@ static void ld_poll(void)
             ld_fail("Nie uda\xc5\x82o si\xc4\x99 nawi\xc4\x85za\xc4\x87 bezpiecznego po\xc5\x82\xc4\x85" "czenia", m);
             return;
         }
-        if (r2 == 2) { whttp_eof(&ld.http); if (ld.http.state == 2u) ld_done(); else ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0); return; }
+        if (r2 == 2) { whttp_eof(&ld.http); if (ld.http.state == 2u) { ld_done(); return; }
+            if (ld_retry()) return;
+            {   static char m3[512]; m3[0] = 0; cat(m3, sizeof m3, "Serwer zamkn\xc4\x85\xc5\x82 po\xc5\x82\xc4\x85" "czenie przed odpowiedzi\xc4\x85."); tls_diag(m3, sizeof m3);
+                ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", m3); }
+            return; }
         if (hires() - ld.last > 30u * HZ) {     /* ld.last may be newer than "now" after a long step */
-            static char m2[256]; m2[0] = 0; cat(m2, sizeof m2, "Brak danych przez 30 s."); tls_diag(m2, sizeof m2);
+            static char m2[512]; m2[0] = 0; cat(m2, sizeof m2, "Brak danych przez 30 s."); tls_diag(m2, sizeof m2);
             ld_fail("Serwer nie odpowiada", m2); return; }
         if (wtls_handshake_done()) ld_progress();
         return; }
@@ -1012,6 +1040,7 @@ int app_main(void)
     {   static system_report_t rep; int cpu = 3;
         if (gui_call(ATOS_CALL_SYSTEM_REPORT, sizeof rep, 0, &rep, 0) == 0 && rep.magic == SYSREPORT_MAGIC) cpu = (int)rep.cpu;
         wtls_set_cpu(cpu);
+        wtls_clock(hires);
         images_on = images_cfg >= 0 ? images_cfg : cpu >= 4;      /* 040/060: on; 030: off, a click loads */
         small_images = cpu < 4;
         if (!img_buf_cap) images_on = 0;

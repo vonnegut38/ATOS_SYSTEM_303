@@ -213,10 +213,30 @@ static void chunk_feed(whttp_t *h, const uint8_t *d, uint32_t n)
         }
     }
 }
+/* only these header lines are kept: servers such as Wikipedia send >4 KB of
+   policies and cookies that WebATOS has no use for */
+static int keep_line(const char *l)
+{
+    static const char *const names[] = { "content-type", "transfer-encoding", "content-length", "content-encoding",
+                                          "location", "x-atos-url", "date" };
+    unsigned i;
+    for (i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        uint32_t n = web_strlen(names[i]);
+        if (web_strnieq(l, names[i], n) && l[n] == ':') return 1;
+    }
+    return 0;
+}
+static uint32_t line_start(const whttp_t *h, uint32_t end)
+{ while (end && h->hdr[end - 1u] != '\n') --end; return end; }
 void whttp_feed(whttp_t *h, const uint8_t *d, uint32_t n)
 {
     while (n && h->state == 0) {
-        if (h->hdr_len + 1u >= sizeof h->hdr) { h->state = 3; return; }
+        if (h->skip) { if (*d == '\n') h->skip = 0; ++d; --n; continue; }
+        if (h->hdr_len + 1u >= sizeof h->hdr) {          /* a very long line: drop it unless it is the status line */
+            uint32_t ls = line_start(h, h->hdr_len);
+            if (!ls || keep_line(h->hdr + ls)) { h->state = 3; return; }
+            h->hdr_len = ls; h->hdr[ls] = 0; h->skip = 1; continue;
+        }
         h->hdr[h->hdr_len++] = (char)*d++; --n;
         h->hdr[h->hdr_len] = 0;
         if (h->hdr_len >= 4u && h->hdr[h->hdr_len - 1u] == '\n' &&
@@ -224,6 +244,9 @@ void whttp_feed(whttp_t *h, const uint8_t *d, uint32_t n)
             h->state = 1;
             parse_headers(h);
             if (h->status == 100) { h->hdr_len = 0; h->state = 0; }   /* 100 Continue: the real answer follows */
+        } else if (h->hdr[h->hdr_len - 1u] == '\n') {
+            uint32_t ls = line_start(h, h->hdr_len - 1u);
+            if (ls && !keep_line(h->hdr + ls)) { h->hdr_len = ls; h->hdr[ls] = 0; }
         }
     }
     if (!n || h->state != 1) return;

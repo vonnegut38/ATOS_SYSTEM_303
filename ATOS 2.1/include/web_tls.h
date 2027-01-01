@@ -19,7 +19,8 @@ int wtls_anchors(const uint8_t *blob, uint32_t len, void *mem, uint32_t bytes); 
 void wtls_time(uint32_t days, uint32_t seconds);
 uint32_t wtls_days(int year, int month, int day);
 /* start a connection to host (SNI and certificate name); seed: entropy */
-void wtls_set_cpu(int cpu);                /* ATOS SYSTEM_REPORT cpu: 3 = 030, 4 = 040, 5 = 060 */
+void wtls_set_cpu(int cpu);
+int wtls_cpu(void);                         /* diagnostics: cpu given, +100 when 31-bit code is used */                /* ATOS SYSTEM_REPORT cpu: 3 = 030, 4 = 040, 5 = 060 */
 int wtls_start(const char *host, const void *seed, uint32_t seed_len);
 typedef int32_t (*wtls_io)(void *buf, uint32_t len);      /* bytes moved, 0 none now, < 0 closed/error */
 /* move data: out/out_len = application data to send (the HTTP request),
@@ -29,8 +30,11 @@ int wtls_pump(wtls_io net_send, wtls_io net_recv, const uint8_t *out, uint32_t o
               void (*in)(const uint8_t *d, uint32_t n), int peer_closed);
 int wtls_handshake_done(void);
 int wtls_resumed(void);
+int wtls_verified(void);                    /* handshake done and the server's chain checked (or resumed) */
 int wtls_error(void);                      /* BearSSL error code of the last failure */
 const char *wtls_error_text(int err);      /* Polish, for the error page */
 const char *wtls_cipher(void);
 void wtls_debug(uint32_t out[4]);
+void wtls_clock(uint32_t (*f)(void));        /* timer for wtls_profile */
+void wtls_profile(uint32_t out[16]);       /* EC mul/mulgen/muladd, ECDSA, RSA: count and time; curves; RSA bits; P-384 muladd; chain check; handshake end */
 #endif
