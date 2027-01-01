@@ -1,0 +1,136 @@
+ATOS 2.1-beta5 - instrukcja dla testera
+=======================================
+
+To jest BETA. Zrob kopie swoich danych, zanim podlaczysz do komputera
+karte/dysk z danymi. ATOS zapisuje na dysk C: (FAT16).
+
+1. Co jest potrzebne
+--------------------
+Atari Mega ST z akceleratorem 68030, 68040 albo 68060:
+  a) TF536 (68030, 64 MB ALT-RAM) + karta ET4000 (VOFA) + dysk IDE/CF
+  b) PAK68/3 + FRAK/1 (16 MB TT-RAM) + ET4000 + dysk ACSI / ACSI2STM
+  c) PAK68/3 bez FRAK (4 MB ST-RAM) + ACSI: pulpit mono, bez okna TOS
+     i trybu ST
+  d) Aramis 060 (68060, 64 MB SDRAM) + plytka PCI: Radeon 7000/9000/9200
+     albo GeForce3 + dysk IDE/CF  - SPRAWDZONE TYLKO W EMULATORZE
+  e) Aramis 040 (68040/LC040) - jak d), tylko emulator
+Mega ST bez akceleratora (68000): obsluga zamknieta, startuje zamrozone
+jadro KERNEL0.SYS (wersja z 04.12.2026).
+Tryb ST na pelnym ekranie (gry) tylko na 68030.
+
+2. Pliki wydania
+----------------
+ATOS21_beta5_IDE_ACSI.img   obraz dysku 768 MB (C: 256 MB, D: 512 MB),
+                            ten sam dla IDE/CF i ACSI
+bios_mste.bin               BIOS ATOS do EPROM (0xE00000, 256 KB) albo do
+                            slotu 1 Flasha karty Aramis
+ATOSBOOT.PRG, ATOSBIOS.IMG  start spod TOS/EmuTOS (sa tez na obrazie w C:\AUTO)
+Nagranie obrazu na CF/SD 1:1: Win32 Disk Imager ("Write"), balenaEtcher
+albo dd. Karta musi miec co najmniej 1 GB (np. 4 GB) (obraz zajmuje 768 MB, reszta
+karty zostaje pusta). Windows po nagraniu nie widzi dysku (to partycje
+Atari AHDI) i proponuje formatowanie - NIE formatuj. ACSI2STM: SD do 1 GB.
+
+3. Sposoby startu
+-----------------
+A) BIOS ATOS w EPROM/Flash: wlacz komputer - BIOS startuje ATOS z C:.
+   Klawisz w odliczaniu = menu BIOS-u; B = start z KERNEL.BAK.
+B) TOS lub EmuTOS w ROM: TOS uruchamia C:\AUTO\ATOSBOOT.PRG, ten laduje
+   ATOSBIOS.IMG do TT/ALT-RAM, robi RESET i startuje BIOS ATOS.
+   Alternate przytrzymany przy starcie = zostan w TOS.
+   Powrot do TOS: DESK > SHUT DOWN, wylacz i wlacz komputer (albo restart
+   z wcisnietym Alternate).
+C) Karta Aramis: loader Flasha - 1 ATOS BIOS, 2 EmuTOS (z PCI),
+   3 TOS 2.06 (wgrywasz sam), R Recovery. Po 2 s startuje ostatni wybor.
+   EmuTOS -> C:\AUTO\ATOSBOOT.PRG -> ATOS, jak w B).
+Alt przy wlaczaniu = obraz na monitorze Shiftera.
+
+4. Wylaczanie
+-------------
+DESK > SHUT DOWN...   bezpieczne zamkniecie
+DESK > RESTART... / Ctrl+Alt+Del   restart
+Po resecie lub zaniku zasilania BIOS robi DISK CHECK dysku C:.
+
+4a. Mega ST + TF536 + EmuTOS w ROM (start "z restartem")
+--------------------------------------------------------
+1. Nagraj obraz na karte CF i wloz ja do adaptera IDE na TF536
+   (master). Dysk ACSI moze zostac podlaczony - ATOS go widzi jako
+   kolejne dyski.
+2. Wlacz komputer. EmuTOS znajdzie C:\AUTO\ATOSBOOT.PRG, ten wczyta
+   ATOSBIOS.IMG do ALT-RAM TF536 i zrobi reset - startuje BIOS ATOS,
+   potem pulpit. Grafika: ET4000 na STGA (VOFA) - wykrywana sama.
+3. Gdy EmuTOS nie widzi karty CF: sprawdz zworke master/slave adaptera
+   i czy EmuTOS ma wlaczona obsluge IDE (EmuTOS 1.x: tak).
+4. Alternate przytrzymany przy starcie = zostajesz w EmuTOS.
+
+4b. NetUSBee: pendrive i siec
+-----------------------------
+Pendrive FAT32 (tablica MBR) wlozony do NetUSBee dostaje kolejna litere
+dysku. Siec: kabel do switcha z serwerem DHCP; adres widac w Sysinfo.
+Ustawienia sieci: ikona Network na pulpicie (okno NETWORK). Strona TCP/IP:
+DHCP albo staly adres (IP, maska, brama), DNS, nazwa komputera. Strona
+SHARE N:: serwer, udzial, uzytkownik, haslo udzialu Windows = dysk N:.
+APPLY zapisuje i od razu stosuje (bez restartu). TAB - nastepne pole,
+F1/F2 - strona. (Wzor pliku: \SYSTEM\SMB_WZOR.CFG.)
+Strona SHARING (F3): katalog Atari jako dysk w Windows. Zaznacz
+[X] SHARE FOLDER, wpisz nazwe udzialu (np. ATARI), katalog (np. C:\USERS),
+uzytkownika i haslo, APPLY. W Windows: Mapuj dysk sieciowy
+\\MEGAST\ATARI (MEGAST = nazwa komputera ze strony TCP/IP) albo
+\\adres-IP\ATARI, "inne poswiadczenia" = uzytkownik i haslo z ATOS.
+Dlugie nazwy plikow dzialaja (ATOS zapisuje je jak Windows); na pulpicie
+i w Commanderze widac na razie skroty 8.3 (np. DLUGIP~1.TXT). Haslo jest w pliku jawnym tekstem -
+zaloz w Windows osobne konto tylko do tego udzialu. Udzial z wymuszonym
+szyfrowaniem SMB3 nie zadziala.
+
+4c. Menedzer dyskow (DISKS)
+--------------------------
+Ikona Disks na pulpicie. Po lewej dyski (IDE, ACSI, pendrive, A:), po
+prawej partycje wybranego dysku. Klawisze: strzalki gora/dol - dysk,
+lewo/prawo - partycja, TAB - pole SIZE MB / LABEL.
+  F1 NEW AHDI  nowa tablica Atari (TOS/EmuTOS), FAT16, max 512 MB/part.
+  F2 NEW MBR   tablica PC (pendrive): FAT32 od 512 MB, mniejsze FAT16
+  F3 ADD       partycja SIZE MB (puste pole = cale wolne miejsce)
+  F4 DELETE    F5 FORMAT    F6 WRITE (tablica + formatowanie)  F7 UNDO
+Kazdy zapis: wpisz YES i ENTER. Dysk rozruchowy (C:) jest tylko do
+odczytu. Po zapisie nowe partycje dostaja litery od razu, bez restartu.
+Pendrive do peceta: F2, F3, F6. Dyskietka: wybierz FLOPPY A:, F5.
+UWAGA: wersja testowa - na dysku z danymi najpierw zrob kopie.
+
+4d. WebATOS - przegladarka (ikona WWW na pulpicie)
+--------------------------------------------------
+Wymaga NetUSBee i sieci (patrz 4b). Karty: Ctrl+T nowa, Ctrl+W zamknij,
+Ctrl+Tab nastepna, Ctrl+L adres. Przycisk IMG wlacza/wylacza obrazki
+(na 68030 domyslnie wylaczone).
+HTTPS: wprost z Atari (TLS 1.2) albo przez proxy na PC/Mac.
+UWAGA, 68030: szyfrowanie wprost z Atari NIE jest jeszcze sprawdzone - w
+emulatorze serwer example.com zrywal polaczenie (obliczenia trwaja za
+dlugo). Na 68060 w emulatorze dziala. Prosze o probe na TF536:
+wpisz https://example.com/ i zrob zdjecie ekranu (takze bledu).
+Proxy (szybciej i pewniej): na PC/Mac uruchom
+python3 tools/atos_web_proxy.py 8080, a na Atari w pliku
+\SYSTEM\WEB.CFG wpisz linie PROXY=adres-IP-komputera:8080
+(HTTPS=direct wymusza szyfrowanie na Atari mimo proxy).
+Ustaw date i godzine Atari - inaczej certyfikaty moga byc odrzucane.
+Strony tylko z TLS 1.3 wymagaja proxy. Brak JavaScript.
+
+5. Menu, skroty, pliki SLV/TOS.CFG
+----------------------------------
+Bez zmian od beta2 - patrz BETA2-CZYTAJ.TXT, rozdzialy 4-5a.
+Nowe: prawy przycisk przy przeciaganiu = menu COPY HERE / MOVE HERE;
+kilka okien plikow naraz.
+
+6. Znane ograniczenia
+---------------------
+- Karta Aramis i PCI sprawdzone tylko w Hatari (plytki przed produkcja).
+- Tryb ST tylko na 68030.
+- NetUSBee (pendrive, siec, SMB) sprawdzone tylko w emulatorze.
+- DISKS sprawdzony w emulatorze (IDE); pendrive i ACSI - prosze o test.
+- Prosze o test STRESS 30 na prawdziwym sprzecie (Terminal) i zdjecie
+  wyniku.
+- Ekran bledu (PANIC) moze byc nieczytelny na karcie PCI 8 bpp.
+- AES/VDI w oknie niepelne; reszta jak w BETA2-CZYTAJ.TXT, rozdzial 6.
+
+7. Zglaszanie bledow
+--------------------
+Podaj konfiguracje (karta CPU, pamiec, grafika, dysk), sposob startu
+(A/B/C), co robiles i co sie stalo; zdjecie ekranu bardzo pomaga.
+Sprawdzenie dysku na PC/Mac: python3 tools/fat_fsck.py obraz.img

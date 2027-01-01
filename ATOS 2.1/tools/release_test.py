@@ -120,6 +120,11 @@ def tour(sym, tag):
     if act(sym, "dbl ARKANOID", 8):
         shot("%s_%02d_arkanoid" % (tag, n)); n += 1
         atosctl.send(["hatari-event keypress 1", "sleep 2"])
+    for _ in range(3):
+        if not close_top(sym):
+            break
+    if act(sym, "dbl WWW", 10):
+        shot("%s_%02d_www" % (tag, n)); n += 1
     shot("%s_%02d_koniec" % (tag, n))
 
 def machine(tag, title, args, boot_wait, early=None):

@@ -1,0 +1,40 @@
+ATOS 2.1-beta5 (2027-01-01)
+- WebATOS, przegladarka WWW (ikona WWW): karty, HTML, CSS, tabele,
+  obrazki GIF/PNG/JPEG, HTTPS z Atari (BearSSL) albo przez proxy
+- certyfikaty glowne w \SYSTEM\WEB\CACERTS.BIN
+- HTTPS wprost z Atari na 68030: jeszcze niepotwierdzone (patrz
+  CZYTAJ.TXT, rozdzial 4d)
+
+Poprzednia wersja:
+ATOS 2.1-beta4 (2026-12-29)
+- wielozadaniowosc: priorytety procesow, wieksze tablice jadra, dwa
+  programy TOS naraz, duzy odczyt pliku porcjami (system nie stoi),
+  izolacja pamieci procesow przez MMU 68030/040/060 (program, ktory
+  pisze po cudzej pamieci, jest zatrzymywany, system zyje dalej)
+- STRESS.APP: test obciazeniowy (wiele procesow, pamiec, pliki, intruz
+  MMU); w Terminalu: STRESS 30  (30 sekund), wynik na ekranie
+- nosniki z peceta: tablica partycji MBR (obok AHDI), FAT32 z zapisem,
+  pendrive przez NetUSBee (USB.SYS, Bulk-Only/SCSI) jako kolejny dysk;
+  wyjecie i ponowne wlozenie w trakcie pracy
+- siec przez NetUSBee: NET.SYS (RTL8019AS: DHCP, DNS, ping, TCP)
+- dysk N: = udzial Windows/Samba (SMB2, logowanie NTLMv2, podpisy):
+  plik \SYSTEM\SMB.CFG - wzor w \SYSTEM\SMB_WZOR.CFG
+- okno NETWORK (ikona Network na pulpicie): DHCP albo staly adres IP,
+  maska, brama, DNS, nazwa komputera; udzial dysku N:; APPLY dziala od
+  razu, bez restartu (\SYSTEM\NET.CFG, \SYSTEM\SMB.CFG)
+- udostepnianie dla Windows (SMBD.SYS): katalog dysku C: jako dysk
+  sieciowy w Windows (\\MEGAST\ATARI), logowanie haslem (NTLMv2),
+  podpisy; okno NETWORK, strona SHARING; nazwa komputera widoczna przez
+  NetBIOS
+- dlugie nazwy plikow (VFAT) w jadrze: odczyt i zapis jak w Windows,
+  skrot NAZWA~1.EXT dla starych programow; przez siec (serwer SMB)
+  Windows widzi i tworzy dlugie nazwy; okna plikow pokazuja jeszcze 8.3
+- pelny katalog rosnie o klaster (wczesniej: blad "dysk pelny")
+- My Atari pokazuje dysk N:, gdy udzial jest skonfigurowany
+- menedzer dyskow DISKS (ikona Disks na pulpicie): lista dyskow (IDE,
+  ACSI, pendrive, A:), pasek partycji, nowa tablica AHDI (Atari) albo
+  MBR (pecet), dodawanie i usuwanie partycji, formatowanie FAT16/FAT32
+  i dyskietki; zapis po wpisaniu YES; dysk rozruchowy tylko do odczytu;
+  nowe partycje dostaja litery bez restartu
+
+Poprzednia wersja: BETA3-ZMIANY.TXT
