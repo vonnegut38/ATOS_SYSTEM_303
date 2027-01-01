@@ -17,7 +17,7 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 > opisanych niżej i był wcześniej uruchamiany na TF536. **Wersja z PCI (Aramis 060) jest
 > sprawdzona tylko w emulatorze** – płytki Aramis są przed pierwszym zamówieniem.
 > Sieć i przeglądarka nie były jeszcze sprawdzane na prawdziwym sprzęcie. **HTTPS wprost z Atari na
-> 68030 nie jest potwierdzony** (w emulatorze zawodzi; na 68060 i przez proxy działa).
+> 68030 działa niepewnie** (w emulatorze raz stronę ładuje, raz nie; na 68060 i przez proxy działa).
 > To jest **beta**: przed podłączeniem dysku z danymi zrób kopię.
 
 ---
@@ -50,7 +50,8 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 | ![Pulpit 2.1-beta5 (68030 + ET4000) z ikonami Network, Disks i WWW](docs/zrzuty/16_pulpit_beta5.png)<br>Pulpit 2.1-beta5 (68030 + ET4000) z ikonami Network, Disks i WWW | ![WebATOS – strona startowa (68030)](docs/zrzuty/17_webatos_start.png)<br>WebATOS – strona startowa (68030) |
 | ![WebATOS – karty, CSS i tabele](docs/zrzuty/18_webatos_css_tabele.png)<br>WebATOS – karty, CSS i tabele | ![WebATOS – obrazki GIF, PNG, JPEG](docs/zrzuty/19_webatos_obrazki.png)<br>WebATOS – obrazki GIF, PNG, JPEG |
 | ![HTTPS wprost z Atari, emulacja 68060 (treść: Wikipedia, CC BY-SA 4.0)](docs/zrzuty/20_webatos_https_wikipedia.png)<br>HTTPS wprost z Atari, emulacja 68060 (treść: Wikipedia, CC BY-SA 4.0) | ![DISKS – menedżer dysków](docs/zrzuty/21_disks.png)<br>DISKS – menedżer dysków |
-| ![NETWORK – ustawienia TCP/IP](docs/zrzuty/22_network.png)<br>NETWORK – ustawienia TCP/IP | |
+| ![NETWORK – ustawienia TCP/IP](docs/zrzuty/22_network.png)<br>NETWORK – ustawienia TCP/IP |![Strona główna onet.pl złożona przez proxy z kanałów RSS (1.01.2027; treść i zdjęcia © Onet, zrzut pokazuje działanie przeglądarki)](docs/zrzuty/23_webatos_portal.png)<br>Strona główna onet.pl złożona przez proxy z kanałów RSS (1.01.2027; treść i zdjęcia © Onet, zrzut pokazuje działanie przeglądarki) |
+| ![Ta sama strona po przewinięciu: duży temat, lista i kafelki](docs/zrzuty/24_webatos_portal_kafelki.png)<br>Ta sama strona po przewinięciu: duży temat, lista i kafelki | |
 
 ### System i sprzęt
 
@@ -533,7 +534,7 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
 - **Tabele**: szerokości kolumn z treści (jak w przeglądarkach: najdłuższe słowo i cały tekst), `width`, `colspan`, `border`, `cellpadding`, tła komórek i wierszy, tabele zagnieżdżone.
 - **Obrazki (etap C, 31.12.2026)**: własne dekodery GIF, PNG i JPEG (baseline) w przeglądarce; obraz od razu zmniejszany do miejsca na stronie i ditherowany do palety systemu (bez pełnej kopii w pamięci). Na **68040/68060 obrazki są włączone**, na **68030 wyłączone**: zamiast nich ramki z opisem, klik (albo prawy przycisk na obrazku-linku) ładuje jeden obrazek, przycisk **IMG** lub Ctrl+I – wszystkie. `IMAGES=on|off` w WEB.CFG zmienia domyślne. Strona pokazuje się od razu, obrazki dochodzą po kolei (najpierw w karcie na ekranie). Przez proxy z Pillow (`pip3 install pillow`) obrazki WebP, AVIF, progresywny JPEG i przeplatany PNG zamieniają się w zwykły PNG, a na 030 wszystkie są zmniejszane do 640 pikseli i 128 kolorów.
 - **HTTPS bezpośrednio z Atari (etap D, 31.12.2026)**: TLS 1.0–1.2 z biblioteką [BearSSL](https://bearssl.org/) (licencja MIT, `third_party/bearssl`), bez proxy. Certyfikaty serwerów sprawdzane względem `\SYSTEM\WEB\CACERTS.BIN` (główne urzędy certyfikacji, robione przy budowaniu przez `tools/mk_web_cacerts.py` z systemowego magazynu certyfikatów macOS) i zegara Atari (nowe wywołanie `ATOS_CALL_DATETIME`); bez zegara daty brane są z nagłówka `Date` pierwszego serwera. Najpierw szyfry ChaCha20 (tańsze od AES na 68030). Łańcuch certyfikatów jest sprawdzany zaraz po uzgodnieniu, przed pokazaniem jakichkolwiek danych; następne połączenia wznawiają sesję.
-- **Stan HTTPS (1.01.2027, Hatari):** na 68060 example.com i Wikipedia się wyświetlają. **Na 68030 example.com się nie ładuje** – obliczenia trwają tak długo, że serwer zamyka połączenie (emulacja 030 działa wolniej niż w czasie rzeczywistym, więc prawdziwy TF536 trzeba dopiero sprawdzić). Do tego czasu na 030 używaj proxy. Strony tylko z TLS 1.3 nadal wymagają proxy. `HTTPS=auto|direct|proxy` w WEB.CFG: `auto` = przez proxy, gdy jest ustawione (szybciej na 030), inaczej bezpośrednio.
+- **Stan HTTPS (1.01.2027, Hatari):** na 68060 example.com i Wikipedia się wyświetlają. **Na 68030 example.com ładuje się niepewnie** – w jednym przebiegu się wyświetlił, w następnym serwer zamknął połączenie przed odpowiedzią (emulacja 030 działa wolniej niż w czasie rzeczywistym, więc prawdziwy TF536 trzeba dopiero sprawdzić). Do tego czasu na 030 używaj proxy. Strony tylko z TLS 1.3 nadal wymagają proxy. `HTTPS=auto|direct|proxy` w WEB.CFG: `auto` = przez proxy, gdy jest ustawione (szybciej na 030), inaczej bezpośrednio.
 - Silnik: tolerancyjny parser HTML (jak w przeglądarkach: brakujące znaczniki końcowe,
   encje, `<head>` bez `</head>`), nagłówki, pogrubienie, kursywa, kod, listy, cytaty, `pre`,
   linie, wyrównanie, linki, formularze jako ramki.
@@ -553,6 +554,9 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
 - `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Wymaga trybu karty graficznej 8 bpp (ET4000, PCI).
+
+Poprawka po wydaniu obrazu beta5: przeglądarka gubiła czasem końcówkę pobierania, gdy serwer
+zaraz zamykał połączenie (np. brakowało zdjęć). Jest już poprawiona w źródłach.
 
 Plan: E – formularze, cache, części w asemblerze.
 Test w Hatari: `ATOS-WEB-TEST.command` (`tools/web_test.py`) – strona testowa i 404 przez

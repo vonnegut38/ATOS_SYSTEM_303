@@ -17,7 +17,7 @@ long file names and the WebATOS browser**.
 > below and has earlier been run on a real TF536. **The PCI version (Aramis 060) has been tested
 > in the emulator only** – the Aramis boards have not been ordered yet.
 > Networking and the browser have not been tried on real hardware yet. **HTTPS straight from the
-> Atari on a 68030 is not confirmed** (it fails in the emulator; it works on the 68060 and through the proxy).
+> Atari on a 68030 is unreliable** (in the emulator the page sometimes loads and sometimes does not; it works on the 68060 and through the proxy).
 > This is a **beta**: back up your data before you connect a disk that holds it.
 
 ---
@@ -50,7 +50,8 @@ long file names and the WebATOS browser**.
 | ![The 2.1-beta5 desktop (68030 + ET4000) with the Network, Disks and WWW icons](docs/zrzuty/16_pulpit_beta5.png)<br>The 2.1-beta5 desktop (68030 + ET4000) with the Network, Disks and WWW icons | ![WebATOS – start page (68030)](docs/zrzuty/17_webatos_start.png)<br>WebATOS – start page (68030) |
 | ![WebATOS – tabs, CSS and tables](docs/zrzuty/18_webatos_css_tabele.png)<br>WebATOS – tabs, CSS and tables | ![WebATOS – GIF, PNG and JPEG images](docs/zrzuty/19_webatos_obrazki.png)<br>WebATOS – GIF, PNG and JPEG images |
 | ![HTTPS straight from the Atari, emulated 68060 (content: Wikipedia, CC BY-SA 4.0)](docs/zrzuty/20_webatos_https_wikipedia.png)<br>HTTPS straight from the Atari, emulated 68060 (content: Wikipedia, CC BY-SA 4.0) | ![DISKS – the disk manager](docs/zrzuty/21_disks.png)<br>DISKS – the disk manager |
-| ![NETWORK – TCP/IP settings](docs/zrzuty/22_network.png)<br>NETWORK – TCP/IP settings | |
+| ![NETWORK – TCP/IP settings](docs/zrzuty/22_network.png)<br>NETWORK – TCP/IP settings |![The onet.pl front page laid out by the proxy from RSS feeds (2027-01-01; text and pictures © Onet, shown to demonstrate the browser)](docs/zrzuty/23_webatos_portal.png)<br>The onet.pl front page laid out by the proxy from RSS feeds (2027-01-01; text and pictures © Onet, shown to demonstrate the browser) |
+| ![The same page scrolled down: main story, headline list and cards](docs/zrzuty/24_webatos_portal_kafelki.png)<br>The same page scrolled down: main story, headline list and cards | |
 
 ### System and hardware
 
@@ -533,7 +534,7 @@ Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the des
 - **Tables**: column widths from the content (as browsers do: longest word and the whole text), `width`, `colspan`, `border`, `cellpadding`, cell and row backgrounds, nested tables.
 - **Images (stage C, 31.12.2026)**: the browser's own GIF, PNG and JPEG (baseline) decoders; each image is scaled to its place on the page while it is decoded and dithered to the system palette (no full-size copy in memory). On the **68040/68060 images are on**, on the **68030 off**: boxes with the description instead, a click (or the right button on an image link) loads one image, the **IMG** button or Ctrl+I all of them. `IMAGES=on|off` in WEB.CFG changes the default. The page shows at once, images follow one by one (the tab on screen first). Through the proxy with Pillow (`pip3 install pillow`) WebP, AVIF, progressive JPEG and interlaced PNG become plain PNG, and on the 030 every image is cut down to 640 pixels and 128 colours.
 - **HTTPS straight from the Atari (stage D, 31.12.2026)**: TLS 1.0-1.2 with [BearSSL](https://bearssl.org/) (MIT licence, `third_party/bearssl`), no proxy needed. Server certificates are checked against `\SYSTEM\WEB\CACERTS.BIN` (root authorities, made at build time by `tools/mk_web_cacerts.py` from the macOS system certificate store) and the Atari's clock (new call `ATOS_CALL_DATETIME`); without a clock the date comes from the first server's `Date` header. ChaCha20 suites first (cheaper than AES on a 68030). The certificate chain is checked right after the handshake, before any data is shown; later connections resume the session.
-- **HTTPS status (2027-01-01, Hatari):** on the 68060 example.com and Wikipedia load. **On the 68030 example.com does not load** - the arithmetic takes so long that the server closes the connection (the 030 emulation runs slower than real time, so a real TF536 still has to be tried). Until then use the proxy on the 030. TLS 1.3-only sites still need the proxy. `HTTPS=auto|direct|proxy` in WEB.CFG: `auto` = through the proxy when one is set (faster on the 030), otherwise direct.
+- **HTTPS status (2027-01-01, Hatari):** on the 68060 example.com and Wikipedia load. **On the 68030 example.com is unreliable** - it loaded in one run, and in the next the server closed the connection before answering (the 030 emulation runs slower than real time, so a real TF536 still has to be tried). Until then use the proxy on the 030. TLS 1.3-only sites still need the proxy. `HTTPS=auto|direct|proxy` in WEB.CFG: `auto` = through the proxy when one is set (faster on the 030), otherwise direct.
 - Engine: tolerant HTML parser (as browsers are: missing end tags, entities, `<head>`
   without `</head>`), headings, bold, italic, code, lists, quotes, `pre`, rules, alignment,
   links, forms as boxes. Polish and other Latin
@@ -553,6 +554,9 @@ Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the des
 - `\SYSTEM\WEB.CFG`: `HOME=` start page, `START=url|url` tabs opened at start,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Needs an 8 bpp graphics card mode (ET4000, PCI).
+
+Fixed after the beta5 image: the browser could lose the end of a download when the server closed
+the connection right away (pictures went missing, for example). The fix is in the sources.
 
 Plan: E - forms, cache, parts in assembler.
 Hatari test: `ATOS-WEB-TEST.command` (`tools/web_test.py`) - a test page and a 404 over
