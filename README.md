@@ -2,19 +2,22 @@
 
 🇵🇱 Polski · 🇬🇧 [English](README.en.md)
 
-**Wersja: 2.1-beta3 (28.12.2026)** · licencja GPL-2.0-or-later · sprzęt kart Aramis: CERN-OHL-S-2.0
+**Wersja: 2.1-beta5 (1.01.2027)** · licencja GPL-2.0-or-later · sprzęt kart Aramis: CERN-OHL-S-2.0
 ([osobne repozytorium](https://github.com/vonnegut38/Aramis060))
 
 ATOS to własny system dla Atari Mega ST z kartą procesorową: BIOS w ROM/Flash, jądro z
 wielozadaniowością, kompozytor okien, pulpit w 256 kolorach, zestaw aplikacji, „świat TOS”
 (EmuTOS uruchamiany w oknie lub na pełnym ekranie) do starych programów oraz – od tej wersji –
-obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/060**.
+obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/060**. Beta4 i beta5 dodały
+**sieć i pendrive przez NetUSBee, menedżer dysków, długie nazwy plików i przeglądarkę WebATOS**.
 
 ![Pulpit ATOS 2.1-beta3 na Aramis 060 + Radeon 9000](docs/zrzuty/10_pulpit_060_radeon.png)
 
-> **Stan prac (28.12.2026):** system działa w emulatorze Hatari we wszystkich konfiguracjach
+> **Stan prac (1.01.2027):** system działa w emulatorze Hatari we wszystkich konfiguracjach
 > opisanych niżej i był wcześniej uruchamiany na TF536. **Wersja z PCI (Aramis 060) jest
 > sprawdzona tylko w emulatorze** – płytki Aramis są przed pierwszym zamówieniem.
+> Sieć i przeglądarka nie były jeszcze sprawdzane na prawdziwym sprzęcie. **HTTPS wprost z Atari na
+> 68030 nie jest potwierdzony** (w emulatorze zawodzi; na 68060 i przez proxy działa).
 > To jest **beta**: przed podłączeniem dysku z danymi zrób kopię.
 
 ---
@@ -39,6 +42,17 @@ obsługa **szyny PCI** (karty graficzne Radeon/GeForce) na kartach **Aramis 040/
 ---
 
 ## Zrzuty ekranu i zdjęcia
+
+### Nowości beta4 i beta5
+
+| | |
+|---|---|
+| ![Pulpit 2.1-beta5 (68030 + ET4000) z ikonami Network, Disks i WWW](docs/zrzuty/16_pulpit_beta5.png)<br>Pulpit 2.1-beta5 (68030 + ET4000) z ikonami Network, Disks i WWW | ![WebATOS – strona startowa (68030)](docs/zrzuty/17_webatos_start.png)<br>WebATOS – strona startowa (68030) |
+| ![WebATOS – karty, CSS i tabele](docs/zrzuty/18_webatos_css_tabele.png)<br>WebATOS – karty, CSS i tabele | ![WebATOS – obrazki GIF, PNG, JPEG](docs/zrzuty/19_webatos_obrazki.png)<br>WebATOS – obrazki GIF, PNG, JPEG |
+| ![HTTPS wprost z Atari, emulacja 68060 (treść: Wikipedia, CC BY-SA 4.0)](docs/zrzuty/20_webatos_https_wikipedia.png)<br>HTTPS wprost z Atari, emulacja 68060 (treść: Wikipedia, CC BY-SA 4.0) | ![DISKS – menedżer dysków](docs/zrzuty/21_disks.png)<br>DISKS – menedżer dysków |
+| ![NETWORK – ustawienia TCP/IP](docs/zrzuty/22_network.png)<br>NETWORK – ustawienia TCP/IP | |
+
+### System i sprzęt
 
 | | |
 |---|---|
@@ -265,11 +279,15 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
 - pulpit 256 kolorów, wiele okien, drag & drop, nowy wygląd, szybkie przełączanie okien
 - świat TOS w oknie (EmuTOS), tryb ST dla gier (68030), pliki `TOS.CFG` / `.SLV`
 - sterowniki PCI: Radeon 7000/9000/9200, GeForce3; ARABENCH (test wydajności)
+- menedżer dysków DISKS (AHDI i MBR, formatowanie FAT16/FAT32), długie nazwy plików (VFAT) w jądrze
+- przeglądarka WebATOS: karty, HTML, CSS, tabele, obrazki; HTTPS przez proxy, a wprost z Atari na 68060
 - aplikacje: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
 - NetUSBee: pendrive (FAT32/MBR) i sieć – DHCP, DNS, TCP, dysk **N:** z udziału SMB2 (Windows),
   udostępnianie katalogu Atari dla Windows (serwer SMB2), okno ustawień NETWORK
 
 **W toku / do zrobienia:**
+- WebATOS: HTTPS wprost z Atari na 68030 (do sprawdzenia na TF536), formularze, cache
+- test sieci, pendrive'a i przeglądarki na prawdziwym sprzęcie
 - pierwsze uruchomienie na prawdziwej karcie **Aramis 060** (płytki przed zamówieniem)
 - MMU 68040/68060 i ramki wyjątków formatu 7 (dziś start bez MMU)
 - tryb ST (pełny ekran) na 040/060 – dziś tylko 030
@@ -277,7 +295,7 @@ Kod jest w `ATOS 2.1/system/kernel_exception.c` (procesy, planista, wywołania s
 - AES/VDI w oknie są niepełne – część programów GEM działa lepiej w trybie ST
 - pozostałe punkty wielozadaniowości z rozdziału [Co trzeba dokończyć](#co-trzeba-dokończyć)
 
-Szczegóły: `ATOS 2.1/CEL-SPRZETOWY.md` (wymagania 030/040/PCI), `ATOS 2.1/docs/BETA3-ZMIANY.TXT`.
+Szczegóły: `ATOS 2.1/CEL-SPRZETOWY.md` (wymagania 030/040/PCI), `ATOS 2.1/docs/BETA5-ZMIANY.TXT`.
 
 ---
 
@@ -320,13 +338,16 @@ W [Releases](https://github.com/vonnegut38/ATOS_SYSTEM_303/releases) jest
 **Ten sam obraz pasuje do IDE/CF (TF536, Aramis) i ACSI (PAK68/3, ACSI2STM).** Zawiera tylko
 ATOS, nasze programy i EmuTOS (GPL) – bez TOS Atari i bez gier komercyjnych.
 
+W Releases jest na razie **beta3** (bez sieci, DISKS i przeglądarki). Obraz beta5 trzeba zbudować
+samemu; instrukcja dla testera: [BETA5-CZYTAJ.TXT](ATOS%202.1/docs/BETA5-CZYTAJ.TXT).
+
 ### Własny obraz
 ```bash
 cd "ATOS 2.1"
 gmake TOS=1 -j8
 python3 tools/mk_release_image.py --source <obraz-z-poprzedniej-wersji.img> \
-        --build build --out ATOS21.img --version 2.1-beta3 \
-        --changes docs/BETA3-ZMIANY.TXT --readme docs/BETA3-CZYTAJ.TXT
+        --build build --out ATOS21.img --version 2.1-beta5 \
+        --changes docs/BETA5-ZMIANY.TXT --readme docs/BETA5-CZYTAJ.TXT
 python3 tools/fat_fsck.py ATOS21.img          # musi być: 0 błędów
 ```
 `--source` to obraz poprzedniej wersji (np. beta3 z Releases): narzędzie bierze z niego
@@ -511,23 +532,24 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
 - **CSS (etap B, 31.12.2026)**: style z `<style>`, `style=""` i plików `<link rel=stylesheet>` (pobierane po stronie, potem strona układa się jeszcze raz): selektory tag/klasa/id, potomek i dziecko, `@media` (szerokość okna), `!important`; `display` (w tym `none` – znikają ukryte menu i banery), kolory i tła, pogrubienie, kursywa, rozmiar czcionki, `text-align`, `text-decoration`, `list-style:none`, wcięcia, ukryty tekst „sr-only”. `CSS=0` w WEB.CFG wyłącza pobieranie plików stylów.
 - **Tabele**: szerokości kolumn z treści (jak w przeglądarkach: najdłuższe słowo i cały tekst), `width`, `colspan`, `border`, `cellpadding`, tła komórek i wierszy, tabele zagnieżdżone.
 - **Obrazki (etap C, 31.12.2026)**: własne dekodery GIF, PNG i JPEG (baseline) w przeglądarce; obraz od razu zmniejszany do miejsca na stronie i ditherowany do palety systemu (bez pełnej kopii w pamięci). Na **68040/68060 obrazki są włączone**, na **68030 wyłączone**: zamiast nich ramki z opisem, klik (albo prawy przycisk na obrazku-linku) ładuje jeden obrazek, przycisk **IMG** lub Ctrl+I – wszystkie. `IMAGES=on|off` w WEB.CFG zmienia domyślne. Strona pokazuje się od razu, obrazki dochodzą po kolei (najpierw w karcie na ekranie). Przez proxy z Pillow (`pip3 install pillow`) obrazki WebP, AVIF, progresywny JPEG i przeplatany PNG zamieniają się w zwykły PNG, a na 030 wszystkie są zmniejszane do 640 pikseli i 128 kolorów.
-- **HTTPS bezpośrednio z Atari (etap D, 31.12.2026)**: TLS 1.0–1.2 z biblioteką [BearSSL](https://bearssl.org/) (licencja MIT, `third_party/bearssl`), bez proxy. Certyfikaty serwerów sprawdzane względem `\SYSTEM\WEB\CACERTS.BIN` (główne urzędy certyfikacji, robione przy budowaniu przez `tools/mk_web_cacerts.py` z pakietu certyfikatów Maca) i zegara Atari (nowe wywołanie `ATOS_CALL_DATETIME`); bez zegara daty brane są z nagłówka `Date` pierwszego serwera. Najpierw szyfry ChaCha20 (tańsze od AES na 68030). Pierwsze połączenie z serwerem to kilka sekund obliczeń na 68030, następne wznawiają sesję. Strony tylko z TLS 1.3 nadal wymagają proxy. `HTTPS=auto|direct|proxy` w WEB.CFG: `auto` = przez proxy, gdy jest ustawione (szybciej na 030), inaczej bezpośrednio.
+- **HTTPS bezpośrednio z Atari (etap D, 31.12.2026)**: TLS 1.0–1.2 z biblioteką [BearSSL](https://bearssl.org/) (licencja MIT, `third_party/bearssl`), bez proxy. Certyfikaty serwerów sprawdzane względem `\SYSTEM\WEB\CACERTS.BIN` (główne urzędy certyfikacji, robione przy budowaniu przez `tools/mk_web_cacerts.py` z systemowego magazynu certyfikatów macOS) i zegara Atari (nowe wywołanie `ATOS_CALL_DATETIME`); bez zegara daty brane są z nagłówka `Date` pierwszego serwera. Najpierw szyfry ChaCha20 (tańsze od AES na 68030). Łańcuch certyfikatów jest sprawdzany zaraz po uzgodnieniu, przed pokazaniem jakichkolwiek danych; następne połączenia wznawiają sesję.
+- **Stan HTTPS (1.01.2027, Hatari):** na 68060 example.com i Wikipedia się wyświetlają. **Na 68030 example.com się nie ładuje** – obliczenia trwają tak długo, że serwer zamyka połączenie (emulacja 030 działa wolniej niż w czasie rzeczywistym, więc prawdziwy TF536 trzeba dopiero sprawdzić). Do tego czasu na 030 używaj proxy. Strony tylko z TLS 1.3 nadal wymagają proxy. `HTTPS=auto|direct|proxy` w WEB.CFG: `auto` = przez proxy, gdy jest ustawione (szybciej na 030), inaczej bezpośrednio.
 - Silnik: tolerancyjny parser HTML (jak w przeglądarkach: brakujące znaczniki końcowe,
   encje, `<head>` bez `</head>`), nagłówki, pogrubienie, kursywa, kod, listy, cytaty, `pre`,
   linie, wyrównanie, linki, formularze jako ramki.
   Polskie litery (UTF-8, ISO-8859-2, Windows-1250), własne czcionki proporcjonalne (DejaVu).
 - HTTP/1.1 (chunked, przekierowania, strony błędów) przez nowe wywołania jądra dla aplikacji:
   `ATOS_CALL_NET` 2–7 (DNS i TCP, `include/atos_net.h`).
-- **HTTPS**: na razie przez proxy na PC/Mac – `tools/atos_web_proxy.py` (sam Python, bez
+- **Proxy** na PC/Mac – `tools/atos_web_proxy.py` (sam Python, bez
   dodatkowych pakietów) pobiera stronę po HTTPS i oddaje Atari zwykłe HTTP w UTF-8; w
-  `\SYSTEM\WEB.CFG` wpis `PROXY=adres-PC:8080`. TLS na Atari (BearSSL) to etap D.
+  `\SYSTEM\WEB.CFG` wpis `PROXY=adres-PC:8080`.
 - `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Wymaga trybu karty graficznej 8 bpp (ET4000, PCI).
 
 Plan: E – formularze, cache, części w asemblerze.
 Test w Hatari: `ATOS-WEB-TEST.command` (`tools/web_test.py`) – strona testowa i 404 przez
-HTTP oraz https://example.com przez proxy.
+HTTP, https://example.com przez proxy, HTTPS wprost z Atari (68060 i 68030).
 
 ## Uruchomienie
 

@@ -2,19 +2,22 @@
 
 🇵🇱 [Polski](README.md) · 🇬🇧 English
 
-**Version: 2.1-beta3 (2026-12-28)** · licence GPL-2.0-or-later · Aramis card hardware: CERN-OHL-S-2.0
+**Version: 2.1-beta5 (2027-01-01)** · licence GPL-2.0-or-later · Aramis card hardware: CERN-OHL-S-2.0
 ([separate repository](https://github.com/vonnegut38/Aramis060))
 
 ATOS is a custom system for the Atari Mega ST with a CPU accelerator card: a BIOS in ROM/Flash,
 a multitasking kernel, a window compositor, a 256-colour desktop, a set of applications, a
 "TOS world" (EmuTOS running in a window or full screen) for classic programs and – new in this
-version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the **Aramis 040/060** cards.
+version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the **Aramis 040/060** cards. Beta4 and beta5 added **networking and USB sticks through NetUSBee, a disk manager,
+long file names and the WebATOS browser**.
 
 ![ATOS 2.1-beta3 desktop on Aramis 060 + Radeon 9000](docs/zrzuty/10_pulpit_060_radeon.png)
 
-> **Status (2026-12-28):** the system runs in the Hatari emulator in every configuration listed
+> **Status (2027-01-01):** the system runs in the Hatari emulator in every configuration listed
 > below and has earlier been run on a real TF536. **The PCI version (Aramis 060) has been tested
 > in the emulator only** – the Aramis boards have not been ordered yet.
+> Networking and the browser have not been tried on real hardware yet. **HTTPS straight from the
+> Atari on a 68030 is not confirmed** (it fails in the emulator; it works on the 68060 and through the proxy).
 > This is a **beta**: back up your data before you connect a disk that holds it.
 
 ---
@@ -39,6 +42,17 @@ version – support for the **PCI bus** (Radeon/GeForce graphics cards) on the *
 ---
 
 ## Screenshots and pictures
+
+### New in beta4 and beta5
+
+| | |
+|---|---|
+| ![The 2.1-beta5 desktop (68030 + ET4000) with the Network, Disks and WWW icons](docs/zrzuty/16_pulpit_beta5.png)<br>The 2.1-beta5 desktop (68030 + ET4000) with the Network, Disks and WWW icons | ![WebATOS – start page (68030)](docs/zrzuty/17_webatos_start.png)<br>WebATOS – start page (68030) |
+| ![WebATOS – tabs, CSS and tables](docs/zrzuty/18_webatos_css_tabele.png)<br>WebATOS – tabs, CSS and tables | ![WebATOS – GIF, PNG and JPEG images](docs/zrzuty/19_webatos_obrazki.png)<br>WebATOS – GIF, PNG and JPEG images |
+| ![HTTPS straight from the Atari, emulated 68060 (content: Wikipedia, CC BY-SA 4.0)](docs/zrzuty/20_webatos_https_wikipedia.png)<br>HTTPS straight from the Atari, emulated 68060 (content: Wikipedia, CC BY-SA 4.0) | ![DISKS – the disk manager](docs/zrzuty/21_disks.png)<br>DISKS – the disk manager |
+| ![NETWORK – TCP/IP settings](docs/zrzuty/22_network.png)<br>NETWORK – TCP/IP settings | |
+
+### System and hardware
 
 | | |
 |---|---|
@@ -264,11 +278,15 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
 - 256-colour desktop, multiple windows, drag and drop, new look, fast window switching
 - TOS world in a window (EmuTOS), ST mode for games (68030), `TOS.CFG` / `.SLV` files
 - PCI drivers: Radeon 7000/9000/9200, GeForce3; ARABENCH (benchmark)
+- the DISKS disk manager (AHDI and MBR, FAT16/FAT32 formatting), long file names (VFAT) in the kernel
+- the WebATOS browser: tabs, HTML, CSS, tables, images; HTTPS through a proxy, and straight from the Atari on the 68060
 - applications: Commander, Terminal, Sysinfo, Task Manager, Settings, Note, Modplay, Unpack/Unrar, Arkanoid
 - NetUSBee: USB stick (FAT32/MBR) and networking – DHCP, DNS, TCP, drive **N:** from an SMB2 (Windows) share,
   sharing an Atari folder with Windows (SMB2 server), the NETWORK settings window
 
 **In progress / to do:**
+- WebATOS: HTTPS straight from the Atari on the 68030 (to be checked on a TF536), forms, cache
+- testing networking, the USB stick and the browser on real hardware
 - first run on a real **Aramis 060** card (boards not ordered yet)
 - 68040/68060 MMU and format-7 exception frames (today the system boots with the MMU off)
 - ST mode (full screen) on the 040/060 – today 030 only
@@ -276,7 +294,7 @@ ATOS has **preemptive multitasking** of native programs (`.APP`) on a single CPU
 - AES/VDI in a window are incomplete – some GEM programs work better in ST mode
 - the remaining multitasking items listed [above](#what-is-left-to-do)
 
-Details: `ATOS 2.1/CEL-SPRZETOWY.md` (030/040/PCI requirements), `ATOS 2.1/docs/BETA3-ZMIANY.TXT`
+Details: `ATOS 2.1/CEL-SPRZETOWY.md` (030/040/PCI requirements), `ATOS 2.1/docs/BETA5-ZMIANY.TXT`
 (both in Polish).
 
 ---
@@ -320,13 +338,16 @@ build scripts `tools/build_world.py` and `tools/build_sttos.py`).
 **The same image works for IDE/CF (TF536, Aramis) and ACSI (PAK68/3, ACSI2STM).** It contains
 only ATOS, our programs and EmuTOS (GPL) – no Atari TOS and no commercial games.
 
+Releases still holds **beta3** (no networking, DISKS or browser). Build the beta5 image yourself;
+tester notes (in Polish): [BETA5-CZYTAJ.TXT](ATOS%202.1/docs/BETA5-CZYTAJ.TXT).
+
 ### Your own image
 ```bash
 cd "ATOS 2.1"
 gmake TOS=1 -j8
 python3 tools/mk_release_image.py --source <previous-version-image.img> \
-        --build build --out ATOS21.img --version 2.1-beta3 \
-        --changes docs/BETA3-ZMIANY.TXT --readme docs/BETA3-CZYTAJ.TXT
+        --build build --out ATOS21.img --version 2.1-beta5 \
+        --changes docs/BETA5-ZMIANY.TXT --readme docs/BETA5-CZYTAJ.TXT
 python3 tools/fat_fsck.py ATOS21.img          # must report: 0 errors
 ```
 `--source` is the image of the previous version (e.g. beta3 from Releases): the tool takes **only**
@@ -511,23 +532,24 @@ Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the des
 - **CSS (stage B, 31.12.2026)**: `<style>`, `style=""` and `<link rel=stylesheet>` files (fetched after the page, then the page is laid out again): tag/class/id selectors, descendant and child, `@media` (window width), `!important`; `display` (including `none` - hidden menus and banners disappear), colours and backgrounds, bold, italic, font size, `text-align`, `text-decoration`, `list-style:none`, indents, "sr-only" hidden text. `CSS=0` in WEB.CFG turns stylesheet downloads off.
 - **Tables**: column widths from the content (as browsers do: longest word and the whole text), `width`, `colspan`, `border`, `cellpadding`, cell and row backgrounds, nested tables.
 - **Images (stage C, 31.12.2026)**: the browser's own GIF, PNG and JPEG (baseline) decoders; each image is scaled to its place on the page while it is decoded and dithered to the system palette (no full-size copy in memory). On the **68040/68060 images are on**, on the **68030 off**: boxes with the description instead, a click (or the right button on an image link) loads one image, the **IMG** button or Ctrl+I all of them. `IMAGES=on|off` in WEB.CFG changes the default. The page shows at once, images follow one by one (the tab on screen first). Through the proxy with Pillow (`pip3 install pillow`) WebP, AVIF, progressive JPEG and interlaced PNG become plain PNG, and on the 030 every image is cut down to 640 pixels and 128 colours.
-- **HTTPS straight from the Atari (stage D, 31.12.2026)**: TLS 1.0-1.2 with [BearSSL](https://bearssl.org/) (MIT licence, `third_party/bearssl`), no proxy needed. Server certificates are checked against `\SYSTEM\WEB\CACERTS.BIN` (root authorities, made at build time by `tools/mk_web_cacerts.py` from the Mac's certificate bundle) and the Atari's clock (new call `ATOS_CALL_DATETIME`); without a clock the date comes from the first server's `Date` header. ChaCha20 suites first (cheaper than AES on a 68030). The first connection to a server is a few seconds of arithmetic on a 68030, later ones resume the session. TLS 1.3-only sites still need the proxy. `HTTPS=auto|direct|proxy` in WEB.CFG: `auto` = through the proxy when one is set (faster on the 030), otherwise direct.
+- **HTTPS straight from the Atari (stage D, 31.12.2026)**: TLS 1.0-1.2 with [BearSSL](https://bearssl.org/) (MIT licence, `third_party/bearssl`), no proxy needed. Server certificates are checked against `\SYSTEM\WEB\CACERTS.BIN` (root authorities, made at build time by `tools/mk_web_cacerts.py` from the macOS system certificate store) and the Atari's clock (new call `ATOS_CALL_DATETIME`); without a clock the date comes from the first server's `Date` header. ChaCha20 suites first (cheaper than AES on a 68030). The certificate chain is checked right after the handshake, before any data is shown; later connections resume the session.
+- **HTTPS status (2027-01-01, Hatari):** on the 68060 example.com and Wikipedia load. **On the 68030 example.com does not load** - the arithmetic takes so long that the server closes the connection (the 030 emulation runs slower than real time, so a real TF536 still has to be tried). Until then use the proxy on the 030. TLS 1.3-only sites still need the proxy. `HTTPS=auto|direct|proxy` in WEB.CFG: `auto` = through the proxy when one is set (faster on the 030), otherwise direct.
 - Engine: tolerant HTML parser (as browsers are: missing end tags, entities, `<head>`
   without `</head>`), headings, bold, italic, code, lists, quotes, `pre`, rules, alignment,
   links, forms as boxes. Polish and other Latin
   letters (UTF-8, ISO-8859-2, Windows-1250), own proportional fonts (DejaVu).
 - HTTP/1.1 (chunked, redirects, error pages) through new kernel calls for applications:
   `ATOS_CALL_NET` 2-7 (DNS and TCP, `include/atos_net.h`).
-- **HTTPS**: for now through a proxy on a PC/Mac - `tools/atos_web_proxy.py` (plain Python,
+- **Proxy** on a PC/Mac - `tools/atos_web_proxy.py` (plain Python,
   no extra packages) fetches the page over HTTPS and gives the Atari plain HTTP in UTF-8;
-  `\SYSTEM\WEB.CFG` line `PROXY=pc-address:8080`. TLS on the Atari (BearSSL) is stage D.
+  `\SYSTEM\WEB.CFG` line `PROXY=pc-address:8080`.
 - `\SYSTEM\WEB.CFG`: `HOME=` start page, `START=url|url` tabs opened at start,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Needs an 8 bpp graphics card mode (ET4000, PCI).
 
 Plan: E - forms, cache, parts in assembler.
 Hatari test: `ATOS-WEB-TEST.command` (`tools/web_test.py`) - a test page and a 404 over
-HTTP, and https://example.com through the proxy.
+HTTP, https://example.com through the proxy, and HTTPS straight from the Atari (68060 and 68030).
 
 ## Booting
 
