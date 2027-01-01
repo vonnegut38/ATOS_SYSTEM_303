@@ -16,6 +16,13 @@ Images (when Pillow is installed, "pip3 install pillow"): WebP, AVIF,
 progressive JPEG, interlaced PNG and BMP become plain PNG for the Atari; with
 "X-ATOS-Images: small" (WebATOS on a 68030) every image is made at most 640
 pixels wide with 128 colours, so it downloads and decodes quickly.
+Big or script-heavy pages are simplified (atos_web_simplify.py): text, links,
+tables and pictures in one column, no scripts, adverts or cookie boxes.  The
+"Oryginal" link on such a page (?atos_raw=1) fetches it unchanged.
+    python3 atos_web_proxy.py --full     # never simplify
+    python3 atos_web_proxy.py --simple   # always simplify
+JavaScript is not run, and sites that refuse programs (a bot check) stay
+refused.
 Only addresses of the local network may use it (10.x, 172.16-31.x, 192.168.x,
 127.x); the program is not an open proxy for the internet.
 """
@@ -24,6 +31,10 @@ try:
     from PIL import Image          # optional: converts images the Atari cannot decode
 except ImportError:
     Image = None
+from atos_web_simplify import RAW_PARAM, simplify
+
+SIMPLIFY = "auto"              # "auto", "never" (--full), "always" (--simple)
+BIG_PAGE = 40 * 1024
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36 WebATOS-proxy/0.1"
 MAX_BODY = 4 << 20
@@ -35,6 +46,15 @@ def local(addr):
         return ip.is_private or ip.is_loopback
     except ValueError:
         return False
+
+
+def get_text(url):
+    """a news feed, for a front page that is empty without JavaScript"""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = r.read(MAX_BODY)
+    m = re.search(rb"<\?xml[^>]*encoding=[\"']([\w-]+)", data[:200])
+    return data.decode(m.group(1).decode() if m else "utf-8", "replace")
 
 
 def charset_of(ctype, body):
@@ -82,6 +102,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             url = url[1:]
         if not re.match(r"https?://", url, re.I):
             url = "http://" + url
+        raw = RAW_PARAM in url
+        if raw:
+            url = re.sub(r"[?&]" + RAW_PARAM + r"$", "", url)
         req = urllib.request.Request(url, data=data, method=self.command, headers={
             "User-Agent": UA, "Accept": self.headers.get("Accept", "text/html,*/*;q=0.8"),
             "Accept-Language": self.headers.get("Accept-Language", "pl,en;q=0.7"),
@@ -120,8 +143,16 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             try:
                 body = body.decode(cs, "replace").encode("utf-8")
                 ctype = base + "; charset=utf-8"
+                if (base in ("text/html", "application/xhtml+xml") and status < 300 and not raw
+                        and data is None and SIMPLIFY != "never"
+                        and (SIMPLIFY == "always" or len(body) > BIG_PAGE or body.count(b"<script") > 8)):
+                    light, text = simplify(body.decode("utf-8"), final, get_text)
+                    sys.stderr.write("  uproszczono %d -> %d B (%d znakow tekstu)\n" % (len(body), len(light), text))
+                    body = light
             except LookupError:
                 pass
+            except Exception as e:             # a broken page goes through unchanged
+                sys.stderr.write("  upraszczanie nieudane: %s\n" % e)
         self.reply(status, ctype, body, final)
 
 
@@ -180,7 +211,9 @@ def addresses():
 
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    SIMPLIFY = "never" if "--full" in sys.argv else "always" if "--simple" in sys.argv else "auto"
+    port = int(args[0]) if args else 8080
     srv = Server(("0.0.0.0", port), Proxy)
     print("WebATOS proxy na porcie %d.  W \\SYSTEM\\WEB.CFG na Atari wpisz:" % port)
     for a in addresses():

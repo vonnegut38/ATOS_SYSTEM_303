@@ -543,6 +543,12 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
 - **Proxy** na PC/Mac – `tools/atos_web_proxy.py` (sam Python, bez
   dodatkowych pakietów) pobiera stronę po HTTPS i oddaje Atari zwykłe HTTP w UTF-8; w
   `\SYSTEM\WEB.CFG` wpis `PROXY=adres-PC:8080`.
+- **Tryb uproszczony** w proxy (`tools/atos_web_simplify.py`): duże strony (portale) trafiają
+  na Atari w jednej kolumnie, bez skryptów, reklam i okien o ciasteczkach, z menu na końcu;
+  na próbę 380–480 KB kurczy się do 14–75 KB. Link „Oryginal” na górze daje stronę bez zmian,
+  `--full` wyłącza upraszczanie, `--simple` wymusza je zawsze. JavaScript nie jest
+  wykonywany (nagłówki strony głównej onet.pl brane są z kanału RSS); serwisy, które
+  odmawiają programom (allegro.pl, wyszukiwarka eBay), nadal nie działają.
 - `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Wymaga trybu karty graficznej 8 bpp (ET4000, PCI).

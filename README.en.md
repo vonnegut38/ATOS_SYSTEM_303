@@ -543,6 +543,12 @@ Since 31.12.2026 (stage A) ATOS has its own browser: the **WWW** icon on the des
 - **Proxy** on a PC/Mac - `tools/atos_web_proxy.py` (plain Python,
   no extra packages) fetches the page over HTTPS and gives the Atari plain HTTP in UTF-8;
   `\SYSTEM\WEB.CFG` line `PROXY=pc-address:8080`.
+- **Simplified mode** in the proxy (`tools/atos_web_simplify.py`): big pages (portals) reach the
+  Atari as one column without scripts, adverts or cookie boxes, menus moved to the end; in a
+  test 380-480 KB shrank to 14-75 KB. The "Oryginal" link on top gives the unchanged page,
+  `--full` turns simplifying off, `--simple` forces it. No JavaScript is run (the headlines of
+  the onet.pl front page come from its RSS feed); sites that refuse programs (allegro.pl,
+  eBay search) still do not work.
 - `\SYSTEM\WEB.CFG`: `HOME=` start page, `START=url|url` tabs opened at start,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.
 - Needs an 8 bpp graphics card mode (ET4000, PCI).
