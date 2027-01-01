@@ -31,7 +31,12 @@ try:
     from PIL import Image          # optional: converts images the Atari cannot decode
 except ImportError:
     Image = None
+import os
+import shutil
+import subprocess
+import tempfile
 from atos_web_simplify import RAW_PARAM, simplify
+import atos_web_portal
 
 SIMPLIFY = "auto"              # "auto", "never" (--full), "always" (--simple)
 BIG_PAGE = 40 * 1024
@@ -55,6 +60,53 @@ def get_text(url):
         data = r.read(MAX_BODY)
     m = re.search(rb"<\?xml[^>]*encoding=[\"']([\w-]+)", data[:200])
     return data.decode(m.group(1).decode() if m else "utf-8", "replace")
+
+
+def needs_convert(body):
+    """True for pictures WebATOS cannot decode (no Pillow: look at the bytes)"""
+    if body[:3] == b"GIF":
+        return False
+    if body[:8] == b"\x89PNG\r\n\x1a\n":
+        return len(body) > 28 and body[28] == 1                 # interlaced
+    if body[:2] == b"\xff\xd8":
+        i = 2
+        while i + 4 <= len(body) and body[i] == 0xff:
+            if body[i + 1] in (0xc0, 0xc1):
+                return False
+            if body[i + 1] == 0xc2:
+                return True                                   # progressive
+            i += 2 + int.from_bytes(body[i + 2:i + 4], "big")
+        return False
+    return True                                               # WebP, AVIF ...
+
+
+def sips_convert(body, ctype, size):
+    """macOS without Pillow: the system's sips scales and converts"""
+    if not shutil.which("sips") or (not size and not needs_convert(body)):
+        return body, ctype
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            src, out = os.path.join(d, "in"), os.path.join(d, "out.jpg")
+            with open(src, "wb") as f:
+                f.write(body)
+            cmd = ["sips", "-s", "format", "jpeg", "-s", "formatOptions", "75"]
+            cmd += ["-z", str(size[1]), str(size[0])] if size else ["--resampleHeightWidthMax", "640"]
+            subprocess.run(cmd + [src, "--out", out], check=True, timeout=20,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(out, "rb") as f:
+                return f.read(), "image/jpeg"
+    except Exception as e:
+        sys.stderr.write("  sips: %s\n" % e)
+        return body, ctype
+
+
+def pil_scale(body, ctype, size):
+    try:
+        out = io.BytesIO()
+        Image.open(io.BytesIO(body)).convert("RGB").resize(size).save(out, "JPEG", quality=75)
+        return out.getvalue(), "image/jpeg"
+    except Exception:
+        return body, ctype
 
 
 def charset_of(ctype, body):
@@ -105,6 +157,16 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         raw = RAW_PARAM in url
         if raw:
             url = re.sub(r"[?&]" + RAW_PARAM + r"$", "", url)
+        size = re.search(r"[?&]atos_size=(\d{1,4})x(\d{1,4})$", url)
+        if size:                               # a picture of the portal page: scale it
+            url = url[:size.start()]
+            size = (min(int(size.group(1)), 800), min(int(size.group(2)), 600))
+        sections = atos_web_portal.sections_for(url)
+        if sections and not raw and data is None and SIMPLIFY != "never":
+            page = atos_web_portal.build(url, sections, get_text)
+            if page:
+                sys.stderr.write("  portal: %d B\n" % len(page))
+                return self.reply(200, "text/html; charset=utf-8", page, url)
         req = urllib.request.Request(url, data=data, method=self.command, headers={
             "User-Agent": UA, "Accept": self.headers.get("Accept", "text/html,*/*;q=0.8"),
             "Accept-Language": self.headers.get("Accept-Language", "pl,en;q=0.7"),
@@ -135,6 +197,11 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             pass
         ctype = hdrs.get("Content-Type") or "application/octet-stream"
         base = ctype.split(";")[0].strip().lower()
+        if base.startswith("image/") and Image is None and status < 300:
+            body, ctype = sips_convert(body, ctype, size)
+            base = ctype.split(";")[0].strip().lower()
+        elif base.startswith("image/") and size and status < 300:
+            body, ctype = pil_scale(body, ctype, size)
         if base.startswith("image/") and Image is not None and status < 300:
             body, ctype = self.image(body, ctype, self.headers.get("X-ATOS-Images", "") == "small")
             base = ctype

@@ -547,7 +547,8 @@ Od 31.12.2026 (etap A) ATOS ma własną przeglądarkę: ikona **WWW** na pulpici
   na Atari w jednej kolumnie, bez skryptów, reklam i okien o ciasteczkach, z menu na końcu;
   na próbę 380–480 KB kurczy się do 14–75 KB. Link „Oryginal” na górze daje stronę bez zmian,
   `--full` wyłącza upraszczanie, `--simple` wymusza je zawsze. JavaScript nie jest
-  wykonywany (nagłówki strony głównej onet.pl brane są z kanału RSS); serwisy, które
+  wykonywany (stronę główną onet.pl proxy składa samo z kanałów RSS: nagłówek, pasek działów, duży temat
+  ze zdjęciem i kafelki; zdjęcia skaluje Pillow, a na Macu bez niego systemowy `sips`); serwisy, które
   odmawiają programom (allegro.pl, wyszukiwarka eBay), nadal nie działają.
 - `\SYSTEM\WEB.CFG`: `HOME=` strona startowa, `START=url|url` karty otwierane na starcie,
   `PROXY=host:port`, `CSS=0`, `IMAGES=on|off`, `HTTPS=auto|direct|proxy`.

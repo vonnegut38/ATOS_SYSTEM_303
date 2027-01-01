@@ -514,8 +514,14 @@ static int32_t tls_recv(void *b, uint32_t n)
 {
     int32_t r = gui_call(ATOS_CALL_NET, ATOS_NET_RECV, (uint32_t)ld.h, b, (void *)(uintptr_t)(n > 8192u ? 8192u : n));
     if (r < 0) return -1;
-    if (!r) { int s = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0); if (s == 3 || s <= 0) ld.peer_closed = 1; }
-    else ent_add((uint32_t)r);
+    if (!r) {
+        int s = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0);
+        if (s == 3 || s <= 0) {          /* closed - but the last bytes may have just come in */
+            r = gui_call(ATOS_CALL_NET, ATOS_NET_RECV, (uint32_t)ld.h, b, (void *)(uintptr_t)(n > 8192u ? 8192u : n));
+            if (r <= 0) { ld.peer_closed = 1; return 0; }
+        }
+    }
+    if (r > 0) ent_add((uint32_t)r);
     return r;
 }
 static void tls_in(const uint8_t *d, uint32_t n) { whttp_feed(&ld.http, d, n); ld.last = hires(); }
@@ -603,6 +609,14 @@ static void ld_poll(void)
         if (r == 0) {
             int s = gui_call(ATOS_CALL_NET, ATOS_NET_STATE, (uint32_t)ld.h, 0, 0);
             if (s == 3 || s == 0 || s < 0) {          /* server closed: the body ends here */
+                /* data and the close may have arrived after the last RECV:
+                   empty the buffer first, or the end of the body is lost */
+                while (ld.http.state < 2u) {
+                    r = gui_call(ATOS_CALL_NET, ATOS_NET_RECV, (uint32_t)ld.h, rxbuf, (void *)(uintptr_t)sizeof rxbuf);
+                    if (r <= 0) break;
+                    whttp_feed(&ld.http, rxbuf, (uint32_t)r);
+                }
+                if (ld.http.state == 3u) { ld_fail("Niezrozumia\xc5\x82" "a odpowied\xc5\xba serwera", 0); return; }
                 whttp_eof(&ld.http);
                 if (ld.http.state == 2u) ld_done(); else ld_fail("Po\xc5\x82\xc4\x85" "czenie zerwane", 0);
                 return;
